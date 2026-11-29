@@ -33,4 +33,4 @@ Built plugin formats are written under `build/GranularDrums_artefacts/`.
 
 ## Notes
 
-This repository does not currently include a license. Add one before publishing if you want others to have explicit rights to use, modify, or distribute the code.
+MIT licensed. See [LICENSE](LICENSE).
