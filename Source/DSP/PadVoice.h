@@ -56,11 +56,17 @@ private:
         bool active = false;
     };
 
+    // Scaled by the Variation knob, so it's zero when that is
+    double vary (double amount) { return amount * variation * random.nextBipolar(); }
+    float varied (float fixedValue, float otherValue) const { return fixedValue + (otherValue - fixedValue) * juce::jmin (1.0f, variation); }
+
     void spawnGrain (double startPos, double rate, const PadSettings&);
 
     std::array<Grain, 64> grains;
     PadSound::Ptr sound;
-    VoiceRandom random;
+    VoiceRandom character; // the same for every hit of a sound
+    VoiceRandom random;    // differs from hit to hit
+    float variation = 0.0f; // 1 at the knob's middle
     int pad = 0;
     bool active = false;
     bool fading = false;

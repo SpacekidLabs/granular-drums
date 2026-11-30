@@ -21,15 +21,10 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
     grainSpray = param ("globalGrainSpray");
     filterRes = param ("globalFilterRes");
     reverse = param ("globalReverse");
-    drift = param ("globalAnalogDrift");
-    grainSizeJitter = param ("globalGrainSizeJitter");
-    grainPitchJitter = param ("globalGrainPitchJitter");
-    panJitter = param ("globalPanJitter");
+    variation = param ("variation");
+    directToGrains = param ("directToGrains");
     filterSweepTime = param ("globalFilterSweepTime");
     pitchSweepDepth = param ("globalPitchSweepDepth");
-    layerBalance = param ("globalLayerBalance");
-    layerDelay = param ("globalLayerDelay");
-    layerDetune = param ("globalLayerDetune");
 }
 
 KitSettings KitSettingsReader::read() const
@@ -45,15 +40,10 @@ KitSettings KitSettingsReader::read() const
         s.grainSprayMs = grainSpray->load();
         s.filterRes = filterRes->load();
         s.reverse = reverse->load();
-        s.drift = drift->load();
-        s.grainSizeJitter = grainSizeJitter->load();
-        s.grainPitchJitter = grainPitchJitter->load();
-        s.panJitter = panJitter->load();
+        s.variation = variation->load();
+        s.directToGrains = directToGrains->load();
         s.filterSweepTime = filterSweepTime->load();
         s.pitchSweepDepth = pitchSweepDepth->load();
-        s.layerBalance = layerBalance->load();
-        s.layerDelayMs = layerDelay->load();
-        s.layerDetune = layerDetune->load();
     }
     return kit;
 }

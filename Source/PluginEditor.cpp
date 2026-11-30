@@ -58,19 +58,14 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         addChildComponent (engineKnobs.add (new Knob (audioProcessor.getAPVTS(), id, text, suffix)));
     };
 
-    addEngineKnob ("globalAnalogDrift", "ANALOG DRIFT", " st");
+    addEngineKnob ("variation", "VARIATION", "");
+    addEngineKnob ("directToGrains", "DIRECT / GRAINS", "");
     addEngineKnob ("globalGrainSize", "GRAIN SIZE", " ms");
     addEngineKnob ("globalGrainSpray", "GRAIN SPRAY", " ms");
     addEngineKnob ("globalReverse", "REVERSE %", " %");
-    addEngineKnob ("globalGrainSizeJitter", "SIZE JITTER", "");
-    addEngineKnob ("globalGrainPitchJitter", "PITCH JITTER", " st");
-    addEngineKnob ("globalPanJitter", "PAN JITTER", "");
     addEngineKnob ("globalFilterRes", "FILTER Q", " Q");
     addEngineKnob ("globalFilterSweepTime", "SWEEP TIME", " s");
     addEngineKnob ("globalPitchSweepDepth", "SWEEP DEPTH", " st");
-    addEngineKnob ("globalLayerBalance", "LAYER BAL", "");
-    addEngineKnob ("globalLayerDelay", "LAYER DELAY", " ms");
-    addEngineKnob ("globalLayerDetune", "LAYER DETUNE", " st");
 
     // Master Distortion setup
     distortionEnableButton.setButtonText ("MACKITY");

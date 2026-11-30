@@ -37,6 +37,8 @@ public:
             expect (sounding >= 14, juce::String (sounding) + " of 16 pads sound");
             expectWithinAbsoluteError (rig.get ("distortionDrive"), 0.35f, 0.01f);
             expectEquals (rig.proc.getSequencerBpm(), 133.0);
+            expectWithinAbsoluteError (rig.get ("variation"), 1.0f, 0.01f);
+            expectWithinAbsoluteError (rig.get ("directToGrains"), 0.7f, 0.01f);
         }
 
         beginTest ("The session's copy of the sample is exact");

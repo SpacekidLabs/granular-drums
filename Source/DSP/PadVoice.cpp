@@ -29,7 +29,9 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     if (! active)
         return;
 
+    character.seed ((juce::uint32) sound->seed);
     random.seed (hitSeed);
+    variation = s.variation * 2.0f;
     sampleRate = newSampleRate;
     sourceStep = sound->sampleRate / sampleRate;
     fading = false;
@@ -37,14 +39,14 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     phase = 0;
     velocityGain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), velocityCurve);
 
-    hitDecayJitter = 1.0 + 0.15 * random.nextBipolar();
-    hitFilterSweepScale = (0.8 + velocity * 0.4) * (1.0 + 0.2 * random.nextBipolar());
-    hitPitchSweepLength = sampleRate * sound->pitchSweepLen * (1.0 + 0.2 * random.nextBipolar());
-    hitDensitySweepJitter = 1.0 + 0.2 * random.nextBipolar();
+    hitDecayJitter = 1.0 + vary (0.15);
+    hitFilterSweepScale = (0.8 + velocity * 0.4) * (1.0 + vary (0.2));
+    hitPitchSweepLength = sampleRate * sound->pitchSweepLen * (1.0 + vary (0.2));
+    hitDensitySweepJitter = 1.0 + vary (0.2);
 
     // Harder hits start higher
-    startPitch = (sound->noisy ? 0.0 : s.pitchSweepDepth) + (velocity - 0.7) * 3.0 + 1.5 * random.nextBipolar();
-    hitPitchJitter = random.nextBipolar() * s.drift;
+    startPitch = (sound->noisy ? 0.0 : s.pitchSweepDepth) + (velocity - 0.7) * 3.0 + vary (1.5);
+    hitPitchJitter = vary (0.75);
 
     filterS1[0] = filterS1[1] = filterS2[0] = filterS2[1] = 0.0;
     mainPlayhead = 0.0;
@@ -82,29 +84,32 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
         const double progress = ampLength > 0 ? juce::jmin (1.0, (double) phase / ampLength) : 0.0;
 
         const double jitterSamples = juce::jmin (sound->sampleRate * s.grainSprayMs * 0.001, sourceLength * 0.25);
-        const double offset = random.nextBipolar() * jitterSamples;
+        const float fixedOffset = character.nextBipolar(), otherOffset = random.nextBipolar();
+        const double offset = varied (fixedOffset, otherOffset) * jitterSamples;
 
-        const double pitchJitter = random.nextBipolar() * s.grainPitchJitter * (1.0 + progress * 2.0);
-        const double step = rate * (1.0 + 0.02 * random.nextBipolar()) * std::pow (2.0, pitchJitter / 12.0);
+        const double pitchJitter = vary (1.0 + progress * 2.0);
+        const double step = rate * (1.0 + vary (0.02)) * std::pow (2.0, pitchJitter / 12.0);
 
         // The grain's length in the output, kept to what the source can feed at this rate
         double grainSamples = sampleRate * s.grainSizeMs * 0.001
-                              * juce::jmax (0.01, 1.0 + s.grainSizeJitter * random.nextBipolar());
+                              * juce::jmax (0.01, 1.0 + vary (0.2));
         grainSamples = juce::jmax (grainSamples, sampleRate * 0.002);
         grainSamples = juce::jmax (4.0, juce::jmin (grainSamples, sourceLength * 0.5 / step));
         g.windowInc = 1.0 / grainSamples;
 
         const double span = grainSamples * step;
         const double start = juce::jlimit (0.0, juce::jmax (0.0, sourceLength - span - 1.0), startPos + offset);
-        const bool reversed = random.next() < s.reverse * (0.5 + progress * 0.5);
+        const float fixedChance = character.next(), otherChance = random.next();
+        const bool otherDecides = random.next() < variation;
+        const bool reversed = (otherDecides ? otherChance : fixedChance) < s.reverse * (0.5 + progress * 0.5);
         g.rate = reversed ? -step : step;
         g.position = reversed ? juce::jmin (start + span, sourceLength - 1.0) : start;
 
         g.windowPhase = 0.0;
-        g.amp = 1.0f + 0.1f * random.nextBipolar();
+        g.amp = 1.0f + (float) vary (0.1);
 
-        const float maxPan = juce::jmin (1.0f, s.panJitter * (1.0f + (float) progress));
-        const float angle = juce::MathConstants<float>::pi * 0.25f * (1.0f + random.nextBipolar() * maxPan);
+        const float pan = juce::jlimit (-1.0f, 1.0f, (float) vary (0.45 * (1.0 + progress)));
+        const float angle = juce::MathConstants<float>::pi * 0.25f * (1.0f + pan);
         g.panL = std::cos (angle);
         g.panR = std::sin (angle);
         return;
@@ -135,13 +140,15 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
 
     const double filterLength = sampleRate * s.filterSweepTime * hitFilterSweepScale;
     const double densityLength = sampleRate * s.decay * sound->densitySweepRatio * hitDensitySweepJitter;
-    const int layerDelaySamples = (int) (sampleRate * s.layerDelayMs * 0.001);
-    const double layerDetuneMult = std::pow (2.0, s.layerDetune / 12.0);
     const int transientStartFade = (int) (sampleRate * 0.008);
     const int transientEndFade = (int) (sampleRate * 0.020);
     const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
-    const float directWeight = (1.0f - s.layerBalance) * 2.0f;
-    const float granularWeight = s.layerBalance * 2.0f;
+
+    // Up to the middle the grains fade in, from there the sample's start fades out;
+    // below it the sample carries on under the grains
+    const float d = s.directToGrains;
+    const float directStart = juce::jmin (1.0f, 2.0f - 2.0f * d), directTail = juce::jmax (0.0f, 1.0f - 2.0f * d);
+    const float grainStart = juce::jmax (0.0f, 2.0f * d - 1.0f), grainTail = juce::jmin (1.0f, 2.0f * d);
 
     auto curve = [this] (double length, double power)
     {
@@ -189,18 +196,18 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             return;
         }
 
-        if (phase >= layerDelaySamples)
+        if (samplesUntilNextGrain <= 0.0)
         {
-            if (samplesUntilNextGrain <= 0.0)
-            {
-                spawnGrain (mainPlayhead, pitch * layerDetuneMult, s);
-                samplesUntilNextGrain = (sampleRate / density) * (1.0 + 0.1 * random.nextBipolar());
-            }
-            samplesUntilNextGrain -= 1.0;
+            spawnGrain (mainPlayhead, pitch, s);
+            samplesUntilNextGrain = (sampleRate / density) * (1.0 + vary (0.1));
         }
+        samplesUntilNextGrain -= 1.0;
+
+        const float directGain = directTail + (directStart - directTail) * (float) directMix;
+        const float grainGain = grainTail + (grainStart - grainTail) * (float) directMix;
 
         float directL = 0.0f, directR = 0.0f;
-        if (directMix > 0.0)
+        if (directGain > 0.0f)
         {
             const int index = (int) directPlayhead;
             if (index + 1 < sourceLength)
@@ -252,8 +259,8 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         }
 
         const float level = sound->gain * velocityGain;
-        double out[2] = { (double) ((directL * (float) directMix * directWeight + grainL * (float) (1.0 - directMix) * granularWeight) * level),
-                          (double) ((directR * (float) directMix * directWeight + grainR * (float) (1.0 - directMix) * granularWeight) * level) };
+        double out[2] = { (double) ((directL * directGain + grainL * grainGain) * level),
+                          (double) ((directR * directGain + grainR * grainGain) * level) };
 
         for (int ch = 0; ch < 2; ++ch)
         {

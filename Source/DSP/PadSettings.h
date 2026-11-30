@@ -16,15 +16,10 @@ struct PadSettings
     float grainSprayMs = 10.0f;
     float filterRes = 0.707f;
     float reverse = 0.1f;
-    float drift = 0.75f;
-    float grainSizeJitter = 0.2f;
-    float grainPitchJitter = 1.0f;
-    float panJitter = 0.45f;
+    float variation = 0.5f;      // 0: every hit the same; 0.5: the amounts below; 1: twice that
+    float directToGrains = 0.5f; // 0: only the sample; 1: only grains
     float filterSweepTime = 0.3f;
     float pitchSweepDepth = 18.0f;
-    float layerBalance = 0.5f;
-    float layerDelayMs = 0.0f;
-    float layerDetune = 0.0f;
 };
 
 using KitSettings = std::array<PadSettings, numPads>;
@@ -51,13 +46,8 @@ private:
     std::atomic<float>* grainSpray;
     std::atomic<float>* filterRes;
     std::atomic<float>* reverse;
-    std::atomic<float>* drift;
-    std::atomic<float>* grainSizeJitter;
-    std::atomic<float>* grainPitchJitter;
-    std::atomic<float>* panJitter;
+    std::atomic<float>* variation;
+    std::atomic<float>* directToGrains;
     std::atomic<float>* filterSweepTime;
     std::atomic<float>* pitchSweepDepth;
-    std::atomic<float>* layerBalance;
-    std::atomic<float>* layerDelay;
-    std::atomic<float>* layerDetune;
 };

@@ -119,7 +119,7 @@ public:
         PadEventList events;
         events.add ({ 0, 0, 0.7f });
         KitSettings kit;
-        kit[0].pitchSweepDepth = kit[0].drift = kit[0].grainPitchJitter = kit[0].panJitter = 0.0f;
+        kit[0].pitchSweepDepth = kit[0].variation = 0.0f;
         kit[0].decay = decay;
         Buffer out (2, juce::roundToInt (hostRate));
         out.clear();
@@ -196,3 +196,114 @@ public:
 };
 
 static VelocityTests velocityTests;
+
+class VariationTests : public juce::UnitTest
+{
+public:
+    VariationTests() : UnitTest ("Variation") {}
+
+    static float difference (const Buffer& a, int startA, const Buffer& b, int startB, int num)
+    {
+        float m = 0.0f;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < num; ++i)
+                m = juce::jmax (m, std::abs (a.getSample (ch, startA + i) - b.getSample (ch, startB + i)));
+        return m;
+    }
+
+    static Buffer twoHits (float variation, int pad)
+    {
+        Rig rig;
+        rig.load (hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0);
+        rig.set ("globalReverse", 0.5f);
+        rig.set ("variation", variation);
+        return rig.render (120000, { Rig::on (pad, 700), Rig::on (pad, 60123) });
+    }
+
+    void runTest() override
+    {
+        beginTest ("At 0 a pad repeats the same hit, sample for sample");
+        for (int pad = 0; pad < 16; ++pad)
+        {
+            const auto out = twoHits (0.0f, pad);
+            expect (difference (out, 700, out, 60123, 50000) == 0.0f, "pad " + juce::String (pad + 1));
+        }
+
+        beginTest ("More of it differs more");
+        {
+            float last = 0.0f;
+            for (float v : { 0.0f, 0.1f, 0.5f, 1.0f })
+            {
+                float sum = 0.0f;
+                for (int pad = 0; pad < 16; ++pad)
+                {
+                    const auto out = twoHits (v, pad);
+                    sum += difference (out, 700, out, 60123, 20000) / (out.getMagnitude (700, 20000) + 1.0e-6f);
+                }
+                logMessage ("variation " + juce::String (v, 1) + ": largest difference " + juce::String (sum / 16.0f, 2) + " of the peak, on average");
+                expect (v == 0.0f || sum > last * 0.95f);
+                last = sum;
+            }
+        }
+
+        beginTest ("Two offline renders from the same state are identical");
+        {
+            Rig first;
+            expect (first.load (hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0));
+            first.set ("variation", 0.8f);
+            first.set ("distortionEnable", 1.0f);
+            for (int p = 0; p < 16; ++p)
+                for (int s = 0; s < 16; ++s)
+                    first.proc.setSequencerStep (p, s, (p * 7 + s * 3) % 5 == 0);
+            first.proc.setSequencerPlaying (true);
+            juce::MemoryBlock state;
+            first.proc.getStateInformation (state);
+
+            std::vector<Buffer> renders;
+            for (int k = 0; k < 2; ++k)
+            {
+                Rig rig;
+                rig.proc.setStateInformation (state.getData(), (int) state.getSize());
+                rig.proc.prepareToPlay (48000.0, 512);
+                renders.push_back (rig.render (144000));
+            }
+            expect (renders[0].getMagnitude (0, 144000) > 0.05f);
+            expect (difference (renders[0], 0, renders[1], 0, 144000) == 0.0f);
+
+            // And again from the same instance, as a host bounces twice
+            Rig rig;
+            rig.proc.setStateInformation (state.getData(), (int) state.getSize());
+            for (int k = 0; k < 2; ++k)
+            {
+                rig.proc.prepareToPlay (48000.0, 512);
+                expect (difference (renders[0], 0, rig.render (144000), 0, 144000) == 0.0f);
+            }
+        }
+
+        beginTest ("Direct to Grains goes from the sample alone to grains alone");
+        {
+            const auto file = sine (1000.0, 0.5, 48000.0);
+            auto play = [&file] (float d, float spray)
+            {
+                PadEngine engine;
+                engine.prepare (48000.0);
+                engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, "grit"));
+                PadEventList events;
+                events.add ({ 0, 4, 1.0f });
+                KitSettings kit;
+                kit[4].variation = 0.0f;
+                kit[4].directToGrains = d;
+                kit[4].grainSprayMs = spray;
+                Buffer out (2, 9600);
+                out.clear();
+                engine.process (out, events, kit);
+                return out;
+            };
+            expect (difference (play (0.0f, 0.0f), 0, play (0.0f, 40.0f), 0, 9600) == 0.0f, "no grains at 0");
+            expect (difference (play (1.0f, 0.0f), 0, play (1.0f, 40.0f), 0, 9600) > 0.001f);
+            expect (db (rms (play (0.0f, 0.0f), 0, 480)) > db (rms (play (1.0f, 0.0f), 0, 480)) - 30.0f);
+        }
+    }
+};
+
+static VariationTests variationTests;

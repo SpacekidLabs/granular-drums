@@ -65,8 +65,16 @@ void migrateState (juce::ValueTree& state)
     if (getParam (state, "distortionEnable", 1.0f) < 0.5f)
         setParam (state, "distortionOutput", 1.0f);
 
+    // The four jitters became Variation, where 0.5 is what their defaults were
+    setParam (state, "variation", juce::jlimit (0.0f, 1.0f, 0.125f * (getParam (state, "globalAnalogDrift", 0.75f) / 0.75f
+                                                                      + getParam (state, "globalGrainSizeJitter", 0.2f) / 0.2f
+                                                                      + getParam (state, "globalGrainPitchJitter", 1.0f)
+                                                                      + getParam (state, "globalPanJitter", 0.45f) / 0.45f)));
+    setParam (state, "directToGrains", getParam (state, "globalLayerBalance", 0.5f));
+
     // Parameters that no longer exist
-    for (auto* prefix : { "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
+    for (auto* prefix : { "globalAnalogDrift", "globalGrainSizeJitter", "globalGrainPitchJitter", "globalPanJitter", "globalLayer",
+                          "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
         for (int i = state.getNumChildren(); --i >= 0;)
             if (state.getChild (i).getProperty ("id").toString().startsWith (prefix))
                 state.removeChild (i, nullptr);
@@ -724,34 +732,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalAnalogDrift", 1),
-        "Analog Drift",
-        juce::NormalisableRange<float> (0.0f, 4.0f, 0.01f),
-        0.75f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalGrainSizeJitter", 1),
-        "Grain Size Jitter",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
-        0.2f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalGrainPitchJitter", 1),
-        "Grain Pitch Jitter",
-        juce::NormalisableRange<float> (0.0f, 12.0f, 0.01f),
-        1.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalPanJitter", 1),
-        "Stereo Pan Jitter",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
-        0.45f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("globalFilterSweepTime", 1),
         "Filter Sweep Time",
         juce::NormalisableRange<float> (0.01f, 2.0f, 0.01f, 0.5f),
@@ -766,24 +746,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalLayerBalance", 1),
-        "Layer Balance",
+        juce::ParameterID ("variation", 1),
+        "Variation",
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
         0.5f
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalLayerDelay", 1),
-        "Layer Delay",
-        juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f, 0.5f),
-        0.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalLayerDetune", 1),
-        "Layer Detune",
-        juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f),
-        0.0f
+        juce::ParameterID ("directToGrains", 1),
+        "Direct to Grains",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
+        0.5f
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterBool> (
