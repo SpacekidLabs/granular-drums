@@ -125,14 +125,16 @@ public:
                     for (float drive : { 0.05f, 0.2f, 0.5f, 0.8f, 1.0f })
                     {
                         std::vector<float> differences;
+                        rig.proc.setRandomSeed (100);
                         for (int k = 0; k < numSounds; ++k)
                         {
-                            juce::Random::getSystemRandom().setSeed (100 + k);
                             rig.proc.randomizePad (pad);
                             rig.set ("pitch" + juce::String (pad), 0.0f);
                             rig.set (id, 0.0f);
+                            rig.proc.prepareToPlay (sr, 512);
                             const float clean = weighted (rig.render (12000, { Rig::on (pad) }), sr);
                             rig.set (id, drive);
+                            rig.proc.prepareToPlay (sr, 512);
                             differences.push_back (std::abs (weighted (rig.render (12000, { Rig::on (pad) }), sr) - clean));
                         }
                         std::sort (differences.begin(), differences.end());

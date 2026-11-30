@@ -111,7 +111,6 @@ int main (int argc, char* argv[])
         return 0;
     }
 
-    juce::Random::getSystemRandom().setSeed (1);
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
 

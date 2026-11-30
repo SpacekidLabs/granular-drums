@@ -92,7 +92,9 @@ private:
     void _setNoSample();
     void _clearPads();
     void _assignSliceToPad (int padIndex);
-    int _createPadSoundSeed() const;
+    void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
+
+    int _createPadSoundSeed();
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
     static bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination);
@@ -130,6 +132,7 @@ private:
     std::atomic<float> patternDensity { 0.5f };
     std::atomic<bool> sequencerPlaying { false };
     std::atomic<double> sequencerBpm { 120.0 };
+    juce::Random random;
 
     std::atomic<bool> isSyncedToHostCached { false };
     std::atomic<bool> hostPlayingCached { false };

@@ -222,9 +222,9 @@ void GranularDrumsProcessor::_clearPads()
         padEngine.setPadSound (i, nullptr);
 }
 
-int GranularDrumsProcessor::_createPadSoundSeed() const
+int GranularDrumsProcessor::_createPadSoundSeed()
 {
-    return 1 + juce::Random::getSystemRandom().nextInt (0x3fffffff);
+    return 1 + random.nextInt (0x3fffffff);
 }
 
 void GranularDrumsProcessor::randomizeAllPads()
@@ -242,19 +242,20 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
             return;
 
         auto& slot = padSlots[padIndex];
-        slot.region = slot.home = regions[(size_t) juce::Random::getSystemRandom().nextInt ((int) regions.size())];
+        slot.region = slot.home = regions[(size_t) random.nextInt ((int) regions.size())];
         slot.seed = _createPadSoundSeed();
         _assignSliceToPad (padIndex);
     }
+    float randomPitch = 0.0f;
 
     // Randomize pitch parameter between -12 and +12 semitones
     if (auto* param = apvts.getParameter ("pitch" + juce::String (padIndex)))
     {
-        const float randomPitch = std::round (-12.0f + juce::Random::getSystemRandom().nextFloat() * 24.0f);
         param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
     }
 
     ++kitVersion;
+        randomPitch = std::round (-12.0f + random.nextFloat() * 24.0f);
 }
 
 const juce::String GranularDrumsProcessor::getName() const
@@ -936,7 +937,8 @@ void GranularDrumsProcessor::clearPattern()
 void GranularDrumsProcessor::randomizePattern()
 {
     _rememberPattern();
-    sequencer.setPattern (PatternTools::randomPattern (patternDensity, juce::Random::getSystemRandom()));
+    const juce::ScopedLock lock (kitLock);
+    sequencer.setPattern (PatternTools::randomPattern (patternDensity, random));
 }
 
 void GranularDrumsProcessor::previousPattern()

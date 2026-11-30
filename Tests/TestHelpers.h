@@ -160,6 +160,7 @@ struct Rig
 {
     explicit Rig (double sr = 48000.0, int block = 512) : sampleRate (sr), blockSize (block)
     {
+        proc.setRandomSeed (1);
         proc.setPlayConfigDetails (0, 2, sr, block);
         proc.prepareToPlay (sr, block);
         set ("distortionEnable", 0.0f);
