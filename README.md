@@ -2,27 +2,33 @@
 
 Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across a 16-pad grid, and includes granular playback controls, sequencing, modulation, and master character processing.
 
-## Formats
+## Install
 
-- VST3
-- Audio Unit
-- Standalone app
+You need a Mac with macOS 11 or later (Apple Silicon or Intel) and a DAW that hosts VST3 or CLAP instruments.
 
-## Requirements
+1. Download `Granular-Drums-<version>-universal.pkg` from [Releases](https://github.com/SpacekidLabs/granular-drums/releases).
+2. Open it. The installer isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 14 or earlier you can instead right-click the file and choose **Open**.
+3. Restart your DAW or rescan its plug-ins. Granular Drums shows up as an instrument.
 
-- CMake 3.22 or newer
-- A C++20 compiler
-- macOS build tools/Xcode command line tools for AU, VST3, and standalone builds
-- Network access on first configure so CMake can fetch JUCE 8.0.4
+It installs these two plug-ins and nothing else:
+
+- `/Library/Audio/Plug-Ins/VST3/Granular Drums.vst3`
+- `/Library/Audio/Plug-Ins/CLAP/Granular Drums.clap`
+
+**To uninstall**, delete those two files and restart your DAW.
 
 ## Build
 
+You need CMake 3.22 or newer, the Xcode Command Line Tools, and network access on the first configure (CMake fetches pinned versions of JUCE 8.0.4 and clap-juce-extensions).
+
 ```sh
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-Built plugin formats are written under `build/GranularDrums_artefacts/`.
+The VST3 and CLAP are written under `build/GranularDrums_artefacts/Release/`.
+
+To build the universal installer, run `scripts/make-pkg.sh`. It writes `build/pkg/Granular-Drums-<version>-universal.pkg`.
 
 ## Source Layout
 

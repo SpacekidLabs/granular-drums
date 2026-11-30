@@ -1,19 +1,27 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(GranularDrums VERSION 1.0.0)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+
+project(GranularDrums VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Fetch JUCE
+# Pinned: JUCE by archive hash, clap-juce-extensions by commit
 include(FetchContent)
 FetchContent_Declare(
     juce
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.4
+    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.4.tar.gz
+    URL_HASH SHA256=0effe9823a6fd8a4f98e5c08be7d308350e417b2d15dcf34011e778fefbbf005
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
-FetchContent_MakeAvailable(juce)
+FetchContent_Declare(
+    clap-juce-extensions
+    GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+    GIT_TAG        3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
+)
+FetchContent_MakeAvailable(juce clap-juce-extensions)
 
 # Add our plugin
 juce_add_plugin(GranularDrums
@@ -22,7 +30,7 @@ juce_add_plugin(GranularDrums
     BUNDLE_ID "com.antigravityaudio.granulardrums"
     PLUGIN_MANUFACTURER_CODE Anti
     PLUGIN_CODE GrDr
-    FORMATS VST3 AU Standalone
+    FORMATS VST3
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -64,7 +72,6 @@ target_compile_definitions(GranularDrums
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_STRICT_REFCOUNTEDPOINTER=1
-        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
 )
 
@@ -86,4 +93,9 @@ target_link_libraries(GranularDrums
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
+)
+
+clap_juce_extensions_plugin(TARGET GranularDrums
+    CLAP_ID "com.antigravityaudio.granulardrums"
+    CLAP_FEATURES instrument sampler drum-machine stereo
 )
