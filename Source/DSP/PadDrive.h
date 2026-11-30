@@ -11,7 +11,7 @@ public:
     void start (float newDrive, double sampleRate)
     {
         decay = std::exp (-1.0 / (sampleRate * 0.2));
-        gainSmoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.002));
+        gainSmoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.0008));
         amountSmoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.005));
         emphasis = 1.0 - std::exp (-2.0 * 3.14159265358979 * std::min (1500.0, sampleRate * 0.2) / sampleRate);
         bassCut = 1.0 - std::exp (-2.0 * 3.14159265358979 * 38.0 / sampleRate);

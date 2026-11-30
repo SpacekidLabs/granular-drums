@@ -120,16 +120,26 @@ public:
                 {
                     juce::String line (name + ", " + roleName (pad) + ":");
                     const juce::String id = "drive" + juce::String (pad);
-                    rig.set (id, 0.0f);
-                    const float clean = weighted (rig.render (12000, { Rig::on (pad) }), sr);
+                    // Many sounds, as the region and the grains decide how peaky a hit is
+                    constexpr int numSounds = 100;
                     for (float drive : { 0.05f, 0.2f, 0.5f, 0.8f, 1.0f })
                     {
-                        rig.set (id, drive);
-                        const float difference = weighted (rig.render (12000, { Rig::on (pad) }), sr) - clean;
-                        line << " " << juce::String (difference, 1);
-                        expect (std::abs (difference) < 1.8f, name + " " + roleName (pad) + " at " + juce::String (drive) + ": " + juce::String (difference, 2) + " dB");
+                        std::vector<float> differences;
+                        for (int k = 0; k < numSounds; ++k)
+                        {
+                            juce::Random::getSystemRandom().setSeed (100 + k);
+                            rig.proc.randomizePad (pad);
+                            rig.set ("pitch" + juce::String (pad), 0.0f);
+                            rig.set (id, 0.0f);
+                            const float clean = weighted (rig.render (12000, { Rig::on (pad) }), sr);
+                            rig.set (id, drive);
+                            differences.push_back (std::abs (weighted (rig.render (12000, { Rig::on (pad) }), sr) - clean));
+                        }
+                        std::sort (differences.begin(), differences.end());
+                        line << " " << juce::String (differences[numSounds / 2], 1) << "/" << juce::String (differences.back(), 1);
+                        expect (differences.back() < 1.5f, name + " " + roleName (pad) + " at " + juce::String (drive) + ": " + juce::String (differences.back(), 2) + " dB");
                     }
-                    logMessage (line + " dB at drive 0.05 to 1");
+                    logMessage (line + " dB at drive 0.05 to 1, typical/worst of 100 sounds");
                 }
             }
         }
