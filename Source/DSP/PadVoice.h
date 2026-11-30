@@ -1,0 +1,86 @@
+#pragma once
+
+#include "PadSettings.h"
+#include "PadSound.h"
+
+// Small generator of its own: the audio thread must not touch the shared one
+class VoiceRandom
+{
+public:
+    void seed (juce::uint32 s) { state = s != 0 ? s : 0x9e3779b9u; }
+
+    float next() // 0..1
+    {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return (float) (state >> 8) * (1.0f / 16777216.0f);
+    }
+
+    float nextBipolar() { return next() * 2.0f - 1.0f; }
+
+private:
+    juce::uint32 state = 0x9e3779b9u;
+};
+
+// One hit of one pad
+class PadVoice
+{
+public:
+    void start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings&, double sampleRate, juce::uint32 hitSeed);
+    void fadeOut();
+    void stop();
+
+    // Adds to the output
+    void render (float* left, float* right, int numSamples, const PadSettings&);
+
+    bool isActive() const { return active; }
+    bool isFading() const { return fading; }
+    int getPad() const { return pad; }
+    float getFadeGain() const { return fadeGain; }
+    float getLastLeft() const { return lastLeft; }
+    float getLastRight() const { return lastRight; }
+
+    static constexpr double fadeOutSeconds = 0.004;
+
+private:
+    struct Grain
+    {
+        double position = 0.0;
+        double rate = 1.0;
+        double windowPhase = 0.0;
+        double windowInc = 0.0;
+        float amp = 1.0f;
+        float panL = 1.0f;
+        float panR = 1.0f;
+        bool active = false;
+    };
+
+    void spawnGrain (double startPos, double rate, const PadSettings&);
+
+    std::array<Grain, 64> grains;
+    PadSound::Ptr sound;
+    VoiceRandom random;
+    int pad = 0;
+    bool active = false;
+    bool fading = false;
+    float fadeGain = 1.0f;
+    float fadeStep = 0.0f;
+    float lastLeft = 0.0f, lastRight = 0.0f;
+
+    double sampleRate = 44100.0;
+    int phase = 0;
+    int ampLength = 0;
+    double startPitch = 0.0;
+    double hitPitchJitter = 0.0;
+    double hitDecayJitter = 1.0;
+    double hitFilterSweepScale = 1.0;
+    double hitPitchSweepLength = 0.0;
+    double hitDensitySweepJitter = 1.0;
+
+    double filterS1[2] = {};
+    double filterS2[2] = {};
+    double samplesUntilNextGrain = 0.0;
+    double mainPlayhead = 0.0;
+    double directPlayhead = 0.0;
+};

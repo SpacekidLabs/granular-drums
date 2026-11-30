@@ -52,9 +52,14 @@ target_sources(GranularDrums
         Source/PluginEditor.h
         Source/DSP/AnalysisEngine.cpp
         Source/DSP/AnalysisEngine.h
-        Source/DSP/PadPlaybackEngine.cpp
-        Source/DSP/PadPlaybackEngine.h
-        Source/DSP/GranularSynth.cpp
+        Source/DSP/PadEngine.cpp
+        Source/DSP/PadEngine.h
+        Source/DSP/PadSettings.cpp
+        Source/DSP/PadSettings.h
+        Source/DSP/PadSound.cpp
+        Source/DSP/PadSound.h
+        Source/DSP/PadVoice.cpp
+        Source/DSP/PadVoice.h
         Source/DSP/RegionAnalysisEngine.cpp
         Source/DSP/RegionAnalysisEngine.h
         Source/UI/GranularDrumsLookAndFeel.cpp

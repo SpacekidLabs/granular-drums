@@ -2,7 +2,7 @@
 
 #include <JuceHeader.h>
 #include "DSP/AnalysisEngine.h"
-#include "DSP/PadPlaybackEngine.h"
+#include "DSP/PadEngine.h"
 #include "DSP/MackityProcessor.h"
 
 class GranularDrumsProcessor  : public juce::AudioProcessor
@@ -46,7 +46,7 @@ public:
     void updateActiveSlices (bool isNewFileLoaded = false);
     void randomizeAllPads();
     void randomizePad (int padIndex);
-    bool isPadPlaying (int padIndex) const { return playbackEngine.isPadPlaying (padIndex); }
+    bool isPadPlaying (int padIndex) const { return padEngine.isPadPlaying (padIndex); }
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     
@@ -90,6 +90,7 @@ public:
     }
 
 private:
+    void _clearPads();
     void _assignSliceToPad (int padIndex);
     int _createPadSoundSeed() const;
     void _restoreSampleState (const juce::ValueTree& state);
@@ -102,8 +103,13 @@ private:
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     AnalysisEngine analysisEngine;
-    PadPlaybackEngine playbackEngine;
+    PadEngine padEngine;
+    PadEventList blockEvents;
+    KitSettingsReader kitSettings;
     MackityProcessor mackityProcessor;
+    std::atomic<float>* distortionEnable;
+    std::atomic<float>* distortionDrive;
+    std::atomic<float>* distortionOutput;
     
     juce::AudioBuffer<float> currentBuffer;
     std::vector<RegionMarker> currentMarkers;

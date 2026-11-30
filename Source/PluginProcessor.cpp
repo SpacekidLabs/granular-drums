@@ -71,7 +71,11 @@ GranularDrumsProcessor::GranularDrumsProcessor()
 #else
     :
 #endif
-    apvts (*this, nullptr, "Parameters", createParameterLayout())
+    apvts (*this, nullptr, "Parameters", createParameterLayout()),
+    kitSettings (apvts),
+    distortionEnable (apvts.getRawParameterValue ("distortionEnable")),
+    distortionDrive (apvts.getRawParameterValue ("distortionDrive")),
+    distortionOutput (apvts.getRawParameterValue ("distortionOutput"))
 {
     clearPattern();
     analysisEngine.onAnalysisFinished = [this] (const std::vector<RegionMarker>& markers,
@@ -138,28 +142,15 @@ void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
         if (numSamples > maxSliceLength)
             numSamples = maxSliceLength;
             
-        auto* pitchParam = apvts.getRawParameterValue ("pitch" + juce::String (padIndex));
-        auto* decayParam = apvts.getRawParameterValue ("decay" + juce::String (padIndex));
-        auto* monoParam = apvts.getRawParameterValue ("mono" + juce::String (padIndex));
-        auto* globalPitchParam = apvts.getRawParameterValue ("globalPitch");
-        auto* globalDecayParam = apvts.getRawParameterValue ("globalDecay");
-        auto* globalGrainSizeParam = apvts.getRawParameterValue ("globalGrainSize");
-        auto* globalGrainSprayParam = apvts.getRawParameterValue ("globalGrainSpray");
-        auto* globalFilterResParam = apvts.getRawParameterValue ("globalFilterRes");
-        auto* globalReverseParam = apvts.getRawParameterValue ("globalReverse");
-        auto* globalAnalogDriftParam = apvts.getRawParameterValue ("globalAnalogDrift");
-        auto* globalGrainSizeJitterParam = apvts.getRawParameterValue ("globalGrainSizeJitter");
-        auto* globalGrainPitchJitterParam = apvts.getRawParameterValue ("globalGrainPitchJitter");
-        auto* globalPanJitterParam = apvts.getRawParameterValue ("globalPanJitter");
-        auto* globalFilterSweepTimeParam = apvts.getRawParameterValue ("globalFilterSweepTime");
-        auto* globalPitchSweepDepthParam = apvts.getRawParameterValue ("globalPitchSweepDepth");
-        auto* globalLayerBalanceParam = apvts.getRawParameterValue ("globalLayerBalance");
-        auto* globalLayerDelayParam = apvts.getRawParameterValue ("globalLayerDelay");
-        auto* globalLayerDetuneParam = apvts.getRawParameterValue ("globalLayerDetune");
-            
         if (numSamples > 0)
-            playbackEngine.setPadSlice (padIndex, currentBuffer, startSample, numSamples, padSoundSeeds[padIndex], pitchParam, decayParam, monoParam, category, globalPitchParam, globalDecayParam, globalGrainSizeParam, globalGrainSprayParam, globalFilterResParam, globalReverseParam, globalAnalogDriftParam, globalGrainSizeJitterParam, globalGrainPitchJitterParam, globalPanJitterParam, globalFilterSweepTimeParam, globalPitchSweepDepthParam, globalLayerBalanceParam, globalLayerDelayParam, globalLayerDetuneParam);
+            padEngine.setPadSound (padIndex, new PadSound (currentBuffer, startSample, numSamples, padSoundSeeds[padIndex], category));
     }
+}
+
+void GranularDrumsProcessor::_clearPads()
+{
+    for (int i = 0; i < numPads; ++i)
+        padEngine.setPadSound (i, nullptr);
 }
 
 int GranularDrumsProcessor::_createPadSoundSeed() const
@@ -170,8 +161,7 @@ int GranularDrumsProcessor::_createPadSoundSeed() const
 void GranularDrumsProcessor::randomizeAllPads()
 {
     if (activeMarkers.empty()) return;
-    suspendProcessing (true);
-    playbackEngine.clearPads();
+    _clearPads();
     
     for (int i = 0; i < 16; ++i)
     {
@@ -187,7 +177,6 @@ void GranularDrumsProcessor::randomizeAllPads()
             param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
         }
     }
-    suspendProcessing (false);
     
     juce::MessageManager::callAsync ([this]() {
         if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
@@ -199,7 +188,6 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
 {
     if (activeMarkers.empty() || padIndex < 0 || padIndex >= 16) return;
     
-    suspendProcessing (true);
     padMarkerIndices[padIndex] = juce::Random::getSystemRandom().nextInt ((int)activeMarkers.size());
     padSoundSeeds[padIndex] = _createPadSoundSeed();
     _assignSliceToPad (padIndex);
@@ -211,7 +199,6 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
         randomPitch = std::round (randomPitch);
         param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
     }
-    suspendProcessing (false);
     
     juce::MessageManager::callAsync ([this]() {
         if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
@@ -253,7 +240,10 @@ bool GranularDrumsProcessor::isMidiEffect() const
 
 double GranularDrumsProcessor::getTailLengthSeconds() const
 {
-    return 0.0;
+    double longest = 0.0;
+    for (const auto& pad : kitSettings.read())
+        longest = juce::jmax (longest, (double) pad.decay);
+    return longest * 1.15 + 0.01; // the decay varies by up to 15%
 }
 
 int GranularDrumsProcessor::getNumPrograms()
@@ -284,13 +274,13 @@ void GranularDrumsProcessor::changeProgramName (int index, const juce::String& n
 
 void GranularDrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    playbackEngine.prepareToPlay (sampleRate, samplesPerBlock);
+    juce::ignoreUnused (samplesPerBlock);
+    padEngine.prepare (sampleRate);
     mackityProcessor.prepareToPlay (sampleRate);
 }
 
 void GranularDrumsProcessor::releaseResources()
 {
-    playbackEngine.releaseResources();
 }
 
 bool GranularDrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -324,6 +314,17 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     int numSamples = buffer.getNumSamples();
     double sampleRate = getSampleRate();
     if (sampleRate <= 0.0) sampleRate = 44100.0;
+
+    // Hits are one-shot: note-offs are ignored
+    blockEvents.clear();
+    for (const auto metadata : midiMessages)
+    {
+        const auto message = metadata.getMessage();
+        if (message.isNoteOn())
+            blockEvents.add ({ metadata.samplePosition, message.getNoteNumber() - firstPadNote, message.getFloatVelocity() });
+        else if (message.isAllSoundOff())
+            padEngine.allSoundOff();
+    }
 
     bool triggeredByHost = false;
     bool currentlySynced = false;
@@ -378,10 +379,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                         {
                             if (sequencerSteps[pad][step16])
                             {
-                                midiMessages.addEvent (
-                                    juce::MidiMessage::noteOn (1, 36 + pad, 1.0f),
-                                    sampleOffset
-                                );
+                                blockEvents.add ({ sampleOffset, pad, 1.0f });
                             }
                         }
                     }
@@ -414,10 +412,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                 {
                     if (sequencerSteps[pad][step16])
                     {
-                        midiMessages.addEvent (
-                            juce::MidiMessage::noteOn (1, 36 + pad, 1.0f),
-                            sampleIdx
-                        );
+                        blockEvents.add ({ sampleIdx, pad, 1.0f });
                     }
                 }
                 
@@ -431,22 +426,10 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         internalSequencerStep = 0;
     }
 
-    playbackEngine.processBlock (buffer, midiMessages);
+    blockEvents.sort();
+    padEngine.process (buffer, blockEvents, kitSettings.read());
 
-    bool distEnabled = false;
-    float distDrive = 0.2f;
-    float distOutput = 0.8f;
-
-    if (auto* enableParam = apvts.getRawParameterValue ("distortionEnable"))
-        distEnabled = enableParam->load() > 0.5f;
-
-    if (auto* driveParam = apvts.getRawParameterValue ("distortionDrive"))
-        distDrive = driveParam->load();
-
-    if (auto* outputParam = apvts.getRawParameterValue ("distortionOutput"))
-        distOutput = outputParam->load();
-
-    mackityProcessor.processBlock (buffer, distDrive, distOutput, distEnabled);
+    mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), distortionEnable->load() > 0.5f);
 }
 
 void GranularDrumsProcessor::startAnalysis (const juce::File& file)
@@ -456,7 +439,7 @@ void GranularDrumsProcessor::startAnalysis (const juce::File& file)
 
 void GranularDrumsProcessor::triggerPad (int padIndex)
 {
-    playbackEngine.triggerPad (padIndex, 1.0f);
+    padEngine.triggerPad (padIndex);
 }
 
 bool GranularDrumsProcessor::hasEditor() const
@@ -583,9 +566,7 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
         currentMarkers.clear();
         activeMarkers.clear();
         std::fill_n (padSoundSeeds, 16, 0);
-        suspendProcessing (true);
-        playbackEngine.clearPads();
-        suspendProcessing (false);
+        _clearPads();
         return;
     }
 
@@ -609,9 +590,7 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
         currentMarkers.clear();
         activeMarkers.clear();
         std::fill_n (padSoundSeeds, 16, 0);
-        suspendProcessing (true);
-        playbackEngine.clearPads();
-        suspendProcessing (false);
+        _clearPads();
         return;
     }
 
@@ -683,11 +662,9 @@ bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampl
 
 void GranularDrumsProcessor::_restorePadAssignments()
 {
-    suspendProcessing (true);
-    playbackEngine.clearPads();
+    _clearPads();
     for (int i = 0; i < 16; ++i)
         _assignSliceToPad (i);
-    suspendProcessing (false);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::createParameterLayout()
@@ -861,14 +838,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
 
 void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
 {
-    suspendProcessing (true);
-    playbackEngine.clearPads();
+    _clearPads();
     activeMarkers.clear();
     
     int numSamplesInFile = currentBuffer.getNumSamples();
     if (numSamplesInFile <= 0 || currentBuffer.getNumChannels() == 0)
     {
-        suspendProcessing (false);
         return;
     }
         
@@ -913,7 +888,6 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
             _assignSliceToPad (i);
         }
 
-        suspendProcessing (false);
         return;
     }
     
@@ -1112,7 +1086,6 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
         _assignSliceToPad (i);
     }
 
-    suspendProcessing (false);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
