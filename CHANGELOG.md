@@ -4,3 +4,4 @@
 
 - The four mod slots, the LFO and the resonator are gone (17 parameters). Sessions that used them still open and play without them; automation of those parameters does nothing.
 - Files are loaded safely: the latest one dropped wins, and a file that can't be read, is empty or is longer than 10 minutes says so and leaves the kit alone.
+- Moving the selection only changes the pads whose region leaves it, and moving it back brings the kit back.

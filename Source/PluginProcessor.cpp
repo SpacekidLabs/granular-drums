@@ -9,6 +9,7 @@ constexpr const char* sampleStateName = "SAMPLE";
 constexpr const char* currentMarkersStateName = "CURRENT_MARKERS";
 constexpr const char* activeMarkersStateName = "ACTIVE_MARKERS";
 constexpr const char* markerStateName = "MARKER";
+constexpr const char* padStateName = "PAD";
 constexpr const char* padAssignmentsStateName = "PAD_ASSIGNMENTS";
 
 void removeChildrenWithName (juce::ValueTree& tree, const juce::Identifier& childName)
@@ -134,11 +135,10 @@ juce::String GranularDrumsProcessor::getLoadError() const
 RegionMarker GranularDrumsProcessor::getPadRegion (int padIndex) const
 {
     const juce::ScopedLock lock (kitLock);
-    const int index = padMarkerIndices[padIndex];
-    if (sample == nullptr || index < 0 || index >= (int) activeMarkers.size())
+    if (sample == nullptr)
         return {};
 
-    auto region = activeMarkers[(size_t) index];
+    auto region = padSlots[padIndex].region;
     region.lengthInSamples = juce::jlimit (0, juce::jmax (0, sample->buffer.getNumSamples() - region.sampleIndex), region.lengthInSamples);
     return region;
 }
@@ -150,11 +150,8 @@ void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
     if (region.lengthInSamples <= 0)
         return;
 
-    if (padSoundSeeds[padIndex] == 0)
-        padSoundSeeds[padIndex] = _createPadSoundSeed();
-
     const int length = juce::jmin (region.lengthInSamples, juce::roundToInt (sample->sampleRate * maxPadSeconds));
-    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSoundSeeds[padIndex], region.category));
+    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSlots[padIndex].seed, region.category));
 }
 
 void GranularDrumsProcessor::_clearPads()
@@ -178,11 +175,13 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
 {
     {
         const juce::ScopedLock lock (kitLock);
-        if (activeMarkers.empty() || padIndex < 0 || padIndex >= numPads)
+        const auto regions = _regionsInSelection();
+        if (regions.empty() || padIndex < 0 || padIndex >= numPads)
             return;
 
-        padMarkerIndices[padIndex] = juce::Random::getSystemRandom().nextInt ((int) activeMarkers.size());
-        padSoundSeeds[padIndex] = _createPadSoundSeed();
+        auto& slot = padSlots[padIndex];
+        slot.region = slot.home = regions[(size_t) juce::Random::getSystemRandom().nextInt ((int) regions.size())];
+        slot.seed = _createPadSoundSeed();
         _assignSliceToPad (padIndex);
     }
 
@@ -480,13 +479,16 @@ void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
 
     sampleTree.setProperty ("embeddedPcm16", juce::var (audioBlock), nullptr);
     sampleTree.addChild (createMarkerTree (currentMarkersStateName, sample->markers), -1, nullptr);
-    sampleTree.addChild (createMarkerTree (activeMarkersStateName, activeMarkers), -1, nullptr);
 
     juce::ValueTree padTree (padAssignmentsStateName);
     for (int i = 0; i < numPads; ++i)
     {
-        padTree.setProperty ("pad" + juce::String (i), padMarkerIndices[i], nullptr);
-        padTree.setProperty ("seed" + juce::String (i), padSoundSeeds[i], nullptr);
+        juce::ValueTree pad (padStateName);
+        pad.setProperty ("index", i, nullptr);
+        pad.setProperty ("seed", padSlots[i].seed, nullptr);
+        pad.addChild (createMarkerTree ("REGION", { padSlots[i].region }), -1, nullptr);
+        pad.addChild (createMarkerTree ("HOME", { padSlots[i].home }), -1, nullptr);
+        padTree.addChild (pad, -1, nullptr);
     }
     sampleTree.addChild (padTree, -1, nullptr);
 
@@ -497,8 +499,7 @@ void GranularDrumsProcessor::_setNoSample()
 {
     const juce::ScopedLock lock (kitLock);
     sample = nullptr;
-    activeMarkers.clear();
-    std::fill_n (padSoundSeeds, numPads, 0);
+    std::fill_n (padSlots, numPads, PadSlot {});
     _clearPads();
 }
 
@@ -528,21 +529,7 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
     restored->name = sampleTree.hasProperty ("name") ? sampleTree.getProperty ("name").toString() : sourceFile.getFileName();
     restored->markers = readMarkerTree (sampleTree.getChildWithName (currentMarkersStateName), restored->buffer.getNumSamples());
     sample = restored;
-    activeMarkers = readMarkerTree (sampleTree.getChildWithName (activeMarkersStateName), restored->buffer.getNumSamples());
-
-    auto padTree = sampleTree.getChildWithName (padAssignmentsStateName);
-    for (int i = 0; i < numPads; ++i)
-    {
-        padMarkerIndices[i] = (int) padTree.getProperty ("pad" + juce::String (i), i);
-        padSoundSeeds[i] = (int) padTree.getProperty ("seed" + juce::String (i), 0);
-        if (padSoundSeeds[i] == 0)
-            padSoundSeeds[i] = _createPadSoundSeed();
-    }
-
-    if (activeMarkers.empty())
-        updateActiveSlices();
-    else
-        _restorePadAssignments();
+    _restorePadAssignments (sampleTree);
 }
 
 bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination)
@@ -566,8 +553,49 @@ bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampl
     return true;
 }
 
-void GranularDrumsProcessor::_restorePadAssignments()
+void GranularDrumsProcessor::_restorePadAssignments (const juce::ValueTree& sampleTree)
 {
+    const int numSamples = sample->buffer.getNumSamples();
+    const auto padTree = sampleTree.getChildWithName (padAssignmentsStateName);
+    std::fill_n (padSlots, numPads, PadSlot {});
+    bool anyRegion = false;
+
+    // Sessions up to 0836c64 stored an index into the regions inside the selection
+    const auto active = readMarkerTree (sampleTree.getChildWithName (activeMarkersStateName), numSamples);
+
+    for (int i = 0; i < numPads; ++i)
+    {
+        auto& slot = padSlots[i];
+        const auto pad = padTree.getChildWithProperty ("index", i);
+        if (pad.isValid())
+        {
+            const auto region = readMarkerTree (pad.getChildWithName ("REGION"), numSamples);
+            const auto home = readMarkerTree (pad.getChildWithName ("HOME"), numSamples);
+            if (! region.empty())
+                slot.region = slot.home = region.front();
+            if (! home.empty())
+                slot.home = home.front();
+            slot.seed = (int) pad.getProperty ("seed", 0);
+        }
+        else
+        {
+            const int index = (int) padTree.getProperty ("pad" + juce::String (i), i);
+            if (index >= 0 && index < (int) active.size())
+                slot.region = slot.home = active[(size_t) index];
+            slot.seed = (int) padTree.getProperty ("seed" + juce::String (i), 0);
+        }
+
+        if (slot.seed == 0)
+            slot.seed = _createPadSoundSeed();
+        anyRegion = anyRegion || slot.region.lengthInSamples > 0;
+    }
+
+    if (! anyRegion)
+    {
+        updateActiveSlices();
+        return;
+    }
+
     _clearPads();
     for (int i = 0; i < numPads; ++i)
         _assignSliceToPad (i);
@@ -742,35 +770,78 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     return { params.begin(), params.end() };
 }
 
+std::vector<RegionMarker> GranularDrumsProcessor::_regionsInSelection() const
+{
+    std::vector<RegionMarker> regions;
+    if (sample == nullptr)
+        return regions;
+
+    const auto numSamplesInFile = (float) sample->buffer.getNumSamples();
+    const float endRatio = apvts.getRawParameterValue ("selectionEnd")->load();
+    const float startRatio = juce::jmin (apvts.getRawParameterValue ("selectionStart")->load(), endRatio - 0.01f);
+    const int start = juce::jmax (0, juce::roundToInt (startRatio * numSamplesInFile));
+    const int end = juce::roundToInt (endRatio * numSamplesInFile);
+
+    for (const auto& marker : sample->markers)
+        if (marker.sampleIndex < end && marker.sampleIndex + marker.lengthInSamples > start)
+            regions.push_back (marker);
+
+    if (regions.empty())
+        regions.push_back ({ start, juce::jmax (1, end - start), 1.0f, "texture" });
+
+    return regions;
+}
+
 void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
 {
     {
         const juce::ScopedLock lock (kitLock);
-        _clearPads();
-        activeMarkers.clear();
-
-        if (sample == nullptr)
+        const auto regions = _regionsInSelection();
+        if (regions.empty())
+        {
+            _clearPads();
             return;
+        }
 
-        const int numSamplesInFile = sample->buffer.getNumSamples();
-        const float endRatio = apvts.getRawParameterValue ("selectionEnd")->load();
-        const float startRatio = juce::jmin (apvts.getRawParameterValue ("selectionStart")->load(), endRatio - 0.01f);
-        const int selectionStart = juce::jmax (0, juce::roundToInt (startRatio * (float) numSamplesInFile));
-        const int selectionEnd = juce::roundToInt (endRatio * (float) numSamplesInFile);
+        auto same = [] (const RegionMarker& a, const RegionMarker& b) { return a.sampleIndex == b.sampleIndex && a.lengthInSamples == b.lengthInSamples; };
+        auto available = [&] (const RegionMarker& r) { return std::any_of (regions.begin(), regions.end(), [&] (const RegionMarker& m) { return same (m, r); }); };
 
-        for (const auto& marker : sample->markers)
-            if (marker.sampleIndex < selectionEnd && marker.sampleIndex + marker.lengthInSamples > selectionStart)
-                activeMarkers.push_back (marker);
-
-        if (activeMarkers.empty())
-            activeMarkers.push_back ({ selectionStart, juce::jmax (1, selectionEnd - selectionStart), 1.0f, "texture" });
-
+        std::vector<RegionMarker> used;
+        std::vector<int> toReassign;
         for (int i = 0; i < numPads; ++i)
         {
-            padMarkerIndices[i] = i % (int) activeMarkers.size();
-            if (isNewFileLoaded || padSoundSeeds[i] == 0)
-                padSoundSeeds[i] = _createPadSoundSeed();
-            _assignSliceToPad (i);
+            auto& slot = padSlots[i];
+            const auto before = slot.region;
+
+            if (isNewFileLoaded)
+                slot.region = slot.home = regions[(size_t) i % regions.size()];
+            else if (available (slot.home))
+                slot.region = slot.home;
+            else if (! available (slot.region))
+                toReassign.push_back (i);
+
+            if (isNewFileLoaded || slot.seed == 0)
+                slot.seed = _createPadSoundSeed();
+
+            if (toReassign.empty() || toReassign.back() != i)
+            {
+                used.push_back (slot.region);
+                if (isNewFileLoaded || ! same (before, slot.region))
+                    _assignSliceToPad (i);
+            }
+        }
+
+        // First the regions no pad has, then around again
+        std::vector<RegionMarker> order;
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto& r : regions)
+                if ((pass == 1) == std::any_of (used.begin(), used.end(), [&] (const RegionMarker& m) { return same (m, r); }))
+                    order.push_back (r);
+
+        for (size_t k = 0; k < toReassign.size(); ++k)
+        {
+            padSlots[toReassign[k]].region = order[k % order.size()];
+            _assignSliceToPad (toReassign[k]);
         }
     }
 

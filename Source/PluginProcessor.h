@@ -99,7 +99,8 @@ private:
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
     static bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination);
-    void _restorePadAssignments();
+    void _restorePadAssignments (const juce::ValueTree& sampleTree);
+    std::vector<RegionMarker> _regionsInSelection() const;
 
     juce::AudioProcessorValueTreeState apvts;
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -116,9 +117,13 @@ private:
     // Guards what follows; never taken on the audio thread
     juce::CriticalSection kitLock;
     SampleData::Ptr sample;
-    std::vector<RegionMarker> activeMarkers;
-    int padMarkerIndices[numPads] = {};
-    int padSoundSeeds[numPads] = {};
+    struct PadSlot
+    {
+        RegionMarker region; // what the pad plays
+        RegionMarker home;   // what it was given by loading or randomising; the selection may keep it away for a while
+        int seed = 0;
+    };
+    PadSlot padSlots[numPads];
     juce::String loadError;
     std::atomic<int> kitVersion { 0 };
 
