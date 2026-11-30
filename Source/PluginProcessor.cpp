@@ -469,15 +469,8 @@ void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
     sampleTree.setProperty ("numChannels", buffer.getNumChannels(), nullptr);
     sampleTree.setProperty ("numSamples", buffer.getNumSamples(), nullptr);
 
-    juce::MemoryBlock audioBlock;
-    juce::MemoryOutputStream audioOut (audioBlock, false);
-
-    for (int i = 0; i < buffer.getNumSamples(); ++i)
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            audioOut.writeShort ((short) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, buffer.getSample (channel, i)) * 32767.0f));
-    audioOut.flush();
-
-    sampleTree.setProperty ("embeddedPcm16", juce::var (audioBlock), nullptr);
+    sampleTree.setProperty ("format", sample->encoded.format, nullptr);
+    sampleTree.setProperty ("audio", juce::var (sample->encoded.data), nullptr);
     sampleTree.addChild (createMarkerTree (currentMarkersStateName, sample->markers), -1, nullptr);
 
     juce::ValueTree padTree (padAssignmentsStateName);
@@ -512,13 +505,12 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
     auto restored = std::make_shared<SampleData>();
     restored->sampleRate = (double) sampleTree.getProperty ("sampleRate", 44100.0);
 
-    bool didRestoreAudio = false;
-    const juce::File sourceFile (sampleTree.getProperty ("sourcePath", "").toString());
-    if (sourceFile.existsAsFile())
+    // The session's own copy wins over the file it came from, which may have changed
+    const auto sourcePath = sampleTree.getProperty ("sourcePath", "").toString();
+    const juce::File sourceFile (juce::File::isAbsolutePath (sourcePath) ? sourcePath : juce::String());
+    bool didRestoreAudio = _restoreEmbeddedAudio (sampleTree, *restored);
+    if (! didRestoreAudio && sourceFile.existsAsFile())
         didRestoreAudio = analysisEngine.readFile (sourceFile, *restored, [] (float) { return true; }).isEmpty();
-
-    if (! didRestoreAudio)
-        didRestoreAudio = _restoreEmbeddedAudio (sampleTree, *restored);
 
     if (! didRestoreAudio)
     {
@@ -526,6 +518,8 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
         return;
     }
 
+    if (restored->encoded.data.isEmpty())
+        restored->encoded = SampleCodec::encode (restored->buffer, restored->sampleRate);
     restored->name = sampleTree.hasProperty ("name") ? sampleTree.getProperty ("name").toString() : sourceFile.getFileName();
     restored->markers = readMarkerTree (sampleTree.getChildWithName (currentMarkersStateName), restored->buffer.getNumSamples());
     sample = restored;
@@ -539,6 +533,13 @@ bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampl
     if (numChannels <= 0 || numSamples <= 0)
         return false;
 
+    if (auto* data = sampleTree.getProperty ("audio").getBinaryData())
+    {
+        destination.encoded = { sampleTree.getProperty ("format").toString(), *data };
+        return SampleCodec::decode (destination.encoded.format, *data, numChannels, numSamples, destination.buffer);
+    }
+
+    // Up to 0836c64: 16-bit, clipped at 0 dB
     auto audioVar = sampleTree.getProperty ("embeddedPcm16");
     auto* audioBlock = audioVar.getBinaryData();
     if (audioBlock == nullptr || audioBlock->getSize() < (size_t) numChannels * (size_t) numSamples * sizeof (short))

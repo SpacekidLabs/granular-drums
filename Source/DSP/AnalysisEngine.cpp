@@ -128,6 +128,8 @@ void AnalysisEngine::run()
             {
                 progress = 0.7f;
                 sample->markers = regionEngine.findRegions (sample->buffer, sample->sampleRate);
+                progress = 0.8f;
+                sample->encoded = SampleCodec::encode (sample->buffer, sample->sampleRate);
                 finished.sample = std::move (sample);
             }
         }

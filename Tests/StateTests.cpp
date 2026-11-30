@@ -37,6 +37,62 @@ public:
         expectWithinAbsoluteError (rig.get ("distortionDrive"), 0.35f, 0.01f);
         expectEquals (rig.proc.getSequencerBpm(), 133.0);
 
+        beginTest ("The session's copy of the sample is exact");
+        {
+            auto roundTrip = [] (Rig& from)
+            {
+                juce::MemoryBlock state;
+                from.proc.getStateInformation (state);
+                GranularDrumsProcessor other;
+                other.setStateInformation (state.getData(), (int) state.getSize());
+                return std::make_pair (other.getSample(), state.getSize());
+            };
+            auto same = [] (const Buffer& a, const Buffer& b)
+            {
+                bool equal = a.getNumChannels() == b.getNumChannels() && a.getNumSamples() == b.getNumSamples();
+                for (int ch = 0; equal && ch < a.getNumChannels(); ++ch)
+                    equal = std::memcmp (a.getReadPointer (ch), b.getReadPointer (ch), sizeof (float) * (size_t) a.getNumSamples()) == 0;
+                return equal;
+            };
+
+            const auto loop = hitLoop (20, 0.5, 44100.0, 0.05, 2);
+            for (int bits : { 16, 24, 32 })
+            {
+                Rig rig;
+                expect (rig.load (writeWav ("exact.wav", loop, 44100.0, bits)));
+                const auto [restored, size] = roundTrip (rig);
+                expect (restored != nullptr && same (restored->buffer, rig.proc.getSample()->buffer));
+                expectEquals (rig.proc.getSample()->encoded.format, bits == 32 ? juce::String ("float32") : "flac" + juce::String (bits));
+                logMessage ("10 s stereo at 44.1 kHz, " + juce::String (bits) + " bit: session " + juce::String ((double) size / 1.0e6, 2)
+                            + " MB, file " + juce::String (tempDir().getChildFile ("exact.wav").getSize() / 1.0e6, 2) + " MB");
+            }
+
+            auto loud = sine (200.0, 1.0, 48000.0, 1.8f);
+            Rig rig;
+            expect (rig.load (writeWav ("loud.wav", loud, 48000.0, 32)));
+            expect (rig.proc.getSample()->buffer.getMagnitude (0, 48000) > 1.7f);
+            expect (same (roundTrip (rig).first->buffer, rig.proc.getSample()->buffer), "peaks above 0 dB");
+        }
+
+        beginTest ("A session sounds the same after its file is changed, moved or deleted");
+        {
+            auto file = writeWav ("source-file.wav", sine (300.0, 2.0, 48000.0), 48000.0);
+            Rig rig;
+            expect (rig.load (file));
+            juce::MemoryBlock state;
+            rig.proc.getStateInformation (state);
+            const auto wanted = rig.proc.getSample()->buffer.getSample (0, 1000);
+
+            writeWav ("source-file.wav", noise (2.0, 48000.0), 48000.0);
+            for (int round = 0; round < 2; ++round)
+            {
+                GranularDrumsProcessor other;
+                other.setStateInformation (state.getData(), (int) state.getSize());
+                expectEquals (other.getSample()->buffer.getSample (0, 1000), wanted);
+                file.deleteFile();
+            }
+        }
+
         beginTest ("The mod slots, the LFO and the resonator are gone");
         for (auto* id : { "globalResonatorMix", "globalResonatorPitch", "globalResonatorFeedback", "globalLfoRate", "globalLfoShape",
                           "modSrc1", "modDst1", "modDepth1", "modSrc4", "modDst4", "modDepth4" })
