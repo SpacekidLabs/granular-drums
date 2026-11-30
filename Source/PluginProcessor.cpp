@@ -818,7 +818,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("grainSpray", "Grain Spray", { 0.0f, 50.0f, 0.1f, 0.5f }, 10.0f);
         addFloat ("grainDensity", "Grain Density", { 10.0f, 300.0f, 1.0f, 0.6f }, 150.0f);
         addFloat ("grainReverse", "Grain Reverse", { 0.0f, 1.0f, 0.01f }, 0.1f);
-        addFloat ("cutoff", "Cutoff", cutoffRange, shape.cutoff);
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID ("cutoff" + n, 1), "Pad " + juce::String (i + 1) + " Cutoff", cutoffRange, shape.cutoff,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction ([] (float v, int)
+                {
+                    return v < 1000.0f ? juce::String (juce::roundToInt (v)) + " Hz" : juce::String (v / 1000.0f, 2) + " kHz";
+                })
+                .withValueFromStringFunction ([] (const juce::String& text)
+                {
+                    const float v = text.getFloatValue();
+                    return text.containsIgnoreCase ("k") ? v * 1000.0f : v;
+                })));
         addFloat ("resonance", "Resonance", { 0.3f, 6.0f, 0.01f, 0.5f }, 0.71f);
         addFloat ("drive", "Drive", { 0.0f, 1.0f, 0.01f }, 0.0f);
         addFloat ("level", "Level", { silentLevelDb, 6.0f, 0.1f, 3.0f }, 0.0f);
