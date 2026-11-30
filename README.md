@@ -30,6 +30,16 @@ The VST3 and CLAP are written under `build/GranularDrums_artefacts/Release/`.
 
 To build the universal installer, run `scripts/make-pkg.sh`. It writes `build/pkg/Granular-Drums-<version>-universal.pkg`.
 
+### Tests
+
+The tests render the plugin's processor offline. They are off by default, and nothing in the plugin or installer build depends on them.
+
+```sh
+cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DGRANULARDRUMS_BUILD_TESTS=ON
+cmake --build build/tests --target GranularDrumsTests
+ctest --test-dir build/tests --output-on-failure
+```
+
 ## Source Layout
 
 - `Source/PluginProcessor.*` contains plugin state, parameters, sequencing, analysis, and audio processing.

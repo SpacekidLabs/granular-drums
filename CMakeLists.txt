@@ -8,6 +8,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(GRANULARDRUMS_BUILD_TESTS "Build the offline tests" OFF)
+
 # Pinned: JUCE by archive hash, clap-juce-extensions by commit
 include(FetchContent)
 FetchContent_Declare(
@@ -91,7 +93,7 @@ target_link_libraries(GranularDrums
         juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
+        $<$<NOT:$<BOOL:${GRANULARDRUMS_BUILD_TESTS}>>:juce::juce_recommended_lto_flags>
         juce::juce_recommended_warning_flags
 )
 
@@ -99,3 +101,8 @@ clap_juce_extensions_plugin(TARGET GranularDrums
     CLAP_ID "com.antigravityaudio.granulardrums"
     CLAP_FEATURES instrument sampler drum-machine stereo
 )
+
+if(GRANULARDRUMS_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(Tests)
+endif()
