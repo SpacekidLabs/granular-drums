@@ -36,6 +36,42 @@ juce::ValueTree createMarkerTree (const char* treeName, const std::vector<Region
     return tree;
 }
 
+float getParam (const juce::ValueTree& state, const juce::String& id, float fallback)
+{
+    return (float) (double) state.getChildWithProperty ("id", id).getProperty ("value", fallback);
+}
+
+void setParam (juce::ValueTree& state, const juce::String& id, float value)
+{
+    auto param = state.getChildWithProperty ("id", id);
+    if (! param.isValid())
+    {
+        param = juce::ValueTree ("PARAM");
+        param.setProperty ("id", id, nullptr);
+        state.addChild (param, -1, nullptr);
+    }
+    param.setProperty ("value", value, nullptr);
+}
+
+// Sessions without a version are from 0836c64 or earlier
+constexpr int stateVersion = 2;
+
+void migrateState (juce::ValueTree& state)
+{
+    if ((int) state.getProperty ("stateVersion", 1) >= 2)
+        return;
+
+    // The output level did nothing while Mackity was off
+    if (getParam (state, "distortionEnable", 1.0f) < 0.5f)
+        setParam (state, "distortionOutput", 1.0f);
+
+    // Parameters that no longer exist
+    for (auto* prefix : { "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
+        for (int i = state.getNumChildren(); --i >= 0;)
+            if (state.getChild (i).getProperty ("id").toString().startsWith (prefix))
+                state.removeChild (i, nullptr);
+}
+
 std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree, int numSamplesInFile)
 {
     std::vector<RegionMarker> markers;
@@ -415,6 +451,7 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
     
+    state.setProperty ("stateVersion", stateVersion, nullptr);
     state.addChild (seqTree, -1, nullptr);
     _writeSampleState (state);
     
@@ -430,6 +467,7 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
         if (xmlState->hasTagName (apvts.state.getType()))
         {
             auto newState = juce::ValueTree::fromXml (*xmlState);
+            migrateState (newState);
             apvts.replaceState (newState);
             
             auto seqTree = newState.getChildWithName ("SEQUENCER");

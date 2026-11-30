@@ -7,3 +7,4 @@
 - Moving the selection only changes the pads whose region leaves it, and moving it back brings the kit back.
 - A session keeps its own exact copy of the sample (FLAC, or 32-bit float when FLAC isn't exact) and always uses it, even if the file on disk changed. The file's path is no longer stored, only its name.
 - Velocity changes the loudness: half velocity is 9 dB softer, full velocity is as loud as before. Existing MIDI parts play with more dynamics.
+- Mackity's loudness is matched: the drive and the on/off switch change the character only, and switching doesn't click. Its Level is now the output level whether Mackity is on or off (sessions saved with it off keep their level). Kits that relied on Mackity's extra loudness will be quieter.
