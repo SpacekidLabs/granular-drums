@@ -91,6 +91,9 @@ private:
     double bodyLevel = 0.0;
 
     float velocityGain = 1.0f;
+    double velocityDarkening = 0.0;
+    double toneCoeff = 1.0;
+    double tone[2] = {};
     double startPitch = 0.0;
     double hitPitchJitter = 0.0;
     double hitDecayJitter = 1.0;

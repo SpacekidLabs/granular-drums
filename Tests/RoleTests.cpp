@@ -152,6 +152,27 @@ public:
             }
         }
 
+        beginTest ("Soft hits are darker on every role");
+        for (auto& source : sources())
+        {
+            juce::String line (source.name + ", centroid at velocity 1.0, 0.5 and 0.2:");
+            Rig rig;
+            expect (rig.load (source.audio, sr));
+            rig.set ("variation", 0.0f);
+            rig.set ("body0", 0.0f);
+            rig.set ("body12", 0.0f);
+            for (int p : { 0, 4, 8, 12, 14 })
+            {
+                double c[3];
+                int k = 0;
+                for (float v : { 1.0f, 0.5f, 0.2f })
+                    c[k++] = Spectrum (rig.render (24000, { Rig::on (p, 0, v) }), 0, 12, sr).centroid();
+                line << "  " << roleName (p) << " " << juce::String (c[0], 0) << " " << juce::String (c[1], 0) << " " << juce::String (c[2], 0);
+                expect (c[1] < c[0] && c[2] < c[1], source.name + " " + roleName (p));
+            }
+            logMessage (line);
+        }
+
         beginTest ("The same file and settings give the same pitches every time");
         {
             std::vector<double> first;

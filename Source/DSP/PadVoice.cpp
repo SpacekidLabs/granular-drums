@@ -6,6 +6,11 @@ namespace
 // Level falls with velocity to this power: -9 dB at half, -30 dB at a tenth
 constexpr float velocityCurve = 1.5f;
 
+// Soft hits are darker: octaves the low-pass roles' filter comes down, and octaves
+// a gentle low-pass comes down from 20 kHz on every role, from full velocity to none
+constexpr double velocityFilterOctaves = 2.0;
+constexpr double velocityToneOctaves = 4.0;
+
 // After the hold the level falls to this, at this speed, whatever the decay; the
 // decay shapes what is left. It keeps the punch of long hits.
 constexpr double punchFloor = 0.45;
@@ -48,6 +53,10 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     punch = 1.0;
     bodyPhase = 0.0;
     bodyLevel = s.body;
+    velocityDarkening = 1.0 - juce::jlimit (0.0, 1.0, (double) velocity);
+    const double toneHz = 20000.0 * std::pow (2.0, -velocityToneOctaves * velocityDarkening);
+    toneCoeff = velocityDarkening > 0.0 ? 1.0 - std::exp (-juce::MathConstants<double>::twoPi * juce::jmin (toneHz, sampleRate * 0.45) / sampleRate) : 1.0;
+    tone[0] = tone[1] = 0.0;
     velocityGain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), velocityCurve);
 
     hitDecayJitter = 1.0 + vary (0.15);
@@ -143,6 +152,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const double decayStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * hitDecayJitter);
     const double smoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.005)); // of levels while they are moved
     const double punchCoeff = std::exp (-1.0 / (sampleRate * punchSeconds));
+    const double filterDarkening = sound->shape.filter == PadFilter::lowPass ? velocityFilterOctaves * velocityDarkening : 0.0;
     const double filterStep = 1.0 / juce::jmax (1.0, sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale);
     const double densityStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter);
     const int transientStartFade = (int) (sampleRate * 0.008);
@@ -183,7 +193,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         const double pitch = sourceStep * std::pow (2.0, pitchSemitones / 12.0);
         const double density = 5.0 + cube (1.0 - densityPhase) * (1.0 - densityPhase) * 145.0;
 
-        const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve);
+        const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
         const double g = juce::jlimit (0.001, 20.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (cutoff / sampleRate, 0.45)));
         const double r = 1.0 / s.filterRes;
 
@@ -277,6 +287,12 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 filterS2[stage][ch] = 2.0 * lp - filterS2[stage][ch];
                 out[ch] = sound->shape.filter == PadFilter::highPass ? hp : lp;
             }
+        }
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            tone[ch] += (out[ch] - tone[ch]) * toneCoeff;
+            out[ch] = tone[ch];
         }
 
         // The body goes past the filter and follows the pad's own pitch, not the sample's
