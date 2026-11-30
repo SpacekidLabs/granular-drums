@@ -1,54 +1,46 @@
 #pragma once
 
-#include <JuceHeader.h>
-#include "../DSP/SampleData.h"
+#include "../DSP/PadSettings.h"
+#include "WavePeaks.h"
 
-class MainWaveformDisplay : public juce::Component, public juce::FileDragAndDropTarget
+class MainWaveformDisplay : public juce::Component
 {
 public:
-    MainWaveformDisplay();
-    ~MainWaveformDisplay() override;
-
     void paint (juce::Graphics&) override;
-    void resized() override;
 
-    // FileDragAndDropTarget overrides
-    bool isInterestedInFileDrag (const juce::StringArray& files) override;
-    void filesDropped (const juce::StringArray& files, int x, int y) override;
-    void fileDragEnter (const juce::StringArray& files, int x, int y) override;
-    void fileDragExit (const juce::StringArray& files) override;
+    static bool canLoad (const juce::StringArray& files);
 
     void setSample (SampleData::Ptr);
+    void setPadRegion (int pad, const RegionMarker& region);
+    void setSelectedPad (int pad);
     void setMessage (const juce::String& text);
     void setAnalysisState (bool analyzing, float progress);
     void setSelectionRatios (float start, float end);
-    float getSelectionStartRatio() const { return selectionStartRatio; }
-    float getSelectionEndRatio() const { return selectionEndRatio; }
+    void setDropHint (const juce::String& text); // empty: nothing is being dragged over
 
-    // Callback when a file is dropped
-    std::function<void(const juce::File&)> onFileDropped;
-    std::function<void(float, float)> onSelectionFinished;
+    std::function<void (float, float)> onSelectionFinished;
+    std::function<void (int)> onPadFlagClicked;
 
-    // Mouse overrides for selection dragging
-    void mouseMove (const juce::MouseEvent& event) override;
-    void mouseDown (const juce::MouseEvent& event) override;
-    void mouseDrag (const juce::MouseEvent& event) override;
-    void mouseUp (const juce::MouseEvent& event) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
-    juce::String errorMessage;
-    bool isHovering = false;
-    bool isAnalyzing = false;
-    float analysisProgress = 0.0f;
-    
-    float selectionStartRatio = 0.0f;
-    float selectionEndRatio = 1.0f;
-    bool isDraggingStart = false;
-    bool isDraggingEnd = false;
-    
-    SampleData::Ptr sample;
-    const juce::AudioBuffer<float>* audioBuffer = nullptr;
-    const std::vector<RegionMarker>* regionMarkers = nullptr;
+    enum class Edge { none, start, end };
+    bool hasSound() const { return sample != nullptr && sample->buffer.getNumSamples() > 0; }
+    juce::Rectangle<float> flag (int pad) const;
+    int flagAt (juce::Point<float>) const;
+    Edge edgeAt (juce::Point<float>) const;
+    void drawFlag (juce::Graphics&, int pad);
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWaveformDisplay)
+    SampleData::Ptr sample;
+    WavePeaks peaks;
+    std::array<RegionMarker, numPads> regions;
+    int selectedPad = 0;
+    juce::String message, dropHint;
+    bool analyzing = false;
+    float progress = 0.0f;
+    float selectionStart = 0.0f, selectionEnd = 1.0f;
+    Edge dragging = Edge::none;
 };

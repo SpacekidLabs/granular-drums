@@ -69,10 +69,10 @@ inline juce::Colour roleColour (int pad)
 {
     switch (roleShape (pad).role)
     {
-        case PadRole::kick:  return juce::Colour (0xffa35c50);
-        case PadRole::snare: return juce::Colour (0xff7c9482);
-        case PadRole::hat:   return juce::Colour (0xffc4a673);
+        case PadRole::kick:  return juce::Colour (0xfff08a6c);
+        case PadRole::snare: return juce::Colour (0xff6fb7c9);
+        case PadRole::hat:   return juce::Colour (0xfff6d365);
         case PadRole::other: break;
     }
-    return juce::Colour (0xff6c809a);
+    return juce::Colour (0xffb9a5e8);
 }

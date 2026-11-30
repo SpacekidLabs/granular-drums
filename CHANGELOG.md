@@ -11,7 +11,7 @@
 - One Variation knob instead of drift, size, pitch and pan jitter: at 0 a pad repeats the same hit exactly. One Direct to Grains knob instead of layer balance, delay and detune. Old sessions open with the nearest settings; layer delay and detune are lost, and automation of the old parameters does nothing.
 - Pads start where their texture is loudest, instead of on a fixed grid, and a region ends before anything louder than its start. Saved kits keep their regions.
 - Pads have fixed roles: 1-4 kicks, 5-8 snares, 9-12 hats, 13-16 toms and percussion. The role sets pitch, sweep, filter and decay, and the pitch is only random when you randomise. Old kits open, but sound different.
-- Attack and hold per pad, next to the decay. They are in the Engine tab, which now shows the selected pad. Sessions saved before get the old attack and no hold; their decays are shaped a little differently.
+- Attack and hold per pad, next to the decay. Sessions saved before get the old attack and no hold; their decays are shaped a little differently.
 - A tuned sine (Body) under kicks and toms, available on every pad. Sessions saved before have none.
 - Soft hits are darker, on every role.
 - Level, pan and choke group per pad. The hats choke each other by default (not in sessions saved before).
@@ -20,7 +20,9 @@
 - Velocity, chance and ratchets per step. Pick what the mouse edits above the grid: drag up and down for the value, sideways to take other steps along, with Shift for the whole row.
 - The sequencer has its own Play button and follows the host only while it's on. A new instance starts with it off; saved sessions open with it on, as they played before.
 - A step can lock the pad's pitch, grain size, spray, density or reverse for its hit. Locked steps show a dot.
-- RANDOMIZE PATTERN plays each role as that role, with a density; BACK returns the earlier pattern, also after CLEAR.
+- Randomise pattern plays each role as that role, with a density; Back returns the earlier pattern, also after Clear.
 - Drag the pattern out as MIDI, and the kit as WAVs (32-bit float, whole tails, before the Mackity section). Steps with a chance under 50% and step locks aren't in the MIDI.
-- SAVE KIT and LOAD KIT: a kit is one `.gdkit` file with its sound, settings and pattern, which can also be dropped on the window. A damaged file says so and leaves the kit alone.
+- Save kit and Load kit: a kit is one `.gdkit` file with its sound, settings and pattern, which can also be dropped on the window. A damaged file says so and leaves the kit alone.
+- A new interface on one page: waveform, pads, every setting of the selected pad, and its 16 steps. All pads shows the whole pattern, and locks are edited in the pad's own settings. Pads show their pattern, and the flags on the waveform are the pads' starts. The window is at least 900 wide; sessions saved with a smaller one open at that size.
+- A kit file loads when it's dropped on the window, not already when it's dragged over it.
 - THIRD_PARTY.md lists the software in the plug-ins with its licences, and is inside the installed plug-ins.

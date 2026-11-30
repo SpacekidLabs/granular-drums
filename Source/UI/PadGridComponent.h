@@ -1,29 +1,25 @@
 #pragma once
 
-#include <JuceHeader.h>
-#include "../DSP/SampleData.h"
-#include "../DSP/PadRole.h"
-
-class GranularDrumsProcessor;
+#include "../PluginProcessor.h"
+#include "WavePeaks.h"
 
 class PadGridComponent : public juce::Component
 {
 public:
-    PadGridComponent (GranularDrumsProcessor&);
+    explicit PadGridComponent (GranularDrumsProcessor&);
     ~PadGridComponent() override;
 
-    void paint (juce::Graphics&) override;
     void resized() override;
-    
-    std::function<void(int)> onPadClicked;
-    std::function<void(int)> onPadRandomizeClicked;
-    
+
+    std::function<void (int)> onPadClicked;
+
     void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples);
-    void setPadPlaying (int padIndex, bool isPlaying);
+    void setSelectedPad (int padIndex);
+    void update(); // what plays, and the patterns
 
 private:
     class PadComponent;
-    std::vector<std::unique_ptr<PadComponent>> pads;
+    juce::OwnedArray<PadComponent> pads;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadGridComponent)
 };

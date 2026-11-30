@@ -79,7 +79,11 @@ target_sources(GranularDrums
         Source/UI/MainWaveformDisplay.h
         Source/UI/SequencerGridComponent.cpp
         Source/UI/SequencerGridComponent.h
-        Source/UI/Knob.h
+        Source/UI/PadPanel.cpp
+        Source/UI/PadPanel.h
+        Source/UI/Theme.h
+        Source/UI/ValueSlider.h
+        Source/UI/WavePeaks.h
         Source/UI/FileDragButton.h
 )
 

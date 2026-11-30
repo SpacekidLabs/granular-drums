@@ -1,0 +1,315 @@
+#include "PadPanel.h"
+
+namespace
+{
+    juce::String padName (int pad) { return "Pad " + juce::String (pad + 1) + " " + roleName (pad); }
+
+    void drawName (juce::Graphics& g, juce::Rectangle<int> area, int pad, const juce::String& text)
+    {
+        theme::drawBox (g, area.toFloat(), roleColour (pad), 6.0f);
+        g.setColour (theme::ink);
+        g.setFont (theme::font (14.0f, theme::Weight::bold));
+        g.drawText (text, area, juce::Justification::centred, false);
+    }
+
+    void clearLocks (GranularDrumsProcessor& p, int pad, int index)
+    {
+        auto step = p.getSequencerStep (pad, index);
+        step.locks = {};
+        p.setSequencerStep (pad, index, step);
+    }
+
+    // The lock behind a pad parameter, or -1
+    int lockOf (const juce::String& parameter)
+    {
+        for (int i = 0; i < numStepLocks; ++i)
+            if (stepLockName ((StepLock) i) == parameter)
+                return i;
+        return -1;
+    }
+
+    const char* const drawnIds[] = { "attack", "hold", "decay", "cutoff", "resonance", "grainSize", "grainSpray", "grainDensity", "drive", "grainReverse" };
+}
+
+PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
+{
+    struct Setting { const char* id; const char* name; const char* unit; };
+    auto add = [this] (juce::OwnedArray<ValueSlider>& list, const Setting& s)
+    {
+        addAndMakeVisible (list.add (new ValueSlider (processor, s.id, s.name, s.unit, ValueSlider::Style::row)));
+    };
+    auto addGroup = [&] (Graph graph, std::initializer_list<Setting> settings)
+    {
+        auto* group = groups.add (new Group { graph, {}, {}, {} });
+        for (const auto& s : settings)
+            add (group->sliders, s);
+    };
+    addGroup (Graph::envelope, { { "attack", "Attack", " ms" }, { "hold", "Hold", " ms" }, { "decay", "Decay", " s" } });
+    addGroup (Graph::filter, { { "cutoff", "Cutoff", "" }, { "resonance", "Resonance", "" }, { "drive", "Drive", "%" } });
+    addGroup (Graph::grains, { { "grainSize", "Size", " ms" }, { "grainSpray", "Spray", " ms" }, { "grainDensity", "Density", " /s" }, { "grainReverse", "Reverse", "%" } });
+    for (const auto& s : { Setting { "pitch", "Pitch", " st" }, Setting { "body", "Body", "%" }, Setting { "level", "Level", " dB" }, Setting { "pan", "Pan", "" } })
+        add (outputs, s);
+
+    monoButton.setClickingTogglesState (true);
+    addAndMakeVisible (monoButton);
+    randomButton.onClick = [this] { processor.randomizePad (pad); };
+    addAndMakeVisible (randomButton);
+    clearLocksButton.onClick = [this] { clearLocks (processor, pad, step); };
+    addChildComponent (clearLocksButton);
+
+    chokeLabel.setText ("Choke", juce::dontSendNotification);
+    chokeLabel.setBorderSize ({});
+    chokeLabel.setFont (theme::font (13.0f));
+    addAndMakeVisible (chokeLabel);
+    for (int i = 0; i <= numChokeGroups; ++i)
+    {
+        auto* b = chokeButtons.add (new juce::TextButton (i == 0 ? "Off" : juce::String (i)));
+        b->setTitle ("Choke group " + b->getButtonText());
+        b->onClick = [this, i] { if (chokeAttachment != nullptr) chokeAttachment->setValueAsCompleteGesture ((float) i); };
+        addAndMakeVisible (b);
+    }
+    showPad (0);
+}
+
+void PadPanel::showPad (int newPad, int lockStep)
+{
+    pad = newPad;
+    step = lockStep;
+    const bool locking = step >= 0;
+
+    auto show = [&] (ValueSlider& s)
+    {
+        const int lock = lockOf (s.getParameter());
+        if (locking && lock >= 0)
+            s.showLock ((StepLock) lock, pad, step);
+        else
+            s.showParameter (pad);
+        s.setUsable (! locking || lock >= 0);
+    };
+    for (auto* group : groups)
+        for (auto* s : group->sliders)
+            show (*s);
+    for (auto* s : outputs)
+        show (*s);
+
+    auto& state = processor.getAPVTS();
+    monoAttachment.reset();
+    monoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "mono" + juce::String (pad), monoButton);
+    chokeAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("choke" + juce::String (pad)), [this] (float v)
+    {
+        for (int i = 0; i < chokeButtons.size(); ++i)
+            chokeButtons[i]->setToggleState (i == juce::roundToInt (v), juce::dontSendNotification);
+    });
+    chokeAttachment->sendInitialUpdate();
+
+    monoButton.setVisible (! locking);
+    randomButton.setVisible (! locking);
+    clearLocksButton.setVisible (locking);
+    for (auto* b : chokeButtons)
+        b->setEnabled (! locking);
+    chokeLabel.setAlpha (locking ? 0.4f : 1.0f);
+    repaint();
+}
+
+float PadPanel::norm (const char* id) const
+{
+    auto* p = processor.getAPVTS().getParameter (id + juce::String (pad));
+    if (step >= 0)
+        if (const int lock = lockOf (id); lock >= 0)
+            if (const auto locks = processor.getSequencerStep (pad, step).locks; locks.isLocked ((StepLock) lock))
+                return p->convertTo0to1 (locks[(StepLock) lock]);
+    return p->getValue();
+}
+
+void PadPanel::update()
+{
+    if (step >= 0)
+    {
+        for (auto* group : groups)
+            for (auto* s : group->sliders)
+                s->refreshLock();
+        for (auto* s : outputs)
+            s->refreshLock();
+        clearLocksButton.setEnabled (processor.getSequencerStep (pad, step).locks.any());
+    }
+
+    std::array<float, 10> now {};
+    for (size_t i = 0; i < now.size(); ++i)
+        now[i] = norm (drawnIds[i]);
+    if (now != drawn)
+    {
+        drawn = now;
+        for (auto* group : groups)
+            repaint (group->picture);
+    }
+}
+
+// A picture of the settings, not a measurement
+juce::Path PadPanel::makeGraph (Graph graph, juce::Rectangle<float> a) const
+{
+    juce::Path p;
+    auto at = [&] (float x, float y) { return juce::Point<float> (a.getX() + x * a.getWidth(), a.getY() + y * a.getHeight()); };
+
+    if (graph == Graph::envelope)
+    {
+        const float attack = 0.01f + 0.22f * norm ("attack"), hold = attack + 0.25f * norm ("hold"), end = hold + 0.03f + 0.5f * norm ("decay");
+        p.startNewSubPath (at (0.0f, 1.1f));
+        p.lineTo (at (attack, 0.12f));
+        p.lineTo (at (hold, 0.12f));
+        p.quadraticTo (at (hold + (end - hold) * 0.25f, 0.85f), at (end, 1.1f));
+        p.closeSubPath();
+    }
+    else if (graph == Graph::filter)
+    {
+        const bool high = roleShape (pad).filter == PadFilter::highPass;
+        const float cutoff = norm ("cutoff"), peak = 0.42f - 0.36f * norm ("resonance");
+        auto x = [&] (float offset) { return cutoff + (high ? -offset : offset); };
+        const float far = high ? 1.1f : -0.1f;
+        p.startNewSubPath (at (far, 1.2f));
+        p.lineTo (at (far, 0.42f));
+        p.lineTo (at (high ? juce::jmax (far, x (-0.12f)) : juce::jmin (far, x (-0.12f)), 0.42f));
+        p.lineTo (at (x (-0.12f), 0.42f));
+        p.quadraticTo (at (x (-0.01f), peak), at (x (0.04f), juce::jmin (0.5f, peak + 0.1f)));
+        p.lineTo (at (x (0.26f), 1.2f));
+        p.closeSubPath();
+    }
+    else
+    {
+        const int count = 4 + juce::roundToInt (14.0f * norm ("grainDensity"));
+        const float width = 0.02f + 0.1f * norm ("grainSize"), spray = 0.1f * norm ("grainSpray");
+        const int reversed = juce::roundToInt (norm ("grainReverse") * (float) count);
+        juce::Random r (pad + 1);
+        for (int i = 0; i < count; ++i)
+        {
+            const float t = (float) i / (float) count, x = 0.02f + 0.9f * t + (r.nextFloat() - 0.5f) * spray, top = 1.0f - 0.85f * (1.0f - 0.7f * t);
+            // A reversed grain peaks late
+            const bool back = (i * 7) % count < reversed;
+            p.startNewSubPath (at (x, 1.1f));
+            p.lineTo (at (x + width * (back ? 0.9f : 0.3f), top));
+            p.lineTo (at (x + width, 1.1f));
+            p.closeSubPath();
+        }
+    }
+    return p;
+}
+
+void PadPanel::paint (juce::Graphics& g)
+{
+    theme::drawPanel (g, getLocalBounds());
+    drawName (g, nameBox, pad, padName (pad));
+    if (step >= 0)
+    {
+        g.setColour (theme::mute);
+        g.setFont (theme::font (13.0f));
+        g.drawText ("Step " + juce::String (step + 1) + ": a value you move is locked for this step", note, juce::Justification::centredLeft, true);
+    }
+
+    for (auto* group : groups)
+    {
+        const bool high = roleShape (pad).filter == PadFilter::highPass;
+        g.setColour (theme::ink);
+        g.setFont (theme::font (13.0f, theme::Weight::bold));
+        g.drawText (group->graph == Graph::envelope ? "Envelope" : group->graph == Graph::grains ? "Grains" : high ? "High-pass filter" : "Low-pass filter",
+                    group->title, juce::Justification::centredLeft, false);
+
+        juce::Graphics::ScopedSaveState saved (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (group->picture, 6.0f);
+        g.reduceClipRegion (clip);
+        g.fillAll (theme::well);
+        const auto path = makeGraph (group->graph, group->picture.toFloat());
+        g.setColour (roleColour (pad));
+        g.fillPath (path);
+        g.setColour (theme::ink);
+        g.strokePath (path, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
+    }
+
+    g.setColour (theme::ink);
+    g.fillRect (12, dividerY, getWidth() - 24, 2);
+}
+
+void PadPanel::resized()
+{
+    auto area = getLocalBounds().reduced (12, 10);
+    auto head = area.removeFromTop (28);
+    nameBox = head.removeFromLeft (110);
+    randomButton.setBounds (head.removeFromRight (86));
+    clearLocksButton.setBounds (randomButton.getBounds());
+    head.removeFromRight (8);
+    monoButton.setBounds (head.removeFromRight (56));
+    note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
+
+    auto foot = area.removeFromBottom (84);
+    dividerY = foot.getY() + 2;
+    foot.removeFromTop (8);
+    auto chokeRow = foot.removeFromBottom (26);
+    chokeLabel.setBounds (chokeRow.removeFromLeft (64));
+    for (auto* b : chokeButtons)
+        b->setBounds (chokeRow.removeFromLeft (b == chokeButtons.getFirst() ? 44 : 32).reduced (2));
+    const int half = (foot.getWidth() - 18) / 2, rowH = foot.getHeight() / 2;
+    for (int i = 0; i < outputs.size(); ++i)
+        outputs[i]->setBounds (foot.getX() + (i % 2) * (half + 18), foot.getY() + (i / 2) * rowH, half, rowH);
+
+    area.removeFromTop (6);
+    const int columnW = (area.getWidth() - 36) / 3;
+    for (auto* group : groups)
+    {
+        auto column = area.removeFromLeft (columnW);
+        area.removeFromLeft (18);
+        group->title = column.removeFromTop (20);
+        group->picture = column.removeFromTop (juce::jmax (30, column.getHeight() - 4 * 25 - 4));
+        column.removeFromTop (4);
+        for (auto* s : group->sliders)
+            s->setBounds (column.removeFromTop (25));
+    }
+}
+
+LockStrip::LockStrip (GranularDrumsProcessor& p) : processor (p)
+{
+    const char* names[] = { "Pitch", "Grain size", "Spray", "Density", "Reverse" };
+    const char* units[] = { " st", " ms", " ms", " /s", "%" };
+    for (int i = 0; i < numStepLocks; ++i)
+        addAndMakeVisible (sliders.add (new ValueSlider (processor, stepLockName ((StepLock) i), names[i], units[i], ValueSlider::Style::stacked)));
+    clearButton.onClick = [this] { clearLocks (processor, pad, step); };
+    addAndMakeVisible (clearButton);
+    showStep (0, 0);
+}
+
+void LockStrip::showStep (int newPad, int newStep)
+{
+    pad = newPad;
+    step = newStep;
+    for (int i = 0; i < sliders.size(); ++i)
+        sliders[i]->showLock ((StepLock) i, pad, step);
+    repaint();
+}
+
+void LockStrip::update()
+{
+    for (auto* s : sliders)
+        s->refreshLock();
+    clearButton.setEnabled (processor.getSequencerStep (pad, step).locks.any());
+}
+
+void LockStrip::paint (juce::Graphics& g)
+{
+    theme::drawPanel (g, getLocalBounds());
+    auto head = getLocalBounds().reduced (12, 8).removeFromTop (28);
+    drawName (g, head.removeFromLeft (170), pad, padName (pad) + ", step " + juce::String (step + 1));
+    g.setColour (theme::mute);
+    g.setFont (theme::font (13.0f));
+    g.drawText ("A value you move is locked for this step", head.withTrimmedLeft (10), juce::Justification::centredLeft, false);
+}
+
+void LockStrip::resized()
+{
+    auto area = getLocalBounds().reduced (12, 8);
+    clearButton.setBounds (area.removeFromTop (28).removeFromRight (92));
+    area.removeFromTop (6);
+    const int w = (area.getWidth() - 4 * 16) / 5;
+    for (auto* s : sliders)
+    {
+        s->setBounds (area.removeFromLeft (w));
+        area.removeFromLeft (16);
+    }
+}

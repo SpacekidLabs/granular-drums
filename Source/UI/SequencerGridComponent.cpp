@@ -1,61 +1,37 @@
 #include "SequencerGridComponent.h"
+#include "Theme.h"
 
 SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     : processor (proc)
 {
-    // Play Button setup
-    playButton.setButtonText ("PLAY");
-    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
-    playButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour::fromString ("#FFC4A673"));
-    playButton.setColour (juce::TextButton::textColourOffId, juce::Colour::fromString ("#FFEFEBE0"));
-    playButton.setColour (juce::TextButton::textColourOnId, juce::Colour::fromString ("#FF121212"));
-    addAndMakeVisible (playButton);
-    playButton.onClick = [this] {
-        bool isPlaying = !processor.isSequencerPlaying();
-        processor.setSequencerPlaying (isPlaying);
-        playButton.setToggleState (isPlaying, juce::dontSendNotification);
-    };
+    const char* modes[] = { "Steps", "Velocity", "Chance", "Ratchet", "Locks" };
+    for (int i = 0; i < 5; ++i)
+    {
+        auto* button = modeButtons.add (new juce::TextButton (modes[i]));
+        button->onClick = [this, i] { setEditMode ((EditMode) i); };
+        addAndMakeVisible (button);
+    }
+    allPadsButton.onClick = [this] { setAllPads (! allPads); };
+    addAndMakeVisible (allPadsButton);
 
-    // BPM Slider setup
-    bpmSlider.setSliderStyle (juce::Slider::LinearBar);
-    bpmSlider.setRange (60.0, 240.0, 1.0);
-    bpmSlider.setValue (processor.getSequencerBpm(), juce::dontSendNotification);
-    bpmSlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("#FFC4A673"));
-    bpmSlider.setColour (juce::Slider::thumbColourId, juce::Colour::fromString ("#FFEFEBE0"));
-    bpmSlider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFEFEBE0"));
-    addAndMakeVisible (bpmSlider);
-    bpmSlider.onValueChange = [this] {
-        processor.setSequencerBpm (bpmSlider.getValue());
-    };
-
-    bpmLabel.setText ("BPM:", juce::dontSendNotification);
-    bpmLabel.setColour (juce::Label::textColourId, juce::Colour::fromString ("#FFA0A0A0"));
-    bpmLabel.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (bpmLabel);
-
-    // Randomize Pattern Button setup
-    randomizeButton.setButtonText ("RANDOMIZE PATTERN");
-    randomizeButton.setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
-    randomizeButton.setColour (juce::TextButton::textColourOffId, juce::Colour::fromString ("#FFEFEBE0"));
+    randomizeButton.onClick = [this] { processor.randomizePattern(); };
     addAndMakeVisible (randomizeButton);
-    randomizeButton.onClick = [this] {
-        processor.randomizePattern();
-        repaint();
-    };
+    backButton.onClick = [this] { processor.previousPattern(); };
+    addAndMakeVisible (backButton);
+    clearButton.onClick = [this] { processor.clearPattern(); };
+    addAndMakeVisible (clearButton);
 
-    densitySlider.setSliderStyle (juce::Slider::LinearBar);
+    densityLabel.setText ("Density", juce::dontSendNotification);
+    densityLabel.setBorderSize ({});
+    densityLabel.setFont (theme::font (13.0f));
+    addAndMakeVisible (densityLabel);
+    densitySlider.setTitle ("Pattern density");
+    densitySlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    densitySlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     densitySlider.setRange (0.0, 1.0, 0.01);
-    densitySlider.setTextValueSuffix ({});
-    densitySlider.textFromValueFunction = [] (double v) { return "DENSITY " + juce::String (juce::roundToInt (v * 100.0)) + "%"; };
     densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
-    densitySlider.updateText();
-    densitySlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("#FF6A5A3C"));
-    densitySlider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFEFEBE0"));
     densitySlider.onValueChange = [this] { processor.setPatternDensity ((float) densitySlider.getValue()); };
     addAndMakeVisible (densitySlider);
-
-    backButton.onClick = [this] { processor.previousPattern(); updateLockControls(); };
-    addAndMakeVisible (backButton);
 
     // A new folder each time: the host may go on using the files of an earlier drag
     auto folder = []
@@ -78,228 +54,15 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
 
-    // Clear Pattern Button setup
-    clearButton.setButtonText ("CLEAR");
-    clearButton.setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
-    clearButton.setColour (juce::TextButton::textColourOffId, juce::Colour::fromString ("#FFEFEBE0"));
-    addAndMakeVisible (clearButton);
-    clearButton.onClick = [this] {
-        processor.clearPattern();
-        repaint();
-    };
-
-    const char* modes[] = { "STEPS", "VELOCITY", "CHANCE", "RATCHET", "LOCKS" };
-    for (int i = 0; i < 5; ++i)
-    {
-        auto* button = modeButtons.add (new juce::TextButton (modes[i]));
-        button->setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
-        button->setColour (juce::TextButton::buttonOnColourId, juce::Colour::fromString ("#FFC4A673"));
-        button->setColour (juce::TextButton::textColourOnId, juce::Colour::fromString ("#FF121212"));
-        button->onClick = [this, i] { setEditMode ((EditMode) i); };
-        addAndMakeVisible (button);
-    }
-    const char* lockTitles[] = { "PITCH", "GRAIN SIZE", "SPRAY", "DENSITY", "REVERSE" };
-    for (int i = 0; i < numStepLocks; ++i)
-    {
-        const auto lock = (StepLock) i;
-        auto* c = lockControls.add (new LockControl());
-        c->label.setText (lockTitles[i], juce::dontSendNotification);
-        c->label.setColour (juce::Label::textColourId, juce::Colour::fromString ("#FFA0A0A0"));
-        c->slider.setSliderStyle (juce::Slider::LinearBar);
-        c->slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFEFEBE0"));
-        c->slider.onValueChange = [this, c, lock]
-        {
-            auto step = processor.getSequencerStep (lockPad, lockStep);
-            step.locks[lock] = (float) c->slider.getValue();
-            processor.setSequencerStep (lockPad, lockStep, step);
-            updateLockControls();
-        };
-        c->clear.onClick = [this, lock]
-        {
-            auto step = processor.getSequencerStep (lockPad, lockStep);
-            step.locks[lock] = StepLocks::unlocked;
-            processor.setSequencerStep (lockPad, lockStep, step);
-            updateLockControls();
-        };
-        addChildComponent (c->label);
-        addChildComponent (c->slider);
-        addChildComponent (c->clear);
-    }
-    clearLocksButton.onClick = [this]
-    {
-        auto step = processor.getSequencerStep (lockPad, lockStep);
-        step.locks = {};
-        processor.setSequencerStep (lockPad, lockStep, step);
-        updateLockControls();
-    };
-    addChildComponent (clearLocksButton);
-
     setEditMode (EditMode::steps);
-
-    // Sync status setup
-    syncLabel.setText ("INTERNAL CLOCK", juce::dontSendNotification);
-    syncLabel.setColour (juce::Label::textColourId, juce::Colour::fromString ("#FFA0A0A0"));
-    syncLabel.setColour (juce::Label::backgroundColourId, juce::Colour::fromString ("#FF1A1A1A"));
-    syncLabel.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (syncLabel);
-
-    startTimerHz (30);
 }
 
-SequencerGridComponent::~SequencerGridComponent()
+void SequencerGridComponent::update()
 {
-    stopTimer();
-}
-
-void SequencerGridComponent::timerCallback()
-{
-    bool isSynced = processor.isSyncedToHost();
-    if (isSynced)
-    {
-        double bpm = processor.getHostBpm();
-        bpmSlider.setValue (bpm, juce::dontSendNotification);
-    }
-
-    syncLabel.setText (isSynced ? "FOLLOWS THE DAW" : "INTERNAL CLOCK", juce::dontSendNotification);
-    syncLabel.setColour (juce::Label::textColourId, juce::Colour::fromString (isSynced ? "#FF7C9482" : "#FFA0A0A0"));
-    bpmSlider.setEnabled (! isSynced);
-    playButton.setToggleState (processor.isSequencerPlaying(), juce::dontSendNotification);
     backButton.setEnabled (processor.canGoBack());
-    backButton.setAlpha (processor.canGoBack() ? 1.0f : 0.4f);
     if (! densitySlider.isMouseButtonDown())
         densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
-
-    repaint();
-}
-
-void SequencerGridComponent::paint (juce::Graphics& g)
-{
-    float scale = (float) getWidth() / 960.0f;
-    if (scale < 0.5f) scale = 0.5f;
-
-    // Draw grid background shading
-    g.setColour (juce::Colour::fromString ("#FF121212"));
-    g.fillRoundedRectangle ((float)gridX - 5.0f, (float)gridY - 5.0f, (float)gridW + 10.0f, (float)gridH + 10.0f, 6.0f * scale);
-    g.setColour (juce::Colour::fromString ("#FF222222"));
-    g.drawRoundedRectangle ((float)gridX - 5.0f, (float)gridY - 5.0f, (float)gridW + 10.0f, (float)gridH + 10.0f, 6.0f * scale, 1.0f);
-
-    for (int pad = 0; pad < 16; ++pad)
-    {
-        int y = gridY + pad * (cellH + gapY);
-
-        const auto padColour = roleColour (pad);
-
-        // Row label
-        g.setColour (padColour.withAlpha (0.75f));
-        g.setFont (juce::FontOptions (11.0f * scale).withStyle ("Bold"));
-        juce::String padNum = juce::String (pad + 1);
-        if (padNum.length() == 1) padNum = "0" + padNum;
-        juce::String trackLabel = padNum + " " + roleName (pad).toUpperCase();
-        g.drawText (trackLabel, 5, y, gridX - 15, cellH, juce::Justification::centredLeft, true);
-
-        // Grid Cells
-        for (int step = 0; step < 16; ++step)
-        {
-            int x = gridX + step * (cellW + gapX);
-            auto cellBounds = juce::Rectangle<int> (x, y, cellW, cellH).toFloat();
-
-            paintStep (g, cellBounds, processor.getSequencerStep (pad, step), padColour, step, scale);
-        }
-    }
-
-    if (editMode == EditMode::locks)
-    {
-        g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
-        g.drawRoundedRectangle (getCellBounds (lockPad, lockStep).toFloat(), 3.0f * scale, 2.0f);
-    }
-
-    // Playhead highlight
-    const bool isPlaying = processor.isSequencerRunning();
-    int activeStep = processor.getCurrentActiveStep();
-    if (isPlaying && activeStep >= 0 && activeStep < 16)
-    {
-        int activeX = gridX + activeStep * (cellW + gapX);
-        auto playheadBounds = juce::Rectangle<int> (activeX, gridY - 2, cellW, gridH + 4).toFloat();
-
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
-        g.fillRoundedRectangle (playheadBounds, 3.5f * scale);
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.drawRoundedRectangle (playheadBounds, 3.5f * scale, 1.2f);
-    }
-}
-
-void SequencerGridComponent::resized()
-{
-    float scale = (float) getWidth() / 960.0f;
-    if (scale < 0.5f) scale = 0.5f;
-
-    int barH = juce::roundToInt (35.0f * scale);
-
-    auto bounds = getLocalBounds();
-    auto topBar = bounds.removeFromTop (barH);
-
-    int btnW = juce::roundToInt (75.0f * scale);
-    int gap = juce::roundToInt (10.0f * scale);
-
-    bpmLabel.setFont (juce::FontOptions (13.0f * scale));
-    syncLabel.setFont (juce::FontOptions (12.0f * scale));
-
-    playButton.setBounds (topBar.removeFromLeft (btnW).reduced (0, juce::roundToInt (2.0f * scale)));
-    topBar.removeFromLeft (gap);
-
-    bpmLabel.setBounds (topBar.removeFromLeft (juce::roundToInt (35.0f * scale)));
-    bpmSlider.setBounds (topBar.removeFromLeft (juce::roundToInt (90.0f * scale)).reduced (0, juce::roundToInt (4.0f * scale)));
-    topBar.removeFromLeft (gap);
-
-    randomizeButton.setBounds (topBar.removeFromLeft (juce::roundToInt (140.0f * scale)).reduced (0, juce::roundToInt (2.0f * scale)));
-    topBar.removeFromLeft (gap);
-
-    densitySlider.setBounds (topBar.removeFromLeft (juce::roundToInt (120.0f * scale)).reduced (0, juce::roundToInt (4.0f * scale)));
-    topBar.removeFromLeft (gap);
-
-    backButton.setBounds (topBar.removeFromLeft (juce::roundToInt (60.0f * scale)).reduced (0, juce::roundToInt (2.0f * scale)));
-    topBar.removeFromLeft (gap);
-
-    clearButton.setBounds (topBar.removeFromLeft (btnW).reduced (0, juce::roundToInt (2.0f * scale)));
-
-    syncLabel.setBounds (topBar.removeFromRight (juce::roundToInt (120.0f * scale)).reduced (0, juce::roundToInt (4.0f * scale)));
-
-    auto modeBar = bounds.removeFromTop (juce::roundToInt (28.0f * scale)).withTrimmedTop (juce::roundToInt (4.0f * scale));
-    dragWavsButton.setBounds (modeBar.removeFromRight (juce::roundToInt (120.0f * scale)));
-    modeBar.removeFromRight (juce::roundToInt (4.0f * scale));
-    dragMidiButton.setBounds (modeBar.removeFromRight (juce::roundToInt (90.0f * scale)));
-    for (auto* button : modeButtons)
-    {
-        button->setBounds (modeBar.removeFromLeft (juce::roundToInt (84.0f * scale)));
-        modeBar.removeFromLeft (juce::roundToInt (4.0f * scale));
-    }
-
-    gridX = juce::roundToInt (90.0f * scale);
-    gridY = bounds.getY() + juce::roundToInt (10.0f * scale);
-    gridW = getWidth() - gridX - juce::roundToInt (10.0f * scale);
-    gridH = getHeight() - gridY - juce::roundToInt (10.0f * scale);
-
-    if (editMode == EditMode::locks)
-    {
-        auto strip = getLocalBounds().removeFromBottom (juce::roundToInt (44.0f * scale));
-        gridH -= strip.getHeight();
-        clearLocksButton.setBounds (strip.removeFromRight (juce::roundToInt (104.0f * scale)).withTrimmedTop (juce::roundToInt (18.0f * scale)));
-        const int width = strip.getWidth() / numStepLocks;
-        for (auto* c : lockControls)
-        {
-            auto area = strip.removeFromLeft (width).withTrimmedRight (juce::roundToInt (10.0f * scale));
-            c->label.setFont (juce::FontOptions (10.0f * scale).withStyle ("Bold"));
-            c->label.setBounds (area.removeFromTop (juce::roundToInt (18.0f * scale)));
-            c->clear.setBounds (area.removeFromRight (area.getHeight()));
-            c->slider.setBounds (area);
-        }
-    }
-
-    gapX = juce::roundToInt (4.0f * scale);
-    gapY = juce::roundToInt (4.0f * scale);
-
-    cellW = (gridW - 15 * gapX) / 16;
-    cellH = (gridH - 15 * gapY) / 16;
+    repaint (gridArea);
 }
 
 void SequencerGridComponent::setEditMode (EditMode mode)
@@ -307,60 +70,133 @@ void SequencerGridComponent::setEditMode (EditMode mode)
     editMode = mode;
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
+    repaint();
+    if (onViewChanged)
+        onViewChanged();
+}
 
-    const bool showLocks = mode == EditMode::locks;
-    for (auto* c : lockControls)
-    {
-        c->label.setVisible (showLocks);
-        c->slider.setVisible (showLocks);
-        c->clear.setVisible (showLocks);
-    }
-    clearLocksButton.setVisible (showLocks);
-    updateLockControls();
-    resized();
+void SequencerGridComponent::setAllPads (bool all)
+{
+    allPads = all;
+    allPadsButton.setToggleState (all, juce::dontSendNotification);
+    if (onViewChanged)
+        onViewChanged();
     repaint();
 }
 
-// Unlocked values show the pad's own setting
-void SequencerGridComponent::updateLockControls()
+void SequencerGridComponent::setSelectedPad (int pad)
 {
-    const auto step = processor.getSequencerStep (lockPad, lockStep);
-    for (int i = 0; i < lockControls.size(); ++i)
-    {
-        const auto lock = (StepLock) i;
-        auto* c = lockControls[i];
-        auto* param = processor.getAPVTS().getParameter (stepLockParameter (lock, lockPad));
-        const auto& range = param->getNormalisableRange();
-        const bool locked = step.locks.isLocked (lock);
-        c->slider.setRange (range.start, range.end, range.interval);
-        c->slider.setSkewFactor (range.skew);
-        if (! c->slider.isMouseButtonDown())
-            c->slider.setValue (locked ? step.locks[lock] : param->convertFrom0to1 (param->getValue()), juce::dontSendNotification);
-        c->slider.setColour (juce::Slider::trackColourId, locked ? juce::Colour::fromString ("#FFC4A673") : juce::Colour::fromString ("#FF3A3A3A"));
-        c->clear.setEnabled (locked);
-        c->clear.setAlpha (locked ? 1.0f : 0.3f);
-    }
-    clearLocksButton.setEnabled (step.locks.any());
+    selectedPad = pad;
     repaint();
 }
 
-void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, int stepIndex, float scale)
+void SequencerGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample, int start, int length)
 {
-    const float corner = 3.0f * scale;
+    auto& p = peaks[(size_t) pad];
+    p.columns.clear();
+    if (sample != nullptr)
+        p.find (sample->buffer, start, length, 40);
+    repaint();
+}
+
+juce::Rectangle<int> SequencerGridComponent::rowBounds (int row) const
+{
+    const int n = numRows(), h = gridArea.getHeight() + gap;
+    const int top = gridArea.getY() + row * h / n;
+    return { gridArea.getX(), top, gridArea.getWidth(), (row + 1) * h / n - row * h / n - gap };
+}
+
+juce::Rectangle<int> SequencerGridComponent::getCellBounds (int row, int step) const
+{
+    const auto area = rowBounds (row).withTrimmedLeft (nameWidth + gap);
+    const int w = area.getWidth() + gap;
+    return { area.getX() + step * w / numSteps, area.getY(), (step + 1) * w / numSteps - step * w / numSteps - gap, area.getHeight() };
+}
+
+// The gap after a step belongs to it
+int SequencerGridComponent::stepAt (int x) const
+{
+    int step = numSteps - 1;
+    while (step >= 0 && x < getCellBounds (0, step).getX())
+        --step;
+    return step;
+}
+
+int SequencerGridComponent::rowAt (int y) const
+{
+    int row = numRows() - 1;
+    while (row > 0 && y < rowBounds (row).getY())
+        --row;
+    return row;
+}
+
+void SequencerGridComponent::paint (juce::Graphics& g)
+{
+    theme::drawPanel (g, getLocalBounds());
+    const int now = processor.isSequencerRunning() ? processor.getCurrentActiveStep() : -1;
+
+    for (int row = 0; row < numRows(); ++row)
+    {
+        const int pad = padOfRow (row);
+        const bool lit = processor.isPadPlaying (pad);
+        const auto name = nameBounds (row);
+        theme::drawBox (g, name.toFloat(), lit ? theme::ink : roleColour (pad), 5.0f, allPads && pad == selectedPad ? 4.0f : 2.0f);
+        const auto colour = lit ? theme::panel : theme::ink;
+        g.setColour (colour.withAlpha (0.7f));
+        peaks[(size_t) pad].draw (g, name.reduced (5, 4).removeFromRight (46).toFloat());
+        g.setColour (colour);
+        g.setFont (theme::font (13.0f, theme::Weight::bold));
+        g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
+
+        for (int step = 0; step < numSteps; ++step)
+        {
+            const auto cell = getCellBounds (row, step).toFloat();
+            paintStep (g, cell, processor.getSequencerStep (pad, step), roleColour (pad), step, step == now);
+            if (editMode == EditMode::locks && pad == selectedPad && step == lockStep)
+            {
+                g.setColour (theme::chosen);
+                g.drawRoundedRectangle (cell.reduced (1.5f), 5.0f, 3.0f);
+            }
+        }
+    }
+}
+
+void SequencerGridComponent::resized()
+{
+    auto area = getLocalBounds().reduced (10, 8);
+    auto bar = area.removeFromTop (28);
+    area.removeFromTop (8);
+    gridArea = area;
+
+    for (auto* button : modeButtons)
+    {
+        button->setBounds (bar.removeFromLeft (66));
+        bar.removeFromLeft (4);
+    }
+    bar.removeFromLeft (12);
+    allPadsButton.setBounds (bar.removeFromLeft (72));
+
+    for (auto [component, w] : { std::pair<juce::Component*, int> { &dragWavsButton, 84 }, { &dragMidiButton, 82 }, { &clearButton, 56 }, { &backButton, 54 },
+                                 { &densitySlider, 90 }, { &densityLabel, 48 }, { &randomizeButton, 130 } })
+    {
+        component->setBounds (bar.removeFromRight (w));
+        bar.removeFromRight (component == &densityLabel ? 8 : 4);
+    }
+}
+
+void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, int stepIndex, bool now) const
+{
+    const float corner = 5.0f;
     if (! step.on)
     {
-        g.setColour (juce::Colour::fromString ("#FF1A1A1A"));
-        g.fillRoundedRectangle (cell, corner);
-        g.setColour (juce::Colour::fromString (stepIndex % 4 == 0 ? "#FF444444" : "#FF262626"));
-        g.drawRoundedRectangle (cell, corner, 0.75f);
+        theme::drawBox (g, cell, now ? theme::mute : theme::well, corner, stepIndex % 4 == 0 ? 2.0f : 1.0f, now ? theme::ink : theme::mute);
         return;
     }
 
-    float amount = 1.0f;
+    float amount = (float) step.velocity / 127.0f;
     juce::String text;
     if (editMode == EditMode::velocity)
     {
-        amount = (float) step.velocity / 127.0f;
         text = juce::String (step.velocity);
     }
     else if (editMode == EditMode::chance)
@@ -371,48 +207,59 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
     else if (editMode == EditMode::ratchet)
     {
         amount = (float) step.ratchet / (float) maxRatchet;
-        text = "x" + juce::String (step.ratchet);
+        text = juce::String::fromUTF8 ("\xc3\x97") + juce::String (step.ratchet);
     }
 
-    g.setColour (colour.withMultipliedBrightness (0.35f));
-    g.fillRoundedRectangle (cell, corner);
-    g.setColour (editMode == EditMode::steps ? colour.withMultipliedAlpha (0.35f + 0.65f * (float) step.velocity / 127.0f) : colour);
-    g.fillRoundedRectangle (cell.withTop (cell.getBottom() - cell.getHeight() * amount), corner);
-
-    // Ratchets as divisions, a chance as an open corner
-    g.setColour (juce::Colour::fromString ("#FF0C0C0C"));
-    for (int i = 1; i < step.ratchet; ++i)
-        g.fillRect (cell.getX() + cell.getWidth() * (float) i / (float) step.ratchet - 0.75f, cell.getY(), 1.5f, cell.getHeight());
-    if (step.chance < 100 && editMode == EditMode::steps)
     {
-        juce::Path corners;
-        corners.addTriangle (cell.getRight() - cell.getHeight() * 0.5f, cell.getY(), cell.getRight(), cell.getY(), cell.getRight(), cell.getY() + cell.getHeight() * 0.5f);
-        g.fillPath (corners);
+        juce::Graphics::ScopedSaveState saved (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (cell.reduced (1.0f), corner);
+        g.reduceClipRegion (clip);
+        g.fillAll (now ? theme::panel : theme::stepOn);
+        g.setColour (colour);
+        g.fillRect (cell.withTop (cell.getBottom() - cell.getHeight() * amount));
+
+        // Ratchets as divisions, a chance as an open corner
+        g.setColour (theme::ink);
+        for (int i = 1; i < step.ratchet; ++i)
+            g.fillRect (cell.getX() + cell.getWidth() * (float) i / (float) step.ratchet - 0.75f, cell.getY(), 1.5f, cell.getHeight());
+        if (step.chance < 100 && editMode == EditMode::steps)
+        {
+            const float size = juce::jmin (14.0f, cell.getHeight() * 0.5f);
+            juce::Path open;
+            open.addTriangle (cell.getRight() - size, cell.getY(), cell.getRight(), cell.getY(), cell.getRight(), cell.getY() + size);
+            g.fillPath (open);
+        }
     }
-    g.drawRoundedRectangle (cell, corner, 0.75f);
+    g.setColour (theme::ink);
+    g.drawRoundedRectangle (cell.reduced (1.0f), corner, now ? 4.0f : 2.0f);
 
     if (step.locks.any())
-    {
-        const float size = juce::jmin (cell.getHeight(), cell.getWidth()) * 0.28f;
-        g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
-        g.fillEllipse (cell.getX() + size * 0.5f, cell.getY() + size * 0.5f, size, size);
-    }
+        g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withPosition (cell.getX() + 5.0f, cell.getY() + 5.0f));
 
     if (text.isNotEmpty())
     {
-        g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
-        g.setFont (juce::FontOptions (juce::jmin (12.0f * scale, cell.getHeight() * 0.7f)).withStyle ("Bold"));
+        const auto font = theme::font (juce::jmin (12.0f, cell.getHeight() * 0.6f), theme::Weight::bold);
+        if (step.ratchet > 1) // the divisions would cross it
+        {
+            g.setColour (theme::stepOn);
+            g.fillRoundedRectangle (cell.withSizeKeepingCentre (juce::GlyphArrangement::getStringWidth (font, text) + 4.0f, juce::jmin (14.0f, cell.getHeight() - 4.0f)), 3.0f);
+        }
+        g.setColour (theme::ink);
+        g.setFont (font);
         g.drawText (text, cell, juce::Justification::centred, false);
     }
 }
 
 bool SequencerGridComponent::findCell (juce::Point<int> pos, int& pad, int& step) const
 {
-    if (pos.x < gridX || pos.y < gridY)
+    if (! gridArea.contains (pos))
         return false;
-    step = (pos.x - gridX) / (cellW + gapX);
-    pad = (pos.y - gridY) / (cellH + gapY);
-    return step < numSteps && pad < numPads;
+    step = stepAt (pos.x);
+    if (step < 0 || step >= numSteps)
+        return false;
+    pad = padOfRow (rowAt (pos.y));
+    return true;
 }
 
 void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
@@ -421,8 +268,15 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
     if (! findCell (e.getPosition(), pressedPad, pressedStep))
     {
         pressedPad = -1;
+        for (int row = 0; row < numRows(); ++row)
+            if (nameBounds (row).contains (e.getPosition()) && onPadClicked)
+                onPadClicked (padOfRow (row));
         return;
     }
+    if (editMode == EditMode::locks)
+        lockStep = pressedStep;
+    if (onStepPressed)
+        onStepPressed (pressedPad);
 
     patternAtPress = processor.getPattern();
     auto step = processor.getSequencerStep (pressedPad, pressedStep);
@@ -431,9 +285,7 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
     {
         step.on = true;
         processor.setSequencerStep (pressedPad, pressedStep, step);
-        lockPad = pressedPad;
-        lockStep = pressedStep;
-        updateLockControls();
+        repaint();
         return;
     }
 
@@ -492,7 +344,7 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
     }
     else
     {
-        const int over = juce::jlimit (0, numSteps - 1, (e.x - gridX) / (cellW + gapX));
+        const int over = juce::jlimit (0, numSteps - 1, stepAt (e.x));
         first = juce::jmin (first, over);
         last = juce::jmax (last, over);
     }

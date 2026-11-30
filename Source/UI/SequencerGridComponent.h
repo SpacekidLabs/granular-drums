@@ -3,69 +3,66 @@
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
 #include "FileDragButton.h"
+#include "WavePeaks.h"
 
-class SequencerGridComponent : public juce::Component, public juce::Timer
+class SequencerGridComponent : public juce::Component
 {
 public:
-    SequencerGridComponent (GranularDrumsProcessor&);
-    ~SequencerGridComponent() override;
+    explicit SequencerGridComponent (GranularDrumsProcessor&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    void timerCallback() override;
-    
+    void update();
+
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+
+    // One row for the selected pad, or a row for each
+    void setAllPads (bool);
+    bool isShowingAllPads() const { return allPads; }
+    void setSelectedPad (int pad);
+    void setPadWaveformData (int pad, SampleData::Ptr sample, int startSample, int numSamples);
+    int getLockStep() const { return lockStep; }
+
+    std::function<void()> onViewChanged;             // the edit mode, or which pads show
+    std::function<void (int pad)> onPadClicked;      // a row's name
+    std::function<void (int pad)> onStepPressed;     // any of its steps
 
     // What the mouse changes in the grid
     enum class EditMode { steps, velocity, chance, ratchet, locks };
     void setEditMode (EditMode);
 
-    juce::Rectangle<int> getCellBounds (int pad, int step) const { return { gridX + step * (cellW + gapX), gridY + pad * (cellH + gapY), cellW, cellH }; }
+    EditMode getEditMode() const { return editMode; }
+
+    juce::Rectangle<int> getCellBounds (int row, int step) const;
 
 private:
+    int numRows() const { return allPads ? numPads : 1; }
+    int padOfRow (int row) const { return allPads ? row : selectedPad; }
+    juce::Rectangle<int> rowBounds (int row) const;
+    juce::Rectangle<int> nameBounds (int row) const { return rowBounds (row).removeFromLeft (nameWidth); }
+    int stepAt (int x) const; // -1: left of the first
+    int rowAt (int y) const;
     bool findCell (juce::Point<int> position, int& pad, int& step) const;
     void dragValue (const juce::MouseEvent&);
-    void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, float scale);
+    void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
+
+    static constexpr int nameWidth = 112, gap = 3;
 
     GranularDrumsProcessor& processor;
 
-    juce::TextButton playButton;
-    juce::Slider bpmSlider;
-    juce::Label bpmLabel;
-    juce::TextButton clearButton;
-    juce::TextButton randomizeButton;
-    juce::Label syncLabel;
-    juce::TextButton backButton { "BACK" };
-    juce::Slider densitySlider;
-    FileDragButton dragMidiButton { "DRAG MIDI" };
-    FileDragButton dragWavsButton { "DRAG KIT WAVS" };
-
     juce::OwnedArray<juce::TextButton> modeButtons;
+    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Randomise pattern" }, backButton { "Back" }, clearButton { "Clear" };
+    juce::Label densityLabel;
+    juce::Slider densitySlider;
+    FileDragButton dragMidiButton { "Drag MIDI" }, dragWavsButton { "Drag WAVs" };
+
     EditMode editMode = EditMode::steps;
-
-    // Grid coordinates
-    int gridX = 100;
-    int gridY = 50;
-    int gridW = 500;
-    int gridH = 300;
-    int cellW = 30;
-    int cellH = 18;
-    int gapX = 4;
-    int gapY = 4;
-
-    // Locks of the selected step
-    struct LockControl
-    {
-        juce::Label label;
-        juce::Slider slider;
-        juce::TextButton clear { "X" };
-    };
-    juce::OwnedArray<LockControl> lockControls;
-    juce::TextButton clearLocksButton { "CLEAR LOCKS" };
-    int lockPad = 0;
+    bool allPads = false;
+    int selectedPad = 0;
     int lockStep = 0;
-    void updateLockControls();
+    juce::Rectangle<int> gridArea;
+    std::array<WavePeaks, numPads> peaks;
 
     int pressedPad = -1;
     int pressedStep = -1;

@@ -87,27 +87,32 @@ int main (int argc, char* argv[])
                     step.locks[StepLock::pitch] = 5.0f;
                 rig.proc.setSequencerStep (p, s, step);
             }
-        for (auto size : { juce::Point<int> (1000, 700), juce::Point<int> (600, 420) })
+        const auto folder = juce::File (args.getValueForOption ("--screenshots"));
+        auto shoot = [&] (GranularDrumsProcessor& proc, const juce::String& name, int width, bool allPads, int pad, int mode)
         {
-            std::unique_ptr<juce::AudioProcessorEditor> base (rig.proc.createEditor());
+            std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditor());
             auto* editor = dynamic_cast<GranularDrumsEditor*> (base.get());
-            editor->setSize (size.x, size.y);
-            for (int tab = 0; tab < 3; ++tab)
-            {
-                editor->setTabActive ((GranularDrumsEditor::Tab) tab);
-                gdtest::pumpMessages (100);
-                if (tab == 1)
-                    for (auto* child : editor->getChildren())
-                        if (auto* grid = dynamic_cast<SequencerGridComponent*> (child))
-                            grid->setEditMode ((SequencerGridComponent::EditMode) sequencerMode);
-                auto image = editor->createComponentSnapshot (editor->getLocalBounds());
-                auto file = juce::File (args.getValueForOption ("--screenshots"))
-                                .getChildFile ("ui-" + juce::String (size.x) + "-" + juce::String (tab) + ".png");
-                file.deleteFile();
-                juce::FileOutputStream out (file);
-                juce::PNGImageFormat().writeImageToStream (image, out);
-            }
-        }
+            editor->setSize (width, juce::roundToInt ((float) width * 0.7f));
+            editor->getSequencer().setAllPads (allPads);
+            editor->getSequencer().setEditMode ((SequencerGridComponent::EditMode) mode);
+            editor->selectPad (pad);
+            gdtest::pumpMessages (100);
+            const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+            const auto file = folder.getChildFile (name + ".png");
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (image, out);
+        };
+        shoot (rig.proc, "page", 1100, false, 8, sequencerMode);
+        shoot (rig.proc, "page-900", 900, false, 8, 1);
+        shoot (rig.proc, "locks", 1100, false, 5, 4);
+        shoot (rig.proc, "all", 1100, true, 4, sequencerMode);
+        shoot (rig.proc, "all-ratchet", 1100, true, 4, 3);
+        shoot (rig.proc, "all-locks", 1100, true, 4, 4);
+        rig.proc.showError ("Can't read Kit 1.gdkit");
+        shoot (rig.proc, "error", 1100, false, 13, 2);
+        GranularDrumsProcessor fresh;
+        shoot (fresh, "empty", 1100, false, 0, 0);
         return 0;
     }
 

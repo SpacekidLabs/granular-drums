@@ -343,6 +343,7 @@ public:
             Rig rig;
             SequencerGridComponent grid (rig.proc);
             grid.setSize (960, 620);
+            grid.setAllPads (true);
             grid.setEditMode (SequencerGridComponent::EditMode::locks);
             Step step { true };
             rig.proc.setSequencerStep (6, 2, step);
@@ -370,6 +371,7 @@ public:
             Rig rig;
             SequencerGridComponent grid (rig.proc);
             grid.setSize (960, 620);
+            grid.setAllPads (true);
             auto cell = [&grid] (int pad, int step)
             {
                 const auto r = grid.getCellBounds (pad, step);
