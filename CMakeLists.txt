@@ -52,6 +52,7 @@ target_sources(GranularDrums
         Source/PluginEditor.h
         Source/DSP/AnalysisEngine.cpp
         Source/DSP/AnalysisEngine.h
+        Source/DSP/SampleData.h
         Source/DSP/PadEngine.cpp
         Source/DSP/PadEngine.h
         Source/DSP/PadSettings.cpp

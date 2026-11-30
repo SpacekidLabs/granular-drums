@@ -123,11 +123,7 @@ void SequencerGridComponent::paint (juce::Graphics& g)
     {
         int y = gridY + pad * (cellH + gapY);
 
-        juce::String category = "texture";
-        int markerIdx = processor.getMarkerIndexForPad (pad);
-        const auto& activeMarkers = processor.getActiveMarkers();
-        if (markerIdx >= 0 && (size_t)markerIdx < activeMarkers.size())
-            category = activeMarkers[(size_t)markerIdx].category;
+        auto category = processor.getPadRegion (pad).category;
 
         juce::Colour categoryColour = getCategoryColour (category);
 

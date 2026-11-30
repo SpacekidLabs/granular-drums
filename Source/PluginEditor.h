@@ -51,6 +51,7 @@ private:
     juce::TextButton sequencerTabButton;
     juce::TextButton engineTabButton;
     Tab activeTab = Tab::sampler;
+    int shownKitVersion = -1;
 
     juce::TextButton globalRandomButton;
 

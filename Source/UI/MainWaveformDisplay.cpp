@@ -8,10 +8,17 @@ MainWaveformDisplay::~MainWaveformDisplay()
 {
 }
 
-void MainWaveformDisplay::setWaveformData (const juce::AudioBuffer<float>* buffer, const std::vector<RegionMarker>* markers)
+void MainWaveformDisplay::setSample (SampleData::Ptr newSample)
 {
-    audioBuffer = buffer;
-    regionMarkers = markers;
+    sample = std::move (newSample);
+    audioBuffer = sample != nullptr ? &sample->buffer : nullptr;
+    regionMarkers = sample != nullptr ? &sample->markers : nullptr;
+    repaint();
+}
+
+void MainWaveformDisplay::setMessage (const juce::String& text)
+{
+    errorMessage = text;
     repaint();
 }
 
@@ -229,6 +236,15 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
             g.setFont (juce::FontOptions (18.0f).withStyle ("Bold"));
             g.drawText ("DROP NEW SOUND TO REPLACE", getLocalBounds(), juce::Justification::centred, false);
         }
+        else if (errorMessage.isNotEmpty())
+        {
+            auto bar = getLocalBounds().removeFromBottom (24);
+            g.setColour (juce::Colour::fromString ("#FF121212").withAlpha (0.9f));
+            g.fillRect (bar);
+            g.setColour (juce::Colour::fromString ("#FFFF9F1C"));
+            g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+            g.drawText (errorMessage, bar.reduced (8, 0), juce::Justification::centred, true);
+        }
     }
     else
     {
@@ -243,7 +259,7 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
             g.setColour (juce::Colour::fromString("#FFEFEBE0").withAlpha(0.3f));
             float scale = (float)getHeight() / 248.0f;
             g.setFont (juce::FontOptions(24.0f * scale));
-            g.drawText (currentMessage, getLocalBounds(), juce::Justification::centred, false);
+            g.drawText (errorMessage.isEmpty() ? "DROP ANY SOUND HERE" : errorMessage, getLocalBounds(), juce::Justification::centred, true);
         }
     }
 }
@@ -257,6 +273,7 @@ bool MainWaveformDisplay::isInterestedInFileDrag (const juce::StringArray& files
     for (auto file : files)
     {
         if (file.endsWithIgnoreCase (".wav") || 
+            file.endsWithIgnoreCase (".aif") ||
             file.endsWithIgnoreCase (".aiff") ||
             file.endsWithIgnoreCase (".mp3") ||
             file.endsWithIgnoreCase (".flac"))
@@ -289,9 +306,6 @@ void MainWaveformDisplay::filesDropped (const juce::StringArray& files, int x, i
         juce::File file (path);
         if (file.existsAsFile())
         {
-            currentMessage = "Analyzing: " + file.getFileName();
-            repaint();
-            
             if (onFileDropped)
                 onFileDropped (file);
                 

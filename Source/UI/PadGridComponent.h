@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "../DSP/SampleData.h"
 
 class GranularDrumsProcessor;
 
@@ -16,7 +17,7 @@ public:
     std::function<void(int)> onPadClicked;
     std::function<void(int)> onPadRandomizeClicked;
     
-    void setPadWaveformData (int padIndex, const juce::AudioBuffer<float>* buffer, int startSample, int numSamples, const juce::String& category);
+    void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples, const juce::String& category);
     void setPadPlaying (int padIndex, bool isPlaying);
 
 private:

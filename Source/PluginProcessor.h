@@ -6,7 +6,7 @@
 #include "DSP/StepSequencer.h"
 #include "DSP/MackityProcessor.h"
 
-class GranularDrumsProcessor  : public juce::AudioProcessor
+class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     GranularDrumsProcessor();
@@ -39,10 +39,13 @@ public:
     void startAnalysis (const juce::File& file);
     void triggerPad (int padIndex);
 
-    const juce::AudioBuffer<float>& getCurrentBuffer() const { return currentBuffer; }
-    const std::vector<RegionMarker>& getCurrentMarkers() const { return currentMarkers; }
-    const std::vector<RegionMarker>& getActiveMarkers() const { return activeMarkers; }
-    int getMarkerIndexForPad (int padIndex) const { return padMarkerIndices[padIndex]; }
+    // Copies, safe on any thread but the audio thread
+    SampleData::Ptr getSample() const;
+    RegionMarker getPadRegion (int padIndex) const; // zero length if the pad is empty
+    juce::String getLoadError() const;
+
+    // Goes up whenever the sample or the pads change
+    int getKitVersion() const { return kitVersion.load(); }
 
     void updateActiveSlices (bool isNewFileLoaded = false);
     void randomizeAllPads();
@@ -88,13 +91,14 @@ public:
     }
 
 private:
+    void handleAsyncUpdate() override;
+    void _setNoSample();
     void _clearPads();
     void _assignSliceToPad (int padIndex);
     int _createPadSoundSeed() const;
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
-    bool _loadAudioFileIntoBuffer (const juce::File& file, juce::AudioBuffer<float>& destination, double& sampleRateOut) const;
-    bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree);
+    static bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination);
     void _restorePadAssignments();
 
     juce::AudioProcessorValueTreeState apvts;
@@ -109,13 +113,14 @@ private:
     std::atomic<float>* distortionDrive;
     std::atomic<float>* distortionOutput;
     
-    juce::AudioBuffer<float> currentBuffer;
-    std::vector<RegionMarker> currentMarkers;
+    // Guards what follows; never taken on the audio thread
+    juce::CriticalSection kitLock;
+    SampleData::Ptr sample;
     std::vector<RegionMarker> activeMarkers;
-    int padMarkerIndices[16] = {0};
-    int padSoundSeeds[16] = {0};
-    juce::String currentSamplePath;
-    double currentSampleRate = 44100.0;
+    int padMarkerIndices[numPads] = {};
+    int padSoundSeeds[numPads] = {};
+    juce::String loadError;
+    std::atomic<int> kitVersion { 0 };
 
     // Sequencer state and tracking
     StepSequencer sequencer;

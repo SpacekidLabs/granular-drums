@@ -181,7 +181,7 @@ struct Rig
         for (int i = 0; i < 2000 && proc.isAnalyzing(); ++i)
             pumpMessages (5);
         pumpMessages (30);
-        return proc.getCurrentBuffer().getNumSamples() > 0;
+        return proc.getSample() != nullptr && proc.getLoadError().isEmpty();
     }
 
     bool load (const Buffer& buffer, double fileRate, const juce::String& name = "source.wav")

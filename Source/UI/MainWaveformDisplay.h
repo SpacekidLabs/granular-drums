@@ -1,7 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include "../DSP/RegionAnalysisEngine.h"
+#include "../DSP/SampleData.h"
 
 class MainWaveformDisplay : public juce::Component, public juce::FileDragAndDropTarget
 {
@@ -18,7 +18,8 @@ public:
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
 
-    void setWaveformData (const juce::AudioBuffer<float>* buffer, const std::vector<RegionMarker>* markers);
+    void setSample (SampleData::Ptr);
+    void setMessage (const juce::String& text);
     void setAnalysisState (bool analyzing, float progress);
     void setSelectionRatios (float start, float end);
     float getSelectionStartRatio() const { return selectionStartRatio; }
@@ -35,7 +36,7 @@ public:
     void mouseUp (const juce::MouseEvent& event) override;
 
 private:
-    juce::String currentMessage { "DROP ANY SOUND HERE" };
+    juce::String errorMessage;
     bool isHovering = false;
     bool isAnalyzing = false;
     float analysisProgress = 0.0f;
@@ -45,6 +46,7 @@ private:
     bool isDraggingStart = false;
     bool isDraggingEnd = false;
     
+    SampleData::Ptr sample;
     const juce::AudioBuffer<float>* audioBuffer = nullptr;
     const std::vector<RegionMarker>* regionMarkers = nullptr;
 

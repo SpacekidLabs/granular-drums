@@ -144,6 +144,8 @@ GranularDrumsEditor::~GranularDrumsEditor()
 void GranularDrumsEditor::timerCallback()
 {
     waveformDisplay.setAnalysisState (audioProcessor.isAnalyzing(), audioProcessor.getAnalysisProgress());
+    if (audioProcessor.getKitVersion() != shownKitVersion)
+        updateWaveforms();
     
     // Update playing highlight on pads
     for (int i = 0; i < 16; ++i)
@@ -382,39 +384,18 @@ void GranularDrumsEditor::setTabActive (Tab newTab)
 
 void GranularDrumsEditor::updateWaveforms()
 {
-    const auto& buffer = audioProcessor.getCurrentBuffer();
-    const auto& allMarkers = audioProcessor.getCurrentMarkers();
-    const auto& activeMarkers = audioProcessor.getActiveMarkers();
-    
-    float startRatio = audioProcessor.getAPVTS().getRawParameterValue ("selectionStart")->load();
-    float endRatio = audioProcessor.getAPVTS().getRawParameterValue ("selectionEnd")->load();
-    
-    waveformDisplay.setSelectionRatios (startRatio, endRatio);
-    waveformDisplay.setWaveformData (&buffer, &allMarkers);
-    
-    int numSamplesInFile = buffer.getNumSamples();
-    int selectionEndSample = juce::roundToInt (endRatio * numSamplesInFile);
-    
-    for (int i = 0; i < 16; ++i)
+    shownKitVersion = audioProcessor.getKitVersion();
+    const auto sample = audioProcessor.getSample();
+
+    waveformDisplay.setSelectionRatios (audioProcessor.getAPVTS().getRawParameterValue ("selectionStart")->load(),
+                                        audioProcessor.getAPVTS().getRawParameterValue ("selectionEnd")->load());
+    waveformDisplay.setSample (sample);
+    waveformDisplay.setMessage (audioProcessor.getLoadError());
+
+    for (int i = 0; i < numPads; ++i)
     {
-        int mIdx = audioProcessor.getMarkerIndexForPad (i);
-        if (mIdx >= 0 && (size_t)mIdx < activeMarkers.size())
-        {
-            int startSample = activeMarkers[(size_t)mIdx].sampleIndex;
-            int endSample = selectionEndSample;
-            if (activeMarkers[(size_t)mIdx].lengthInSamples > 0)
-                endSample = startSample + activeMarkers[(size_t)mIdx].lengthInSamples;
-            else if ((size_t)(mIdx + 1) < activeMarkers.size())
-                endSample = activeMarkers[(size_t)(mIdx + 1)].sampleIndex;
-            endSample = juce::jlimit (startSample, buffer.getNumSamples(), endSample);
-                
-            int numSamples = endSample - startSample;
-            padGrid.setPadWaveformData (i, &buffer, startSample, numSamples, activeMarkers[(size_t)mIdx].category);
-        }
-        else
-        {
-            padGrid.setPadWaveformData (i, nullptr, 0, 0, "");
-        }
+        const auto region = audioProcessor.getPadRegion (i);
+        padGrid.setPadWaveformData (i, region.lengthInSamples > 0 ? sample : nullptr, region.sampleIndex, region.lengthInSamples, region.category);
     }
 }
 

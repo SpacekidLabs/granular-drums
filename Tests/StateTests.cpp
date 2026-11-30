@@ -22,7 +22,7 @@ public:
         beginTest ("A session saved by 0836c64 opens");
         Rig rig;
         expect (loadFixture (rig.proc));
-        expectEquals (rig.proc.getCurrentBuffer().getNumSamples(), 68355);
+        expectEquals (rig.proc.getSample()->buffer.getNumSamples(), 68355);
         int sounding = 0;
         for (int p = 0; p < 16; ++p)
         {

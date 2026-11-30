@@ -43,9 +43,10 @@ public:
         monoButton.setVisible (false);
     }
 
-    void setWaveformData (const juce::AudioBuffer<float>* buffer, int start, int num, const juce::String& cat)
+    void setWaveformData (SampleData::Ptr newSample, int start, int num, const juce::String& cat)
     {
-        audioBuffer = buffer;
+        sample = std::move (newSample);
+        audioBuffer = sample != nullptr ? &sample->buffer : nullptr;
         startSample = start;
         numSamples = num;
         category = cat;
@@ -290,6 +291,7 @@ private:
     bool isDown = false;
     bool isPlayingHighlight = false;
     
+    SampleData::Ptr sample;
     const juce::AudioBuffer<float>* audioBuffer = nullptr;
     int startSample = 0;
     int numSamples = 0;
@@ -321,10 +323,10 @@ PadGridComponent::PadGridComponent (GranularDrumsProcessor& processor)
     }
 }
 
-void PadGridComponent::setPadWaveformData (int padIndex, const juce::AudioBuffer<float>* buffer, int startSample, int numSamples, const juce::String& category)
+void PadGridComponent::setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples, const juce::String& category)
 {
     if (padIndex >= 0 && (size_t)padIndex < pads.size())
-        pads[(size_t)padIndex]->setWaveformData (buffer, startSample, numSamples, category);
+        pads[(size_t)padIndex]->setWaveformData (std::move (sample), startSample, numSamples, category);
 }
 
 void PadGridComponent::setPadPlaying (int padIndex, bool isPlaying)

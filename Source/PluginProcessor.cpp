@@ -1,10 +1,10 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <algorithm>
-#include <limits>
 
 namespace
 {
+constexpr double maxPadSeconds = 0.5;
 constexpr const char* sampleStateName = "SAMPLE";
 constexpr const char* currentMarkersStateName = "CURRENT_MARKERS";
 constexpr const char* activeMarkersStateName = "ACTIVE_MARKERS";
@@ -35,7 +35,7 @@ juce::ValueTree createMarkerTree (const char* treeName, const std::vector<Region
     return tree;
 }
 
-std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree)
+std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree, int numSamplesInFile)
 {
     std::vector<RegionMarker> markers;
     markers.reserve ((size_t) tree.getNumChildren());
@@ -53,6 +53,11 @@ std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree)
         marker.category = markerTree.getProperty ("category", "texture").toString();
         markers.push_back (marker);
     }
+
+    // The first sessions stored no lengths: a region ended where the next began
+    for (size_t i = 0; i < markers.size(); ++i)
+        if (markers[i].lengthInSamples <= 0)
+            markers[i].lengthInSamples = juce::jmax (0, (i + 1 < markers.size() ? markers[i + 1].sampleIndex : numSamplesInFile) - markers[i].sampleIndex);
 
     return markers;
 }
@@ -77,73 +82,79 @@ GranularDrumsProcessor::GranularDrumsProcessor()
     distortionDrive (apvts.getRawParameterValue ("distortionDrive")),
     distortionOutput (apvts.getRawParameterValue ("distortionOutput"))
 {
-    analysisEngine.onAnalysisFinished = [this] (const std::vector<RegionMarker>& markers,
-                                                const juce::AudioBuffer<float>& sourceBuffer,
-                                                const juce::File& sourceFile,
-                                                double sourceSampleRate)
+    analysisEngine.onResultReady = [this] { triggerAsyncUpdate(); };
+}
+
+GranularDrumsProcessor::~GranularDrumsProcessor()
+{
+    analysisEngine.cancel();
+    analysisEngine.onResultReady = nullptr;
+    cancelPendingUpdate();
+}
+
+void GranularDrumsProcessor::handleAsyncUpdate()
+{
+    AnalysisEngine::Result result;
+    if (! analysisEngine.takeResult (result))
+        return;
+
     {
-        this->currentBuffer = sourceBuffer;
-        this->currentMarkers = markers;
-        this->currentSamplePath = sourceFile.getFullPathName();
-        this->currentSampleRate = sourceSampleRate > 0.0 ? sourceSampleRate : 44100.0;
-        
+        const juce::ScopedLock lock (kitLock);
+        loadError = result.error;
+        if (result.sample != nullptr)
+            sample = result.sample;
+    }
+
+    if (result.sample != nullptr)
+    {
         // Reset selection parameters to default whole-file range (0.0 to 1.0)
         if (auto* startParam = apvts.getParameter ("selectionStart"))
             startParam->setValueNotifyingHost (0.0f);
         if (auto* endParam = apvts.getParameter ("selectionEnd"))
             endParam->setValueNotifyingHost (1.0f);
-            
+
         updateActiveSlices (true);
-        
-        juce::MessageManager::callAsync ([this]() {
-            if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
-                editor->updateWaveforms();
-        });
-    };
+    }
+
+    ++kitVersion;
 }
 
-GranularDrumsProcessor::~GranularDrumsProcessor()
+SampleData::Ptr GranularDrumsProcessor::getSample() const
 {
+    const juce::ScopedLock lock (kitLock);
+    return sample;
+}
+
+juce::String GranularDrumsProcessor::getLoadError() const
+{
+    const juce::ScopedLock lock (kitLock);
+    return loadError;
+}
+
+RegionMarker GranularDrumsProcessor::getPadRegion (int padIndex) const
+{
+    const juce::ScopedLock lock (kitLock);
+    const int index = padMarkerIndices[padIndex];
+    if (sample == nullptr || index < 0 || index >= (int) activeMarkers.size())
+        return {};
+
+    auto region = activeMarkers[(size_t) index];
+    region.lengthInSamples = juce::jlimit (0, juce::jmax (0, sample->buffer.getNumSamples() - region.sampleIndex), region.lengthInSamples);
+    return region;
 }
 
 void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
 {
-    if (padIndex < 0 || padIndex >= 16)
+    const juce::ScopedLock lock (kitLock);
+    const auto region = getPadRegion (padIndex);
+    if (region.lengthInSamples <= 0)
         return;
 
-    int mIdx = padMarkerIndices[padIndex];
-    if (mIdx >= 0 && (size_t)mIdx < activeMarkers.size())
-    {
-        if (padSoundSeeds[padIndex] == 0)
-            padSoundSeeds[padIndex] = _createPadSoundSeed();
+    if (padSoundSeeds[padIndex] == 0)
+        padSoundSeeds[padIndex] = _createPadSoundSeed();
 
-        int startSample = activeMarkers[(size_t)mIdx].sampleIndex;
-        int numSamplesInFile = currentBuffer.getNumSamples();
-        
-        float endRatio = apvts.getRawParameterValue ("selectionEnd")->load();
-        int selectionEndSample = juce::roundToInt (endRatio * numSamplesInFile);
-        
-        int endSample = selectionEndSample;
-        if (activeMarkers[(size_t)mIdx].lengthInSamples > 0)
-            endSample = startSample + activeMarkers[(size_t)mIdx].lengthInSamples;
-        else if ((size_t)(mIdx + 1) < activeMarkers.size())
-            endSample = activeMarkers[(size_t)(mIdx + 1)].sampleIndex;
-
-        endSample = juce::jlimit (startSample, numSamplesInFile, endSample);
-            
-        int numSamples = endSample - startSample;
-        juce::String category = activeMarkers[(size_t)mIdx].category;
-        
-        // Ensure we don't grab the entire rest of the file - cap slice length to 0.5s max
-        int maxSliceLength = (int)(currentSampleRate * 0.5);
-        if (maxSliceLength <= 0) maxSliceLength = 22050;
-        
-        if (numSamples > maxSliceLength)
-            numSamples = maxSliceLength;
-            
-        if (numSamples > 0)
-            padEngine.setPadSound (padIndex, new PadSound (currentBuffer, currentSampleRate, startSample, numSamples, padSoundSeeds[padIndex], category));
-    }
+    const int length = juce::jmin (region.lengthInSamples, juce::roundToInt (sample->sampleRate * maxPadSeconds));
+    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSoundSeeds[padIndex], region.category));
 }
 
 void GranularDrumsProcessor::_clearPads()
@@ -159,50 +170,30 @@ int GranularDrumsProcessor::_createPadSoundSeed() const
 
 void GranularDrumsProcessor::randomizeAllPads()
 {
-    if (activeMarkers.empty()) return;
-    _clearPads();
-    
-    for (int i = 0; i < 16; ++i)
-    {
-        padMarkerIndices[i] = juce::Random::getSystemRandom().nextInt ((int)activeMarkers.size());
-        padSoundSeeds[i] = _createPadSoundSeed();
-        _assignSliceToPad (i);
-        
-        // Randomize pitch parameter between -12 and +12 semitones
-        if (auto* param = apvts.getParameter ("pitch" + juce::String (i)))
-        {
-            float randomPitch = -12.0f + juce::Random::getSystemRandom().nextFloat() * 24.0f;
-            randomPitch = std::round (randomPitch);
-            param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
-        }
-    }
-    
-    juce::MessageManager::callAsync ([this]() {
-        if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
-            editor->updateWaveforms();
-    });
+    for (int i = 0; i < numPads; ++i)
+        randomizePad (i);
 }
 
 void GranularDrumsProcessor::randomizePad (int padIndex)
 {
-    if (activeMarkers.empty() || padIndex < 0 || padIndex >= 16) return;
-    
-    padMarkerIndices[padIndex] = juce::Random::getSystemRandom().nextInt ((int)activeMarkers.size());
-    padSoundSeeds[padIndex] = _createPadSoundSeed();
-    _assignSliceToPad (padIndex);
-    
+    {
+        const juce::ScopedLock lock (kitLock);
+        if (activeMarkers.empty() || padIndex < 0 || padIndex >= numPads)
+            return;
+
+        padMarkerIndices[padIndex] = juce::Random::getSystemRandom().nextInt ((int) activeMarkers.size());
+        padSoundSeeds[padIndex] = _createPadSoundSeed();
+        _assignSliceToPad (padIndex);
+    }
+
     // Randomize pitch parameter between -12 and +12 semitones
     if (auto* param = apvts.getParameter ("pitch" + juce::String (padIndex)))
     {
-        float randomPitch = -12.0f + juce::Random::getSystemRandom().nextFloat() * 24.0f;
-        randomPitch = std::round (randomPitch);
+        const float randomPitch = std::round (-12.0f + juce::Random::getSystemRandom().nextFloat() * 24.0f);
         param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
     }
-    
-    juce::MessageManager::callAsync ([this]() {
-        if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
-            editor->updateWaveforms();
-    });
+
+    ++kitVersion;
 }
 
 const juce::String GranularDrumsProcessor::getName() const
@@ -458,46 +449,41 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
                 sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
             }
             
+            // A file still loading belongs to the session that is being replaced
+            analysisEngine.cancel();
             _restoreSampleState (newState);
-            
-            juce::MessageManager::callAsync ([this]() {
-                if (auto* editor = dynamic_cast<GranularDrumsEditor*> (getActiveEditor()))
-                    editor->updateWaveforms();
-            });
+            ++kitVersion;
         }
     }
 }
 
 void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
 {
-    if (currentBuffer.getNumSamples() <= 0 || currentBuffer.getNumChannels() <= 0)
+    const juce::ScopedLock lock (kitLock);
+    if (sample == nullptr)
         return;
 
+    const auto& buffer = sample->buffer;
     juce::ValueTree sampleTree (sampleStateName);
-    sampleTree.setProperty ("sourcePath", currentSamplePath, nullptr);
-    sampleTree.setProperty ("sampleRate", currentSampleRate, nullptr);
-    sampleTree.setProperty ("numChannels", currentBuffer.getNumChannels(), nullptr);
-    sampleTree.setProperty ("numSamples", currentBuffer.getNumSamples(), nullptr);
+    sampleTree.setProperty ("name", sample->name, nullptr);
+    sampleTree.setProperty ("sampleRate", sample->sampleRate, nullptr);
+    sampleTree.setProperty ("numChannels", buffer.getNumChannels(), nullptr);
+    sampleTree.setProperty ("numSamples", buffer.getNumSamples(), nullptr);
 
     juce::MemoryBlock audioBlock;
     juce::MemoryOutputStream audioOut (audioBlock, false);
 
-    for (int sample = 0; sample < currentBuffer.getNumSamples(); ++sample)
-    {
-        for (int channel = 0; channel < currentBuffer.getNumChannels(); ++channel)
-        {
-            const float value = juce::jlimit (-1.0f, 1.0f, currentBuffer.getSample (channel, sample));
-            const auto packed = (short) juce::roundToInt (value * 32767.0f);
-            audioOut.writeShort (packed);
-        }
-    }
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            audioOut.writeShort ((short) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, buffer.getSample (channel, i)) * 32767.0f));
+    audioOut.flush();
 
     sampleTree.setProperty ("embeddedPcm16", juce::var (audioBlock), nullptr);
-    sampleTree.addChild (createMarkerTree (currentMarkersStateName, currentMarkers), -1, nullptr);
+    sampleTree.addChild (createMarkerTree (currentMarkersStateName, sample->markers), -1, nullptr);
     sampleTree.addChild (createMarkerTree (activeMarkersStateName, activeMarkers), -1, nullptr);
 
     juce::ValueTree padTree (padAssignmentsStateName);
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < numPads; ++i)
     {
         padTree.setProperty ("pad" + juce::String (i), padMarkerIndices[i], nullptr);
         padTree.setProperty ("seed" + juce::String (i), padSoundSeeds[i], nullptr);
@@ -507,49 +493,45 @@ void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
     state.addChild (sampleTree, -1, nullptr);
 }
 
+void GranularDrumsProcessor::_setNoSample()
+{
+    const juce::ScopedLock lock (kitLock);
+    sample = nullptr;
+    activeMarkers.clear();
+    std::fill_n (padSoundSeeds, numPads, 0);
+    _clearPads();
+}
+
 void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
 {
-    auto sampleTree = state.getChildWithName (sampleStateName);
-    if (! sampleTree.isValid())
-    {
-        currentSamplePath.clear();
-        currentBuffer.setSize (0, 0);
-        currentMarkers.clear();
-        activeMarkers.clear();
-        std::fill_n (padSoundSeeds, 16, 0);
-        _clearPads();
-        return;
-    }
+    const juce::ScopedLock lock (kitLock);
+    loadError.clear();
 
-    currentSamplePath = sampleTree.getProperty ("sourcePath", "").toString();
-    currentSampleRate = (double) sampleTree.getProperty ("sampleRate", 44100.0);
+    auto sampleTree = state.getChildWithName (sampleStateName);
+    auto restored = std::make_shared<SampleData>();
+    restored->sampleRate = (double) sampleTree.getProperty ("sampleRate", 44100.0);
 
     bool didRestoreAudio = false;
-    if (currentSamplePath.isNotEmpty())
-    {
-        juce::File sourceFile (currentSamplePath);
-        if (sourceFile.existsAsFile())
-            didRestoreAudio = _loadAudioFileIntoBuffer (sourceFile, currentBuffer, currentSampleRate);
-    }
+    const juce::File sourceFile (sampleTree.getProperty ("sourcePath", "").toString());
+    if (sourceFile.existsAsFile())
+        didRestoreAudio = analysisEngine.readFile (sourceFile, *restored, [] (float) { return true; }).isEmpty();
 
     if (! didRestoreAudio)
-        didRestoreAudio = _restoreEmbeddedAudio (sampleTree);
+        didRestoreAudio = _restoreEmbeddedAudio (sampleTree, *restored);
 
     if (! didRestoreAudio)
     {
-        currentBuffer.setSize (0, 0);
-        currentMarkers.clear();
-        activeMarkers.clear();
-        std::fill_n (padSoundSeeds, 16, 0);
-        _clearPads();
+        _setNoSample();
         return;
     }
 
-    currentMarkers = readMarkerTree (sampleTree.getChildWithName (currentMarkersStateName));
-    activeMarkers = readMarkerTree (sampleTree.getChildWithName (activeMarkersStateName));
+    restored->name = sampleTree.hasProperty ("name") ? sampleTree.getProperty ("name").toString() : sourceFile.getFileName();
+    restored->markers = readMarkerTree (sampleTree.getChildWithName (currentMarkersStateName), restored->buffer.getNumSamples());
+    sample = restored;
+    activeMarkers = readMarkerTree (sampleTree.getChildWithName (activeMarkersStateName), restored->buffer.getNumSamples());
 
     auto padTree = sampleTree.getChildWithName (padAssignmentsStateName);
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < numPads; ++i)
     {
         padMarkerIndices[i] = (int) padTree.getProperty ("pad" + juce::String (i), i);
         padSoundSeeds[i] = (int) padTree.getProperty ("seed" + juce::String (i), 0);
@@ -563,23 +545,7 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
         _restorePadAssignments();
 }
 
-bool GranularDrumsProcessor::_loadAudioFileIntoBuffer (const juce::File& file, juce::AudioBuffer<float>& destination, double& sampleRateOut) const
-{
-    juce::AudioFormatManager formatManager;
-    formatManager.registerBasicFormats();
-
-    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
-    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels <= 0)
-        return false;
-
-    const auto numSamples = (int) std::min<int64_t> (reader->lengthInSamples, (int64_t) std::numeric_limits<int>::max());
-    destination.setSize ((int) reader->numChannels, numSamples);
-    reader->read (&destination, 0, numSamples, 0, true, true);
-    sampleRateOut = reader->sampleRate > 0.0 ? reader->sampleRate : 44100.0;
-    return true;
-}
-
-bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampleTree)
+bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination)
 {
     const int numChannels = (int) sampleTree.getProperty ("numChannels", 0);
     const int numSamples = (int) sampleTree.getProperty ("numSamples", 0);
@@ -588,33 +554,22 @@ bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampl
 
     auto audioVar = sampleTree.getProperty ("embeddedPcm16");
     auto* audioBlock = audioVar.getBinaryData();
-    if (audioBlock == nullptr || audioBlock->getSize() == 0)
+    if (audioBlock == nullptr || audioBlock->getSize() < (size_t) numChannels * (size_t) numSamples * sizeof (short))
         return false;
 
-    const auto expectedBytes = (size_t) numChannels * (size_t) numSamples * sizeof (short);
-    if (audioBlock->getSize() < expectedBytes)
-        return false;
-
-    currentBuffer.setSize (numChannels, numSamples);
+    destination.buffer.setSize (numChannels, numSamples);
     juce::MemoryInputStream audioIn (*audioBlock, false);
-
-    for (int sample = 0; sample < numSamples; ++sample)
-    {
+    for (int i = 0; i < numSamples; ++i)
         for (int channel = 0; channel < numChannels; ++channel)
-        {
-            const auto packed = (short) audioIn.readShort();
-            currentBuffer.setSample (channel, sample, (float) packed / 32768.0f);
-        }
-    }
+            destination.buffer.setSample (channel, i, (float) audioIn.readShort() / 32768.0f);
 
-    currentSampleRate = (double) sampleTree.getProperty ("sampleRate", currentSampleRate);
     return true;
 }
 
 void GranularDrumsProcessor::_restorePadAssignments()
 {
     _clearPads();
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < numPads; ++i)
         _assignSliceToPad (i);
 }
 
@@ -789,254 +744,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
 
 void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
 {
-    _clearPads();
-    activeMarkers.clear();
-    
-    int numSamplesInFile = currentBuffer.getNumSamples();
-    if (numSamplesInFile <= 0 || currentBuffer.getNumChannels() == 0)
     {
-        return;
-    }
-        
-    float startRatio = apvts.getRawParameterValue ("selectionStart")->load();
-    float endRatio = apvts.getRawParameterValue ("selectionEnd")->load();
-    
-    if (startRatio >= endRatio - 0.01f)
-        startRatio = endRatio - 0.01f;
-        
-    int selectionStartSample = juce::roundToInt (startRatio * numSamplesInFile);
-    int selectionEndSample = juce::roundToInt (endRatio * numSamplesInFile);
+        const juce::ScopedLock lock (kitLock);
+        _clearPads();
+        activeMarkers.clear();
 
-    const bool usingExplicitRegions = std::any_of (currentMarkers.begin(), currentMarkers.end(), [] (const RegionMarker& marker)
-    {
-        return marker.lengthInSamples > 0;
-    });
+        if (sample == nullptr)
+            return;
 
-    if (usingExplicitRegions)
-    {
-        for (const auto& marker : currentMarkers)
-        {
-            const int regionEnd = marker.sampleIndex + marker.lengthInSamples;
-            if (marker.sampleIndex < selectionEndSample && regionEnd > selectionStartSample)
+        const int numSamplesInFile = sample->buffer.getNumSamples();
+        const float endRatio = apvts.getRawParameterValue ("selectionEnd")->load();
+        const float startRatio = juce::jmin (apvts.getRawParameterValue ("selectionStart")->load(), endRatio - 0.01f);
+        const int selectionStart = juce::jmax (0, juce::roundToInt (startRatio * (float) numSamplesInFile));
+        const int selectionEnd = juce::roundToInt (endRatio * (float) numSamplesInFile);
+
+        for (const auto& marker : sample->markers)
+            if (marker.sampleIndex < selectionEnd && marker.sampleIndex + marker.lengthInSamples > selectionStart)
                 activeMarkers.push_back (marker);
-        }
 
         if (activeMarkers.empty())
-            activeMarkers.push_back ({ selectionStartSample, juce::jmax (1, selectionEndSample - selectionStartSample), 1.0f, "texture" });
+            activeMarkers.push_back ({ selectionStart, juce::jmax (1, selectionEnd - selectionStart), 1.0f, "texture" });
 
-        for (int i = 0; i < 16; ++i)
+        for (int i = 0; i < numPads; ++i)
         {
-            padMarkerIndices[i] = activeMarkers.empty() ? -1 : i % (int) activeMarkers.size();
+            padMarkerIndices[i] = i % (int) activeMarkers.size();
             if (isNewFileLoaded || padSoundSeeds[i] == 0)
                 padSoundSeeds[i] = _createPadSoundSeed();
-
-            if (isNewFileLoaded)
-            {
-                if (auto* param = apvts.getParameter ("decay" + juce::String (i)))
-                    param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (0.25f));
-            }
-
             _assignSliceToPad (i);
         }
+    }
 
-        return;
-    }
-    
-    // Add start of selection as first marker
-    activeMarkers.push_back ({ selectionStartSample, 0, 1.0f, "texture" });
-    
-    // Add all original markers that fall strictly within the selection window
-    for (const auto& marker : currentMarkers)
-    {
-        if (marker.sampleIndex > selectionStartSample && marker.sampleIndex < selectionEndSample)
-        {
-            activeMarkers.push_back (marker);
-        }
-    }
-    
-    struct SliceInfo
-    {
-        int markerIndex;
-        float energy;
-        juce::String category;
-    };
-    
-    std::vector<SliceInfo> kicks, snares, hats;
-    
-    for (size_t i = 0; i < activeMarkers.size(); ++i)
-    {
-        int startS = activeMarkers[i].sampleIndex;
-        int endS = selectionEndSample;
-        if (i + 1 < activeMarkers.size())
-            endS = activeMarkers[i + 1].sampleIndex;
-            
-        int len = endS - startS;
-        if (len <= 0) continue;
-        
-        float lowEnergy = 0.0f;
-        float midEnergy = 0.0f;
-        float highEnergy = 0.0f;
-        
-        int scanSamples = juce::jmin (1000, len);
-        float lpState = 0.0f;
-        float lpHPState = 0.0f;
-        float alphaLP = 0.021f;
-        float alphaHP = 0.57f;
-        
-        for (int n = 0; n < scanSamples; ++n)
-        {
-            int idx = startS + n;
-            if (idx >= numSamplesInFile) break;
-            
-            float s = currentBuffer.getSample (0, idx);
-            
-            lpState = lpState + alphaLP * (s - lpState);
-            lowEnergy += std::abs (lpState);
-            
-            lpHPState = lpHPState + alphaHP * (s - lpHPState);
-            float hpVal = s - lpHPState;
-            highEnergy += std::abs (hpVal);
-            
-            midEnergy += std::abs (s - lpState - hpVal);
-        }
-        
-        float sumEnergy = lowEnergy + midEnergy + highEnergy + 0.0001f;
-        float lowRatio = lowEnergy / sumEnergy;
-        float highRatio = highEnergy / sumEnergy;
-        
-        float sliceTotalEnergy = 0.0f;
-        int step = juce::jmax (1, len / 500);
-        for (int n = 0; n < len; n += step)
-        {
-            int idx = startS + n;
-            if (idx >= numSamplesInFile) break;
-            sliceTotalEnergy += std::abs (currentBuffer.getSample (0, idx));
-        }
-        float avgEnergy = len > 0 ? sliceTotalEnergy / (float)(len / step) : 0.0f;
-        
-        SliceInfo info = { (int)i, avgEnergy, "snare" };
-        
-        if (lowRatio > 0.45f && lowRatio > highRatio * 1.5f)
-        {
-            info.category = "kick";
-            kicks.push_back (info);
-        }
-        else if (highRatio > 0.50f && highRatio > lowRatio * 2.0f)
-        {
-            info.category = "hat";
-            hats.push_back (info);
-        }
-        else
-        {
-            snares.push_back (info);
-        }
-        
-        activeMarkers[i].category = info.category;
-    }
-    
-    auto sortByEnergy = [] (const SliceInfo& a, const SliceInfo& b) { return a.energy > b.energy; };
-    std::sort (kicks.begin(), kicks.end(), sortByEnergy);
-    std::sort (snares.begin(), snares.end(), sortByEnergy);
-    std::sort (hats.begin(), hats.end(), sortByEnergy);
-    
-    std::vector<SliceInfo> remainingPool;
-    std::vector<bool> markerAssigned (activeMarkers.size(), false);
-    
-    int targetPadIndices[16];
-    std::fill_n (targetPadIndices, 16, -1);
-    
-    int kickCount = std::min (4, (int)kicks.size());
-    for (size_t i = 0; i < (size_t)kickCount; ++i)
-    {
-        targetPadIndices[i] = kicks[i].markerIndex;
-        markerAssigned[(size_t)kicks[i].markerIndex] = true;
-    }
-    
-    int snareCount = std::min (4, (int)snares.size());
-    for (size_t i = 0; i < (size_t)snareCount; ++i)
-    {
-        targetPadIndices[4 + i] = snares[i].markerIndex;
-        markerAssigned[(size_t)snares[i].markerIndex] = true;
-    }
-    
-    int hatCount = std::min (4, (int)hats.size());
-    for (size_t i = 0; i < (size_t)hatCount; ++i)
-    {
-        targetPadIndices[8 + i] = hats[i].markerIndex;
-        markerAssigned[(size_t)hats[i].markerIndex] = true;
-    }
-    
-    for (size_t i = 0; i < activeMarkers.size(); ++i)
-    {
-        if (! markerAssigned[i])
-        {
-            float totalEnergy = 0.0f;
-            int startS = activeMarkers[i].sampleIndex;
-            int endS = selectionEndSample;
-            if (i + 1 < activeMarkers.size())
-                endS = activeMarkers[i + 1].sampleIndex;
-            int len = endS - startS;
-            
-            int step = juce::jmax (1, len / 1000);
-            for (int n = 0; n < len; n += step)
-            {
-                int idx = startS + n;
-                if (idx >= numSamplesInFile) break;
-                totalEnergy += std::abs (currentBuffer.getSample (0, idx));
-            }
-            float avgEnergy = len > 0 ? totalEnergy / (float)(len / step) : 0.0f;
-            remainingPool.push_back ({ (int)i, avgEnergy, "other" });
-        }
-    }
-    std::sort (remainingPool.begin(), remainingPool.end(), sortByEnergy);
-    
-    int otherCount = std::min (4, (int)remainingPool.size());
-    for (size_t i = 0; i < (size_t)otherCount; ++i)
-    {
-        targetPadIndices[12 + i] = remainingPool[i].markerIndex;
-        markerAssigned[(size_t)remainingPool[i].markerIndex] = true;
-    }
-    
-    if (otherCount > 0)
-        remainingPool.erase (remainingPool.begin(), remainingPool.begin() + otherCount);
-        
-    for (int i = 0; i < 16; ++i)
-    {
-        if (targetPadIndices[i] == -1 && ! remainingPool.empty())
-        {
-            targetPadIndices[i] = remainingPool.front().markerIndex;
-            remainingPool.erase (remainingPool.begin());
-        }
-    }
-    
-    for (int i = 0; i < 16; ++i)
-    {
-        padMarkerIndices[i] = targetPadIndices[i];
-        if (isNewFileLoaded || padSoundSeeds[i] == 0)
-            padSoundSeeds[i] = _createPadSoundSeed();
-        
-        // Apply category-specific decay defaults only when a new file is loaded
-        if (isNewFileLoaded)
-        {
-            int mIdx = padMarkerIndices[i];
-            juce::String category = "snare";
-            if (mIdx >= 0 && (size_t)mIdx < activeMarkers.size())
-                category = activeMarkers[(size_t)mIdx].category;
-                
+    if (isNewFileLoaded)
+        for (int i = 0; i < numPads; ++i)
             if (auto* param = apvts.getParameter ("decay" + juce::String (i)))
-            {
-                float defaultDecay = 0.3f;
-                if (category == "kick") defaultDecay = 0.22f;
-                else if (category == "hat") defaultDecay = 0.08f;
-                else if (category == "snare") defaultDecay = 0.28f;
-                
-                param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (defaultDecay));
-            }
-        }
-        
-        _assignSliceToPad (i);
-    }
+                param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (0.25f));
 
+    ++kitVersion;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
