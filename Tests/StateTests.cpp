@@ -36,6 +36,11 @@ public:
         expect (sounding >= 14, juce::String (sounding) + " of 16 pads sound");
         expectWithinAbsoluteError (rig.get ("distortionDrive"), 0.35f, 0.01f);
         expectEquals (rig.proc.getSequencerBpm(), 133.0);
+
+        beginTest ("The mod slots, the LFO and the resonator are gone");
+        for (auto* id : { "globalResonatorMix", "globalResonatorPitch", "globalResonatorFeedback", "globalLfoRate", "globalLfoShape",
+                          "modSrc1", "modDst1", "modDepth1", "modSrc4", "modDst4", "modDepth4" })
+            expect (rig.proc.getAPVTS().getParameter (id) == nullptr);
     }
 };
 

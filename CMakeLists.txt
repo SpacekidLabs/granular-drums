@@ -65,6 +65,7 @@ target_sources(GranularDrums
         Source/UI/MainWaveformDisplay.h
         Source/UI/SequencerGridComponent.cpp
         Source/UI/SequencerGridComponent.h
+        Source/UI/Knob.h
 )
 
 # Compile options

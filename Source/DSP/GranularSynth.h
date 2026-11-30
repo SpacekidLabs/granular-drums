@@ -40,24 +40,7 @@ public:
                    std::atomic<float>* globalPitchSweepDepthParameter,
                    std::atomic<float>* globalLayerBalanceParameter,
                    std::atomic<float>* globalLayerDelayParameter,
-                   std::atomic<float>* globalLayerDetuneParameter,
-                   std::atomic<float>* globalResonatorMixParameter,
-                   std::atomic<float>* globalResonatorPitchParameter,
-                   std::atomic<float>* globalResonatorFeedbackParameter,
-                   std::atomic<float>* globalLfoRateParam,
-                   std::atomic<float>* globalLfoShapeParam,
-                   std::atomic<float>* modSrc1Param,
-                   std::atomic<float>* modDst1Param,
-                   std::atomic<float>* modDepth1Param,
-                   std::atomic<float>* modSrc2Param,
-                   std::atomic<float>* modDst2Param,
-                   std::atomic<float>* modDepth2Param,
-                   std::atomic<float>* modSrc3Param,
-                   std::atomic<float>* modDst3Param,
-                   std::atomic<float>* modDepth3Param,
-                   std::atomic<float>* modSrc4Param,
-                   std::atomic<float>* modDst4Param,
-                   std::atomic<float>* modDepth4Param);
+                   std::atomic<float>* globalLayerDetuneParameter);
 
     ~GranularSound() override = default;
 
@@ -123,35 +106,8 @@ public:
     float getLayerDetuneValue() const {
         return globalLayerDetuneParameter != nullptr ? globalLayerDetuneParameter->load() : 0.0f;
     }
-    float getResonatorMixValue() const {
-        return globalResonatorMixParameter != nullptr ? globalResonatorMixParameter->load() : 0.0f;
-    }
-    float getResonatorPitchValue() const {
-        return globalResonatorPitchParameter != nullptr ? globalResonatorPitchParameter->load() : 48.0f;
-    }
-    float getResonatorFeedbackValue() const {
-        return globalResonatorFeedbackParameter != nullptr ? globalResonatorFeedbackParameter->load() : 0.5f;
-    }
     bool isMono() const { return monoParameter != nullptr && monoParameter->load() > 0.5f; }
     const juce::String& getCategory() const { return category; }
-
-    float getGlobalLfoRate() const { return globalLfoRateParameter != nullptr ? globalLfoRateParameter->load() : 1.0f; }
-    int getGlobalLfoShape() const { return globalLfoShapeParameter != nullptr ? (int)globalLfoShapeParameter->load() : 0; }
-    int getModSrc (int slotIndex) const {
-        if (slotIndex >= 0 && slotIndex < 4 && modSrcParameter[slotIndex] != nullptr)
-            return (int)modSrcParameter[slotIndex]->load();
-        return 0;
-    }
-    int getModDst (int slotIndex) const {
-        if (slotIndex >= 0 && slotIndex < 4 && modDstParameter[slotIndex] != nullptr)
-            return (int)modDstParameter[slotIndex]->load();
-        return 0;
-    }
-    float getModDepth (int slotIndex) const {
-        if (slotIndex >= 0 && slotIndex < 4 && modDepthParameter[slotIndex] != nullptr)
-            return modDepthParameter[slotIndex]->load();
-        return 0.0f;
-    }
 
 private:
     juce::String name;
@@ -184,14 +140,6 @@ private:
     std::atomic<float>* globalLayerBalanceParameter;
     std::atomic<float>* globalLayerDelayParameter;
     std::atomic<float>* globalLayerDetuneParameter;
-    std::atomic<float>* globalResonatorMixParameter;
-    std::atomic<float>* globalResonatorPitchParameter;
-    std::atomic<float>* globalResonatorFeedbackParameter;
-    std::atomic<float>* globalLfoRateParameter;
-    std::atomic<float>* globalLfoShapeParameter;
-    std::atomic<float>* modSrcParameter[4];
-    std::atomic<float>* modDstParameter[4];
-    std::atomic<float>* modDepthParameter[4];
     float gainMultiplier = 1.0f;
 };
 
@@ -266,15 +214,4 @@ private:
     // Playhead progression
     double mainPlayhead = 0.0;
     double directPlayhead = 0.0;
-
-    // Resonator Delay Buffers
-    std::vector<float> resonatorBufferL;
-    std::vector<float> resonatorBufferR;
-    int resonatorWriteIdx = 0;
-
-    // Modulation Matrix / LFO states
-    double lfoPhase = 0.0;
-    float randomLfoVal = 0.0f;
-    float voiceRandomOffset = 0.0f;
-    float triggerVelocity = 0.0f;
 };

@@ -1,4 +1,5 @@
 #include "TestHelpers.h"
+#include "../Source/PluginEditor.h"
 
 int main (int argc, char* argv[])
 {
@@ -65,6 +66,31 @@ int main (int argc, char* argv[])
             best = juce::jmin (best, juce::Time::getMillisecondCounterHiRes() - start);
         }
         std::cout << "CPU, 16 pads at 48 kHz: " << juce::String (best / 20000.0 * 100.0, 1) << "%" << std::endl;
+        return 0;
+    }
+
+    if (args.containsOption ("--screenshots"))
+    {
+        gdtest::Rig rig;
+        rig.load (gdtest::hitLoop (24, 0.5, 48000.0), 48000.0);
+        rig.proc.randomizePattern();
+        for (auto size : { juce::Point<int> (1000, 700), juce::Point<int> (600, 420) })
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> base (rig.proc.createEditor());
+            auto* editor = dynamic_cast<GranularDrumsEditor*> (base.get());
+            editor->setSize (size.x, size.y);
+            for (int tab = 0; tab < 3; ++tab)
+            {
+                editor->setTabActive ((GranularDrumsEditor::Tab) tab);
+                gdtest::pumpMessages (100);
+                auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+                auto file = juce::File (args.getValueForOption ("--screenshots"))
+                                .getChildFile ("ui-" + juce::String (size.x) + "-" + juce::String (tab) + ".png");
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                juce::PNGImageFormat().writeImageToStream (image, out);
+            }
+        }
         return 0;
     }
 

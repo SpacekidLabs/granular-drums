@@ -41,24 +41,7 @@ GranularSound::GranularSound (const juce::String& soundName,
                               std::atomic<float>* globalPitchSweepDepthParameterParam,
                               std::atomic<float>* globalLayerBalanceParameterParam,
                               std::atomic<float>* globalLayerDelayParameterParam,
-                              std::atomic<float>* globalLayerDetuneParameterParam,
-                              std::atomic<float>* globalResonatorMixParameterParam,
-                              std::atomic<float>* globalResonatorPitchParameterParam,
-                              std::atomic<float>* globalResonatorFeedbackParameterParam,
-                              std::atomic<float>* globalLfoRateParam,
-                              std::atomic<float>* globalLfoShapeParam,
-                              std::atomic<float>* modSrc1Param,
-                              std::atomic<float>* modDst1Param,
-                              std::atomic<float>* modDepth1Param,
-                              std::atomic<float>* modSrc2Param,
-                              std::atomic<float>* modDst2Param,
-                              std::atomic<float>* modDepth2Param,
-                              std::atomic<float>* modSrc3Param,
-                              std::atomic<float>* modDst3Param,
-                              std::atomic<float>* modDepth3Param,
-                              std::atomic<float>* modSrc4Param,
-                              std::atomic<float>* modDst4Param,
-                              std::atomic<float>* modDepth4Param)
+                              std::atomic<float>* globalLayerDetuneParameterParam)
     : name (soundName), midiNotes (notes), rootNote (root),
       sweepStartPitch (sweepStartPitchParam), pitchSweepLen (pitchSweepLenParam), 
       densitySweepRatio (densitySweepLenParam), filterSweepRatio (filterSweepLenParam),
@@ -77,27 +60,8 @@ GranularSound::GranularSound (const juce::String& soundName,
       globalPitchSweepDepthParameter (globalPitchSweepDepthParameterParam),
       globalLayerBalanceParameter (globalLayerBalanceParameterParam),
       globalLayerDelayParameter (globalLayerDelayParameterParam),
-      globalLayerDetuneParameter (globalLayerDetuneParameterParam),
-      globalResonatorMixParameter (globalResonatorMixParameterParam),
-      globalResonatorPitchParameter (globalResonatorPitchParameterParam),
-      globalResonatorFeedbackParameter (globalResonatorFeedbackParameterParam),
-      globalLfoRateParameter (globalLfoRateParam),
-      globalLfoShapeParameter (globalLfoShapeParam)
+      globalLayerDetuneParameter (globalLayerDetuneParameterParam)
 {
-    modSrcParameter[0] = modSrc1Param;
-    modSrcParameter[1] = modSrc2Param;
-    modSrcParameter[2] = modSrc3Param;
-    modSrcParameter[3] = modSrc4Param;
-
-    modDstParameter[0] = modDst1Param;
-    modDstParameter[1] = modDst2Param;
-    modDstParameter[2] = modDst3Param;
-    modDstParameter[3] = modDst4Param;
-
-    modDepthParameter[0] = modDepth1Param;
-    modDepthParameter[1] = modDepth2Param;
-    modDepthParameter[2] = modDepth3Param;
-    modDepthParameter[3] = modDepth4Param;
     // Make a direct copy of the requested slice!
     int channels = sourceBuffer.getNumChannels();
     audioData.setSize (channels, numSamples);
@@ -155,9 +119,6 @@ bool GranularSound::appliesToChannel (int /*midiChannel*/)
 GranularVoice::GranularVoice()
 {
     grains.resize (64); // Max 64 simultaneous grains per voice
-    resonatorBufferL.resize (16384, 0.0f);
-    resonatorBufferR.resize (16384, 0.0f);
-    resonatorWriteIdx = 0;
 }
 
 bool GranularVoice::canPlaySound (juce::SynthesiserSound* sound)
@@ -234,17 +195,6 @@ void GranularVoice::startNote (int /*midiNoteNumber*/, float velocity, juce::Syn
         directPlayhead = 0.0;
         
         samplesUntilNextGrain = 0.0;
-        
-        // Clear resonator buffers
-        std::fill (resonatorBufferL.begin(), resonatorBufferL.end(), 0.0f);
-        std::fill (resonatorBufferR.begin(), resonatorBufferR.end(), 0.0f);
-        resonatorWriteIdx = 0;
-
-        // Initialize modulation states
-        lfoPhase = 0.0;
-        triggerVelocity = velocity;
-        voiceRandomOffset = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
-        randomLfoVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
         
         // Clear old grains
         for (auto& g : grains)
@@ -404,72 +354,8 @@ void GranularVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int
     int layerDelaySamples = (int)(currentSampleRate * (layerDelay / 1000.0));
     double layerDetuneMult = std::pow (2.0, layerDetune / 12.0);
     
-    float resFeedback = playingSound->getResonatorFeedbackValue();
-
     for (int i = 0; i < numSamples; ++i)
     {
-        // Advance global LFO
-        double lfoRate = playingSound->getGlobalLfoRate();
-        lfoPhase += lfoRate / currentSampleRate;
-        if (lfoPhase >= 1.0)
-        {
-            lfoPhase = std::fmod (lfoPhase, 1.0);
-            randomLfoVal = juce::Random::getSystemRandom().nextFloat() * 2.0f - 1.0f;
-        }
-
-        // Compute LFO shape value
-        float lfoVal = 0.0f;
-        int shape = playingSound->getGlobalLfoShape();
-        if (shape == 0) // Sine
-            lfoVal = std::sin ((float)(juce::MathConstants<double>::twoPi * lfoPhase));
-        else if (shape == 1) // Triangle
-            lfoVal = (lfoPhase < 0.5) ? (float)(4.0 * lfoPhase - 1.0) : (float)(3.0 - 4.0 * lfoPhase);
-        else if (shape == 2) // Saw
-            lfoVal = (float)(2.0 * lfoPhase - 1.0);
-        else if (shape == 3) // Random
-            lfoVal = randomLfoVal;
-
-        // Accumulate modulations
-        float modPitch = 0.0f;
-        float modDecay = 0.0f;
-        float modGrainSize = 0.0f;
-        float modFilterCutoff = 0.0f;
-        float modResoPitch = 0.0f;
-        float modResoMix = 0.0f;
-
-        for (int slot = 0; slot < 4; ++slot)
-        {
-            int src = playingSound->getModSrc (slot);
-            int dst = playingSound->getModDst (slot);
-            float depth = playingSound->getModDepth (slot);
-            
-            if (src == 0 || dst == 0 || depth == 0.0f)
-                continue;
-                
-            float srcVal = 0.0f;
-            if (src == 1) // LFO
-                srcVal = lfoVal;
-            else if (src == 2) // Velocity
-                srcVal = triggerVelocity;
-            else if (src == 3) // Random
-                srcVal = voiceRandomOffset;
-                
-            float modAmount = srcVal * depth;
-            
-            if (dst == 1) // Pitch
-                modPitch += modAmount;
-            else if (dst == 2) // Decay
-                modDecay += modAmount;
-            else if (dst == 3) // Grain Size
-                modGrainSize += modAmount;
-            else if (dst == 4) // Filter Cutoff
-                modFilterCutoff += modAmount;
-            else if (dst == 5) // Reso Pitch
-                modResoPitch += modAmount;
-            else if (dst == 6) // Reso Mix
-                modResoMix += modAmount;
-        }
-
         // Calculate transient-to-granular crossfade weights (smooth S-curve)
         double directMix = 1.0;
         double granularMix = 0.0;
@@ -518,19 +404,19 @@ void GranularVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int
 
         // Map curve to Pitch (from startPitch + pitchOffset + dynamicAdjustment down to pitchOffset + dynamicAdjustment)
         float padPitchAdj = playingSound->getPadPitchAdjustment();
-        double pitchSemitones = pitchOffset + padPitchAdj + hitPitchJitter + (pitchCurve * startPitch) + (double)(modPitch * 24.0f);
+        double pitchSemitones = pitchOffset + padPitchAdj + hitPitchJitter + (pitchCurve * startPitch);
         currentPitch = std::pow (2.0, pitchSemitones / 12.0);
 
         // Map curve to Density (from 150 grains/sec down to 5 grains/sec for a shattered tail)
         currentDensity = 5.0 + densityCurve * 145.0;
         
         // Map curve to Filter Cutoff (from 20000Hz down to 1200Hz to keep tail crisp and audible)
-        double cutoff = 1200.0 + filterCurve * 18800.0 + (double)(modFilterCutoff * 8000.0f);
+        double cutoff = 1200.0 + filterCurve * 18800.0;
         bool useHighPass = (playingSound->getCategory() == "noise");
         if (useHighPass)
         {
             // For hats, sweep highpass from 6000Hz down to 200Hz
-            cutoff = 200.0 + filterCurve * 5800.0 + (double)(modFilterCutoff * 8000.0f);
+            cutoff = 200.0 + filterCurve * 5800.0;
         }
 
         double g = std::tan (juce::MathConstants<double>::pi * cutoff / currentSampleRate);
@@ -541,23 +427,6 @@ void GranularVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int
         double r = 1.0 / filterQ; // 1 / Q damping coefficient
         double a1 = 1.0 / (1.0 + g * (g + r));
         
-        // Modulate Decay parameter
-        decayVal = playingSound->getDecayValue() + (double)(modDecay * 2.0f);
-        decayVal = juce::jlimit (0.01, 3.0, decayVal);
-        ampDecayLength = (int)(currentSampleRate * decayVal * hitDecayJitter);
-        
-        attackSamples = (int)(currentSampleRate * 0.0015);
-        decaySamples = (int)(currentSampleRate * 0.050);
-        sustainLevel = 0.05 + 0.1 * decayVal;
-        releaseSamples = ampDecayLength - attackSamples - decaySamples;
-        if (releaseSamples < 1)
-        {
-            attackSamples = (int)(ampDecayLength * 0.05);
-            decaySamples = (int)(ampDecayLength * 0.25);
-            releaseSamples = ampDecayLength - attackSamples - decaySamples;
-            if (releaseSamples < 1) releaseSamples = 1;
-        }
-
         // Multi-stage Amplitude Envelope (Attack-Decay-Release) for punchy transient and smooth tail
         double currentAmp = 0.0;
         if (envelopePhase < attackSamples)
@@ -590,12 +459,6 @@ void GranularVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int
         {
             if (samplesUntilNextGrain <= 0.0)
             {
-                // Modulate Grain Size
-                double grainSizeMod = (double)modGrainSize * 50.0; // +/- 50ms
-                double grainSizeMs = playingSound->getGrainSizeValue() + grainSizeMod;
-                grainSizeMs = juce::jlimit (5.0, 100.0, grainSizeMs);
-                hitGrainDurationBase = grainSizeMs / 1000.0;
-
                 double granularPitch = currentPitch * layerDetuneMult;
                 spawnNewGrain (mainPlayhead, granularPitch, sourceLength);
                 double densityJitter = 0.9 + juce::Random::getSystemRandom().nextDouble() * 0.2; // 90% to 110%
@@ -740,43 +603,6 @@ void GranularVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int
         // Apply gain matching
         outL *= playingSound->getGainMultiplier();
         outR *= playingSound->getGainMultiplier();
-
-        // Modulate Resonator Mix & Pitch
-        float localResMix = playingSound->getResonatorMixValue() + modResoMix;
-        localResMix = juce::jlimit (0.0f, 1.0f, localResMix);
-
-        float localResPitch = playingSound->getResonatorPitchValue() + modResoPitch * 36.0f; // +/- 36 semitones
-        localResPitch = juce::jlimit (24.0f, 96.0f, localResPitch);
-
-        // Resonant Feedback Loop (Granular Resonator)
-        if (localResMix > 0.0f)
-        {
-            double resFreq = 440.0 * std::pow (2.0, (double)(localResPitch - 69.0f) / 12.0);
-            double delayInSamples = currentSampleRate / resFreq;
-            
-            if (delayInSamples < 2.0) delayInSamples = 2.0;
-            if (delayInSamples > 16000.0) delayInSamples = 16000.0;
-            
-            float delayReadPos = (float)resonatorWriteIdx - (float)delayInSamples;
-            while (delayReadPos < 0.0f) delayReadPos += 16384.0f;
-            
-            size_t idx0 = (size_t)((int)delayReadPos & 16383);
-            size_t idx1 = (idx0 + 1) & 16383;
-            float frac = (float)(delayReadPos - (double)idx0);
-            
-            float delayedL = (1.0f - frac) * resonatorBufferL[idx0] + frac * resonatorBufferL[idx1];
-            float delayedR = (1.0f - frac) * resonatorBufferR[idx0] + frac * resonatorBufferR[idx1];
-            
-            float resL = outL + delayedL * resFeedback;
-            float resR = outR + delayedR * resFeedback;
-            
-            resonatorBufferL[(size_t)resonatorWriteIdx] = resL;
-            resonatorBufferR[(size_t)resonatorWriteIdx] = resR;
-            resonatorWriteIdx = (resonatorWriteIdx + 1) & 16383;
-            
-            outL = outL * (1.0f - localResMix) + resL * localResMix;
-            outR = outR * (1.0f - localResMix) + resR * localResMix;
-        }
 
         // 2-pole Zero-Delay Feedback State Variable Filter
         double hp_L = ((double)outL - (r + g) * filterS1_L - filterS2_L) * a1;

@@ -156,26 +156,9 @@ void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
         auto* globalLayerBalanceParam = apvts.getRawParameterValue ("globalLayerBalance");
         auto* globalLayerDelayParam = apvts.getRawParameterValue ("globalLayerDelay");
         auto* globalLayerDetuneParam = apvts.getRawParameterValue ("globalLayerDetune");
-        auto* globalResonatorMixParam = apvts.getRawParameterValue ("globalResonatorMix");
-        auto* globalResonatorPitchParam = apvts.getRawParameterValue ("globalResonatorPitch");
-        auto* globalResonatorFeedbackParam = apvts.getRawParameterValue ("globalResonatorFeedback");
-        auto* globalLfoRateParam = apvts.getRawParameterValue ("globalLfoRate");
-        auto* globalLfoShapeParam = apvts.getRawParameterValue ("globalLfoShape");
-        auto* modSrc1Param = apvts.getRawParameterValue ("modSrc1");
-        auto* modDst1Param = apvts.getRawParameterValue ("modDst1");
-        auto* modDepth1Param = apvts.getRawParameterValue ("modDepth1");
-        auto* modSrc2Param = apvts.getRawParameterValue ("modSrc2");
-        auto* modDst2Param = apvts.getRawParameterValue ("modDst2");
-        auto* modDepth2Param = apvts.getRawParameterValue ("modDepth2");
-        auto* modSrc3Param = apvts.getRawParameterValue ("modSrc3");
-        auto* modDst3Param = apvts.getRawParameterValue ("modDst3");
-        auto* modDepth3Param = apvts.getRawParameterValue ("modDepth3");
-        auto* modSrc4Param = apvts.getRawParameterValue ("modSrc4");
-        auto* modDst4Param = apvts.getRawParameterValue ("modDst4");
-        auto* modDepth4Param = apvts.getRawParameterValue ("modDepth4");
             
         if (numSamples > 0)
-            playbackEngine.setPadSlice (padIndex, currentBuffer, startSample, numSamples, padSoundSeeds[padIndex], pitchParam, decayParam, monoParam, category, globalPitchParam, globalDecayParam, globalGrainSizeParam, globalGrainSprayParam, globalFilterResParam, globalReverseParam, globalAnalogDriftParam, globalGrainSizeJitterParam, globalGrainPitchJitterParam, globalPanJitterParam, globalFilterSweepTimeParam, globalPitchSweepDepthParam, globalLayerBalanceParam, globalLayerDelayParam, globalLayerDetuneParam, globalResonatorMixParam, globalResonatorPitchParam, globalResonatorFeedbackParam, globalLfoRateParam, globalLfoShapeParam, modSrc1Param, modDst1Param, modDepth1Param, modSrc2Param, modDst2Param, modDepth2Param, modSrc3Param, modDst3Param, modDepth3Param, modSrc4Param, modDst4Param, modDepth4Param);
+            playbackEngine.setPadSlice (padIndex, currentBuffer, startSample, numSamples, padSoundSeeds[padIndex], pitchParam, decayParam, monoParam, category, globalPitchParam, globalDecayParam, globalGrainSizeParam, globalGrainSprayParam, globalFilterResParam, globalReverseParam, globalAnalogDriftParam, globalGrainSizeJitterParam, globalGrainPitchJitterParam, globalPanJitterParam, globalFilterSweepTimeParam, globalPitchSweepDepthParam, globalLayerBalanceParam, globalLayerDelayParam, globalLayerDetuneParam);
     }
 }
 
@@ -852,65 +835,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f),
         0.0f
     ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalResonatorMix", 1),
-        "Resonator Mix",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
-        0.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalResonatorPitch", 1),
-        "Resonator Pitch",
-        juce::NormalisableRange<float> (24.0f, 96.0f, 0.1f),
-        48.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalResonatorFeedback", 1),
-        "Resonator Decay",
-        juce::NormalisableRange<float> (0.0f, 0.98f, 0.01f),
-        0.5f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalLfoRate", 1),
-        "LFO Rate",
-        juce::NormalisableRange<float> (0.1f, 20.0f, 0.01f, 0.5f),
-        1.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID ("globalLfoShape", 1),
-        "LFO Shape",
-        juce::StringArray { "Sine", "Triangle", "Saw", "Random" },
-        0
-    ));
-
-    for (int i = 1; i <= 4; ++i)
-    {
-        params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID ("modSrc" + juce::String (i), 1),
-            "Slot " + juce::String (i) + " Source",
-            juce::StringArray { "Off", "LFO", "Velocity", "Random" },
-            0
-        ));
-
-        params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID ("modDst" + juce::String (i), 1),
-            "Slot " + juce::String (i) + " Destination",
-            juce::StringArray { "Off", "Pitch", "Decay", "Grain Size", "Filter Cutoff", "Reso Pitch", "Reso Mix" },
-            0
-        ));
-
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID ("modDepth" + juce::String (i), 1),
-            "Slot " + juce::String (i) + " Depth",
-            juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f),
-            0.0f
-        ));
-    }
 
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID ("distortionEnable", 1),
