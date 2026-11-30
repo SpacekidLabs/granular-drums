@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "../DSP/SampleData.h"
+#include "../DSP/PadRole.h"
 
 class GranularDrumsProcessor;
 
@@ -17,7 +18,7 @@ public:
     std::function<void(int)> onPadClicked;
     std::function<void(int)> onPadRandomizeClicked;
     
-    void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples, const juce::String& category);
+    void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples);
     void setPadPlaying (int padIndex, bool isPlaying);
 
 private:

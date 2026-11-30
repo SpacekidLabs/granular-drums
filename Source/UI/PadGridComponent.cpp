@@ -43,13 +43,12 @@ public:
         monoButton.setVisible (false);
     }
 
-    void setWaveformData (SampleData::Ptr newSample, int start, int num, const juce::String& cat)
+    void setWaveformData (SampleData::Ptr newSample, int start, int num)
     {
         sample = std::move (newSample);
         audioBuffer = sample != nullptr ? &sample->buffer : nullptr;
         startSample = start;
         numSamples = num;
-        category = cat;
         
         bool isVisible = audioBuffer != nullptr && numSamples > 0;
         pitchSlider.setVisible (isVisible);
@@ -58,15 +57,7 @@ public:
         
         if (isVisible)
         {
-            juce::Colour accentColour;
-            if (category == "body")
-                accentColour = juce::Colour::fromString ("#FFA35C50");
-            else if (category == "motion")
-                accentColour = juce::Colour::fromString ("#FF7C9482");
-            else if (category == "noise")
-                accentColour = juce::Colour::fromString ("#FFC4A673");
-            else
-                accentColour = juce::Colour::fromString ("#FF6C809A");
+            const auto accentColour = roleColour (index);
 
             pitchSlider.setColour (juce::Slider::rotarySliderFillColourId, accentColour);
             decaySlider.setColour (juce::Slider::rotarySliderFillColourId, accentColour);
@@ -84,15 +75,7 @@ public:
         juce::Colour borderColour = juce::Colour::fromString("#FF444444"); // Distinct border
         juce::Colour textColour = juce::Colour::fromString("#FFA0A0A0");
         
-        juce::Colour accentColour;
-        if (category == "body")
-            accentColour = juce::Colour::fromString ("#FFA35C50");
-        else if (category == "motion")
-            accentColour = juce::Colour::fromString ("#FF7C9482");
-        else if (category == "noise")
-            accentColour = juce::Colour::fromString ("#FFC4A673");
-        else
-            accentColour = juce::Colour::fromString ("#FF6C809A");
+        const auto accentColour = roleColour (index);
             
         // Invert colours on click or play highlight
         if (isDown || isPlayingHighlight)
@@ -188,7 +171,7 @@ public:
             float padScale = height / 59.0f;
             g.setColour (textColour);
             g.setFont (juce::FontOptions(12.0f * padScale));
-            g.drawText (juce::String (index + 1), getLocalBounds().reduced (juce::roundToInt (6.0f * padScale)), juce::Justification::bottomLeft, false);
+            g.drawText (juce::String (index + 1) + " " + roleName (index), getLocalBounds().reduced (juce::roundToInt (6.0f * padScale)), juce::Justification::bottomLeft, false);
             
             // Randomize Button icon
             float buttonSize = 18.0f * padScale;
@@ -295,7 +278,6 @@ private:
     const juce::AudioBuffer<float>* audioBuffer = nullptr;
     int startSample = 0;
     int numSamples = 0;
-    juce::String category;
 
     juce::Slider pitchSlider;
     juce::Slider decaySlider;
@@ -323,10 +305,10 @@ PadGridComponent::PadGridComponent (GranularDrumsProcessor& processor)
     }
 }
 
-void PadGridComponent::setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples, const juce::String& category)
+void PadGridComponent::setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples)
 {
     if (padIndex >= 0 && (size_t)padIndex < pads.size())
-        pads[(size_t)padIndex]->setWaveformData (std::move (sample), startSample, numSamples, category);
+        pads[(size_t)padIndex]->setWaveformData (std::move (sample), startSample, numSamples);
 }
 
 void PadGridComponent::setPadPlaying (int padIndex, bool isPlaying)

@@ -1,7 +1,13 @@
 #include "PadSound.h"
+#include <cmath>
 
-PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRate, int startSample, int numSamples, int seedToUse, const juce::String& category)
-    : sampleRate (fileSampleRate > 0.0 ? fileSampleRate : 44100.0), seed (seedToUse != 0 ? seedToUse : 1), noisy (category == "noise")
+namespace
+{
+constexpr float maxBoost = 30.0f;
+}
+
+PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRate, int startSample, int numSamples, int seedToUse, int pad)
+    : sampleRate (fileSampleRate > 0.0 ? fileSampleRate : 44100.0), seed (seedToUse != 0 ? seedToUse : 1), shape (roleShape (pad))
 {
     startSample = juce::jlimit (0, source.getNumSamples(), startSample);
     numSamples = juce::jlimit (0, source.getNumSamples() - startSample, numSamples);
@@ -9,39 +15,38 @@ PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRat
     const int channels = juce::jmin (2, source.getNumChannels());
     audio.setSize (channels, numSamples);
 
-    float peak = 0.0001f;
     for (int ch = 0; ch < channels; ++ch)
-    {
         audio.copyFrom (ch, 0, source, ch, startSample, numSamples);
-        peak = juce::jmax (peak, audio.getMagnitude (ch, 0, numSamples));
-    }
 
-    // Peak near 0.8, with the boost capped
-    gain = juce::jmin (10.0f, 0.8f / peak);
+    gain = measureGain();
 
     const int fadeIn = juce::jmin (juce::roundToInt (sampleRate * 0.0005), numSamples / 10);
     const int fadeOut = juce::jmin (juce::roundToInt (sampleRate * 0.015), numSamples / 5);
     audio.applyGainRamp (0, fadeIn, 0.0f, 1.0f);
     audio.applyGainRamp (numSamples - fadeOut, fadeOut, 1.0f, 0.0f);
+}
 
-    juce::Random rand (seed);
-    rand.nextDouble();
-    pitchSweepLen = 0.03 + rand.nextDouble() * 0.03;
-    densitySweepRatio = 0.7 + rand.nextDouble() * 0.2;
-    rand.nextDouble();
-    pitchOffset = -6.0 + rand.nextDouble() * 12.0;
-
-    if (category == "body")
+// Peak near 0.8 of what the role's filter lets through, with the boost capped
+float PadSound::measureGain() const
+{
+    const double ratio = std::pow (2.0, shape.pitch / 12.0);
+    const double cutoff = juce::jlimit (10.0, sampleRate * 0.45, shape.cutoff / ratio);
+    const auto coefficients = shape.filter == PadFilter::highPass ? juce::IIRCoefficients::makeHighPass (sampleRate, cutoff)
+                                                                  : juce::IIRCoefficients::makeLowPass (sampleRate, cutoff);
+    float peak = 0.0f;
+    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
     {
-        rand.nextDouble();
-        pitchSweepLen = 0.015 + rand.nextDouble() * 0.015;
-        pitchOffset = -18.0 - rand.nextDouble() * 12.0;
-        densitySweepRatio = 0.4 + rand.nextDouble() * 0.2;
+        juce::IIRFilter filters[2];
+        for (auto& f : filters)
+            f.setCoefficients (coefficients);
+        const auto* data = audio.getReadPointer (ch);
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+        {
+            float v = data[i];
+            for (int stage = 0; stage < shape.filterStages; ++stage)
+                v = filters[stage].processSingleSampleRaw (v);
+            peak = juce::jmax (peak, std::abs (v));
+        }
     }
-    else if (category == "noise")
-    {
-        pitchSweepLen = 0.0;
-        pitchOffset = 12.0 + rand.nextDouble() * 18.0;
-        densitySweepRatio = 0.8 + rand.nextDouble() * 0.2;
-    }
+    return juce::jmin (maxBoost, 0.8f / juce::jmax (0.0001f, peak));
 }

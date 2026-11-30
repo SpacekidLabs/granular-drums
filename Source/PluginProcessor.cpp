@@ -195,7 +195,7 @@ void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
         return;
 
     const int length = juce::jmin (region.lengthInSamples, juce::roundToInt (sample->sampleRate * maxPadSeconds));
-    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSlots[padIndex].seed, region.category));
+    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSlots[padIndex].seed, padIndex));
 }
 
 void GranularDrumsProcessor::_clearPads()
@@ -665,7 +665,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
             juce::ParameterID ("decay" + juce::String (i), 1),
             "Pad " + juce::String (i + 1) + " Decay",
             juce::NormalisableRange<float> (0.01f, 3.0f, 0.01f, 0.4f), // 10ms steps, 0.4 skew
-            0.3f // 300ms default for punchy drum sounds
+            roleShape (i).decay
         ));
         
         params.push_back (std::make_unique<juce::AudioParameterBool> (
@@ -860,7 +860,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
     if (isNewFileLoaded)
         for (int i = 0; i < numPads; ++i)
             if (auto* param = apvts.getParameter ("decay" + juce::String (i)))
-                param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (0.25f));
+                param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (roleShape (i).decay));
 
     ++kitVersion;
 }

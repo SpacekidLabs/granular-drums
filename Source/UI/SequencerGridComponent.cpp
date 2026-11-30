@@ -96,18 +96,6 @@ void SequencerGridComponent::timerCallback()
     repaint();
 }
 
-juce::Colour SequencerGridComponent::getCategoryColour (const juce::String& category) const
-{
-    if (category == "body")
-        return juce::Colour::fromString ("#FFA35C50");
-    else if (category == "motion")
-        return juce::Colour::fromString ("#FF7C9482");
-    else if (category == "noise")
-        return juce::Colour::fromString ("#FFC4A673");
-    else
-        return juce::Colour::fromString ("#FF6C809A");
-}
-
 void SequencerGridComponent::paint (juce::Graphics& g)
 {
     float scale = (float) getWidth() / 960.0f;
@@ -123,16 +111,14 @@ void SequencerGridComponent::paint (juce::Graphics& g)
     {
         int y = gridY + pad * (cellH + gapY);
 
-        auto category = processor.getPadRegion (pad).category;
-
-        juce::Colour categoryColour = getCategoryColour (category);
+        const auto padColour = roleColour (pad);
 
         // Row label
-        g.setColour (categoryColour.withAlpha (0.75f));
+        g.setColour (padColour.withAlpha (0.75f));
         g.setFont (juce::FontOptions (11.0f * scale).withStyle ("Bold"));
         juce::String padNum = juce::String (pad + 1);
         if (padNum.length() == 1) padNum = "0" + padNum;
-        juce::String trackLabel = padNum + " " + category.toUpperCase();
+        juce::String trackLabel = padNum + " " + roleName (pad).toUpperCase();
         g.drawText (trackLabel, 5, y, gridX - 15, cellH, juce::Justification::centredLeft, true);
 
         // Grid Cells
@@ -145,7 +131,7 @@ void SequencerGridComponent::paint (juce::Graphics& g)
 
             if (isActive)
             {
-                g.setColour (categoryColour);
+                g.setColour (padColour);
                 g.fillRoundedRectangle (cellBounds, 3.0f * scale);
                 g.setColour (juce::Colour::fromString ("#FF0C0C0C"));
                 g.drawRoundedRectangle (cellBounds, 3.0f * scale, 0.75f);

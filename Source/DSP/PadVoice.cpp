@@ -41,14 +41,15 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
 
     hitDecayJitter = 1.0 + vary (0.15);
     hitFilterSweepScale = (0.8 + velocity * 0.4) * (1.0 + vary (0.2));
-    hitPitchSweepLength = sampleRate * sound->pitchSweepLen * (1.0 + vary (0.2));
+    hitPitchSweepLength = sampleRate * sound->shape.pitchSweepSeconds * (1.0 + vary (0.2));
     hitDensitySweepJitter = 1.0 + vary (0.2);
 
     // Harder hits start higher
-    startPitch = (sound->noisy ? 0.0 : s.pitchSweepDepth) + (velocity - 0.7) * 3.0 + vary (1.5);
+    startPitch = s.pitchSweepDepth * sound->shape.pitchSweepScale + (velocity - 0.7) * 3.0 + vary (1.5);
     hitPitchJitter = vary (0.75);
 
-    filterS1[0] = filterS1[1] = filterS2[0] = filterS2[1] = 0.0;
+    for (int stage = 0; stage < 2; ++stage)
+        filterS1[stage][0] = filterS1[stage][1] = filterS2[stage][0] = filterS2[stage][1] = 0.0;
     mainPlayhead = 0.0;
     directPlayhead = 0.0;
     samplesUntilNextGrain = 0.0;
@@ -138,8 +139,8 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         releaseSamples = juce::jmax (1, ampLength - attackSamples - decaySamples);
     }
 
-    const double filterLength = sampleRate * s.filterSweepTime * hitFilterSweepScale;
-    const double densityLength = sampleRate * s.decay * sound->densitySweepRatio * hitDensitySweepJitter;
+    const double filterLength = sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale;
+    const double densityLength = sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter;
     const int transientStartFade = (int) (sampleRate * 0.008);
     const int transientEndFade = (int) (sampleRate * 0.020);
     const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
@@ -173,14 +174,13 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         mainPlayhead = juce::jmin (mainPlayhead, maxPlayhead);
 
         const double filterCurve = curve (filterLength, 3.0);
-        const double pitchSemitones = sound->pitchOffset + s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
+        const double pitchSemitones = sound->shape.pitch + s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
         const double pitch = sourceStep * std::pow (2.0, pitchSemitones / 12.0);
         const double density = 5.0 + curve (densityLength, 4.0) * 145.0;
 
-        const double cutoff = sound->noisy ? 200.0 + filterCurve * 5800.0 : 1200.0 + filterCurve * 18800.0;
-        const double g = juce::jlimit (0.001, 20.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (cutoff / sampleRate, 0.49)));
+        const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve);
+        const double g = juce::jlimit (0.001, 20.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (cutoff / sampleRate, 0.45)));
         const double r = 1.0 / s.filterRes;
-        const double a1 = 1.0 / (1.0 + g * (g + r));
 
         double amp;
         if (phase < attackSamples)
@@ -262,14 +262,20 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         double out[2] = { (double) ((directL * directGain + grainL * grainGain) * level),
                           (double) ((directR * directGain + grainR * grainGain) * level) };
 
-        for (int ch = 0; ch < 2; ++ch)
+        for (int stage = 0; stage < sound->shape.filterStages; ++stage)
         {
-            const double hp = (out[ch] - (r + g) * filterS1[ch] - filterS2[ch]) * a1;
-            const double bp = g * hp + filterS1[ch];
-            const double lp = g * bp + filterS2[ch];
-            filterS1[ch] = 2.0 * bp - filterS1[ch];
-            filterS2[ch] = 2.0 * lp - filterS2[ch];
-            out[ch] = sound->noisy ? hp : lp;
+            // The resonance belongs to the first stage
+            const double damping = stage == 0 ? r : 1.0 / 0.707;
+            const double a1 = 1.0 / (1.0 + g * (g + damping));
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const double hp = (out[ch] - (damping + g) * filterS1[stage][ch] - filterS2[stage][ch]) * a1;
+                const double bp = g * hp + filterS1[stage][ch];
+                const double lp = g * bp + filterS2[stage][ch];
+                filterS1[stage][ch] = 2.0 * bp - filterS1[stage][ch];
+                filterS2[stage][ch] = 2.0 * lp - filterS2[stage][ch];
+                out[ch] = sound->shape.filter == PadFilter::highPass ? hp : lp;
+            }
         }
 
         if (fading)

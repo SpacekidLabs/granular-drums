@@ -55,6 +55,7 @@ target_sources(GranularDrums
         Source/DSP/SampleCodec.cpp
         Source/DSP/SampleCodec.h
         Source/DSP/SampleData.h
+        Source/DSP/PadRole.h
         Source/DSP/PadEngine.cpp
         Source/DSP/PadEngine.h
         Source/DSP/PadSettings.cpp

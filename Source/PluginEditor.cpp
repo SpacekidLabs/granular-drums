@@ -390,7 +390,7 @@ void GranularDrumsEditor::updateWaveforms()
     for (int i = 0; i < numPads; ++i)
     {
         const auto region = audioProcessor.getPadRegion (i);
-        padGrid.setPadWaveformData (i, region.lengthInSamples > 0 ? sample : nullptr, region.sampleIndex, region.lengthInSamples, region.category);
+        padGrid.setPadWaveformData (i, region.lengthInSamples > 0 ? sample : nullptr, region.sampleIndex, region.lengthInSamples);
     }
 }
 

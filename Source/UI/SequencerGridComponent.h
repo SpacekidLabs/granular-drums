@@ -18,7 +18,6 @@ public:
 
 private:
     void handleMouseGridInteraction (const juce::Point<int>& pos, bool isDragState);
-    juce::Colour getCategoryColour (const juce::String& category) const;
 
     GranularDrumsProcessor& processor;
 

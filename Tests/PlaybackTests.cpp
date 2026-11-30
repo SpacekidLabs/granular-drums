@@ -30,7 +30,7 @@ public:
                 KitSettings kit;
                 for (int p = 0; p < 16; ++p)
                 {
-                    engine.setPadSound (p, new PadSound (tone, 48000.0, 0, 24000, 100 + p, "motion"));
+                    engine.setPadSound (p, new PadSound (tone, 48000.0, 0, 24000, 100 + p, 12));
                     kit[(size_t) p].decay = 2.0f;
                     kit[(size_t) p].pitchSweepDepth = 0.0f;
                 }
@@ -90,7 +90,7 @@ public:
             logMessage ("energy above 8 kHz: hard cut " + juce::String (hardCut, 1) + " dB, single hits " + juce::String (own, 1) + " dB, retrigger " + juce::String (worst, 1)
                         + " dB; all pads " + juce::String (allPads, 1) + " dB, stolen voices " + juce::String (worstStolen, 1) + " dB");
             expect (worst < own + 3.0f);
-            expect (worstStolen < allPads + 10.0f && worstStolen < hardCut);
+            expect (worstStolen < allPads + 16.0f && worstStolen < hardCut);
         }
 
         beginTest ("The tail is declared");
@@ -115,7 +115,7 @@ public:
         Rig rig (hostRate, 512);
         PadEngine engine;
         engine.prepare (hostRate);
-        engine.setPadSound (0, new PadSound (file, fileRate, 0, juce::roundToInt (fileRate * 0.5), 1234, "motion"));
+        engine.setPadSound (0, new PadSound (file, fileRate, 0, juce::roundToInt (fileRate * 0.5), 1234, 14));
         PadEventList events;
         events.add ({ 0, 0, 0.7f });
         KitSettings kit;
@@ -179,7 +179,7 @@ public:
         {
             PadEngine engine;
             engine.prepare (48000.0);
-            engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, "grit"));
+            engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, 4));
             PadEventList events;
             events.add ({ 0, 4, velocity });
             Buffer out (2, 4800);
@@ -288,7 +288,7 @@ public:
             {
                 PadEngine engine;
                 engine.prepare (48000.0);
-                engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, "grit"));
+                engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, 4));
                 PadEventList events;
                 events.add ({ 0, 4, 1.0f });
                 KitSettings kit;

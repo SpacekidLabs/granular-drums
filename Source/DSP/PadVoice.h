@@ -86,8 +86,8 @@ private:
     double hitPitchSweepLength = 0.0;
     double hitDensitySweepJitter = 1.0;
 
-    double filterS1[2] = {};
-    double filterS2[2] = {};
+    double filterS1[2][2] = {}; // by stage and channel
+    double filterS2[2][2] = {};
     double samplesUntilNextGrain = 0.0;
     double mainPlayhead = 0.0;
     double directPlayhead = 0.0;
