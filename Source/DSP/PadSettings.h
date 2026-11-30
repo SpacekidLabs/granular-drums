@@ -11,7 +11,8 @@ constexpr int numChokeGroups = 4;
 // Everything a voice reads while it plays, copied from the parameters once per block
 struct PadSettings
 {
-    float pitch = 0.0f;
+    float pitch = 0.0f;      // the pad's own
+    float pitchMacro = 0.0f; // added to it
     float attackMs = 1.0f;
     float holdMs = 10.0f;
     float decay = 0.3f;
@@ -32,6 +33,53 @@ struct PadSettings
     float filterSweepTime = 0.3f;
     float pitchSweepDepth = 18.0f;
 };
+
+// What one sequencer step can set for its hit, in place of the pad's own setting
+enum class StepLock { pitch, grainSize, grainSpray, grainDensity, grainReverse };
+constexpr int numStepLocks = 5;
+
+struct StepLocks
+{
+    std::array<float, numStepLocks> values { unlocked, unlocked, unlocked, unlocked, unlocked };
+
+    static constexpr float unlocked = -1.0e9f;
+
+    float& operator[] (StepLock lock) { return values[(size_t) lock]; }
+    float operator[] (StepLock lock) const { return values[(size_t) lock]; }
+    bool isLocked (StepLock lock) const { return (*this)[lock] > unlocked * 0.5f; }
+    bool any() const
+    {
+        for (int i = 0; i < numStepLocks; ++i)
+            if (isLocked ((StepLock) i))
+                return true;
+        return false;
+    }
+    bool operator== (const StepLocks& o) const
+    {
+        for (int i = 0; i < numStepLocks; ++i)
+            if (! juce::exactlyEqual (values[(size_t) i], o.values[(size_t) i]))
+                return false;
+        return true;
+    }
+
+    void apply (PadSettings& s) const
+    {
+        if (isLocked (StepLock::pitch))        s.pitch = (*this)[StepLock::pitch];
+        if (isLocked (StepLock::grainSize))    s.grainSizeMs = (*this)[StepLock::grainSize];
+        if (isLocked (StepLock::grainSpray))   s.grainSprayMs = (*this)[StepLock::grainSpray];
+        if (isLocked (StepLock::grainDensity)) s.grainDensity = (*this)[StepLock::grainDensity];
+        if (isLocked (StepLock::grainReverse)) s.reverse = (*this)[StepLock::grainReverse];
+    }
+};
+
+// The parameter behind a lock
+inline juce::String stepLockName (StepLock lock)
+{
+    const char* ids[] = { "pitch", "grainSize", "grainSpray", "grainDensity", "grainReverse" };
+    return ids[(int) lock];
+}
+
+inline juce::String stepLockParameter (StepLock lock, int pad) { return stepLockName (lock) + juce::String (pad); }
 
 using KitSettings = std::array<PadSettings, numPads>;
 

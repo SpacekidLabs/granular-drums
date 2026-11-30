@@ -373,7 +373,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     {
         const auto message = metadata.getMessage();
         if (message.isNoteOn())
-            blockEvents.add ({ metadata.samplePosition, message.getNoteNumber() - firstPadNote, message.getFloatVelocity() });
+            blockEvents.add ({ metadata.samplePosition, message.getNoteNumber() - firstPadNote, message.getFloatVelocity(), {} });
         else if (message.isAllSoundOff())
             padEngine.allSoundOff();
     }
@@ -469,6 +469,20 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
         seqTree.setProperty ("velocity" + n, velocities.joinIntoString (" "), nullptr);
         seqTree.setProperty ("chance" + n, chances.joinIntoString (" "), nullptr);
         seqTree.setProperty ("ratchet" + n, ratchets.joinIntoString (" "), nullptr);
+
+        for (int i = 0; i < numSteps; ++i)
+        {
+            const auto& locks = pattern[(size_t) pad][(size_t) i].locks;
+            if (! locks.any())
+                continue;
+            juce::ValueTree lockTree ("LOCK");
+            lockTree.setProperty ("pad", pad, nullptr);
+            lockTree.setProperty ("step", i, nullptr);
+            for (int l = 0; l < numStepLocks; ++l)
+                if (locks.isLocked ((StepLock) l))
+                    lockTree.setProperty (stepLockName ((StepLock) l), locks[(StepLock) l], nullptr);
+            seqTree.addChild (lockTree, -1, nullptr);
+        }
     }
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
@@ -516,6 +530,15 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
                         if (i < ratchets.size())
                             step.ratchet = ratchets[i].getIntValue();
                     }
+                }
+                for (const auto& lockTree : seqTree)
+                {
+                    const int pad = lockTree.getProperty ("pad", -1), stepIndex = lockTree.getProperty ("step", -1);
+                    if (! lockTree.hasType ("LOCK") || ! juce::isPositiveAndBelow (pad, numPads) || ! juce::isPositiveAndBelow (stepIndex, numSteps))
+                        continue;
+                    for (int l = 0; l < numStepLocks; ++l)
+                        if (lockTree.hasProperty (stepLockName ((StepLock) l)))
+                            pattern[(size_t) pad][(size_t) stepIndex].locks[(StepLock) l] = (float) (double) lockTree.getProperty (stepLockName ((StepLock) l));
                 }
                 sequencer.setPattern (pattern);
                 sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");

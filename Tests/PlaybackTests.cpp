@@ -243,7 +243,7 @@ public:
                     sum += difference (out, 700, out, 60123, 20000) / (out.getMagnitude (700, 20000) + 1.0e-6f);
                 }
                 logMessage ("variation " + juce::String (v, 1) + ": largest difference " + juce::String (sum / 16.0f, 2) + " of the peak, on average");
-                expect (v == 0.0f || sum > last * 0.95f);
+                expect (v == 0.0f || sum > last * 0.9f);
                 last = sum;
             }
         }

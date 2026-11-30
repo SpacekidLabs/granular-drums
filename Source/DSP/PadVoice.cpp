@@ -70,8 +70,12 @@ void panGains (const PadSettings& s, double* gains)
 }
 }
 
-void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings& s, double newSampleRate, juce::uint32 hitSeed)
+void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings& padSettings, const StepLocks& stepLocks, double newSampleRate, juce::uint32 hitSeed)
 {
+    locks = stepLocks;
+    auto s = padSettings;
+    locks.apply (s);
+
     sound = soundToPlay;
     pad = padIndex;
     active = sound != nullptr && sound->audio.getNumSamples() > 1;
@@ -179,10 +183,13 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
     }
 }
 
-void PadVoice::render (float* left, float* right, int numSamples, const PadSettings& s)
+void PadVoice::render (float* left, float* right, int numSamples, const PadSettings& padSettings)
 {
     if (! active)
         return;
+
+    auto s = padSettings;
+    locks.apply (s);
 
     const auto& source = sound->audio;
     const int sourceLength = source.getNumSamples();
@@ -234,7 +241,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
 
         if (phase % controlInterval == 0)
         {
-            const double semitones = s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
+            const double semitones = s.pitch + s.pitchMacro + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
             const double ratio = std::pow (2.0, semitones / 12.0);
             pitch = sourceStep * ratio * std::pow (2.0, sound->shape.pitch / 12.0);
             bodyStep = sound->shape.bodyHz * ratio / sampleRate;

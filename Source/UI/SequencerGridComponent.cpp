@@ -53,8 +53,8 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         repaint();
     };
 
-    const char* modes[] = { "STEPS", "VELOCITY", "CHANCE", "RATCHET" };
-    for (int i = 0; i < 4; ++i)
+    const char* modes[] = { "STEPS", "VELOCITY", "CHANCE", "RATCHET", "LOCKS" };
+    for (int i = 0; i < 5; ++i)
     {
         auto* button = modeButtons.add (new juce::TextButton (modes[i]));
         button->setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
@@ -63,6 +63,42 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         button->onClick = [this, i] { setEditMode ((EditMode) i); };
         addAndMakeVisible (button);
     }
+    const char* lockTitles[] = { "PITCH", "GRAIN SIZE", "SPRAY", "DENSITY", "REVERSE" };
+    for (int i = 0; i < numStepLocks; ++i)
+    {
+        const auto lock = (StepLock) i;
+        auto* c = lockControls.add (new LockControl());
+        c->label.setText (lockTitles[i], juce::dontSendNotification);
+        c->label.setColour (juce::Label::textColourId, juce::Colour::fromString ("#FFA0A0A0"));
+        c->slider.setSliderStyle (juce::Slider::LinearBar);
+        c->slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFEFEBE0"));
+        c->slider.onValueChange = [this, c, lock]
+        {
+            auto step = processor.getSequencerStep (lockPad, lockStep);
+            step.locks[lock] = (float) c->slider.getValue();
+            processor.setSequencerStep (lockPad, lockStep, step);
+            updateLockControls();
+        };
+        c->clear.onClick = [this, lock]
+        {
+            auto step = processor.getSequencerStep (lockPad, lockStep);
+            step.locks[lock] = StepLocks::unlocked;
+            processor.setSequencerStep (lockPad, lockStep, step);
+            updateLockControls();
+        };
+        addChildComponent (c->label);
+        addChildComponent (c->slider);
+        addChildComponent (c->clear);
+    }
+    clearLocksButton.onClick = [this]
+    {
+        auto step = processor.getSequencerStep (lockPad, lockStep);
+        step.locks = {};
+        processor.setSequencerStep (lockPad, lockStep, step);
+        updateLockControls();
+    };
+    addChildComponent (clearLocksButton);
+
     setEditMode (EditMode::steps);
 
     // Sync status setup
@@ -132,6 +168,12 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         }
     }
 
+    if (editMode == EditMode::locks)
+    {
+        g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
+        g.drawRoundedRectangle (getCellBounds (lockPad, lockStep).toFloat(), 3.0f * scale, 2.0f);
+    }
+
     // Playhead highlight
     const bool isPlaying = processor.isSequencerRunning();
     int activeStep = processor.getCurrentActiveStep();
@@ -189,6 +231,22 @@ void SequencerGridComponent::resized()
     gridW = getWidth() - gridX - juce::roundToInt (10.0f * scale);
     gridH = getHeight() - gridY - juce::roundToInt (10.0f * scale);
 
+    if (editMode == EditMode::locks)
+    {
+        auto strip = getLocalBounds().removeFromBottom (juce::roundToInt (44.0f * scale));
+        gridH -= strip.getHeight();
+        clearLocksButton.setBounds (strip.removeFromRight (juce::roundToInt (104.0f * scale)).withTrimmedTop (juce::roundToInt (18.0f * scale)));
+        const int width = strip.getWidth() / numStepLocks;
+        for (auto* c : lockControls)
+        {
+            auto area = strip.removeFromLeft (width).withTrimmedRight (juce::roundToInt (10.0f * scale));
+            c->label.setFont (juce::FontOptions (10.0f * scale).withStyle ("Bold"));
+            c->label.setBounds (area.removeFromTop (juce::roundToInt (18.0f * scale)));
+            c->clear.setBounds (area.removeFromRight (area.getHeight()));
+            c->slider.setBounds (area);
+        }
+    }
+
     gapX = juce::roundToInt (4.0f * scale);
     gapY = juce::roundToInt (4.0f * scale);
 
@@ -201,6 +259,40 @@ void SequencerGridComponent::setEditMode (EditMode mode)
     editMode = mode;
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
+
+    const bool showLocks = mode == EditMode::locks;
+    for (auto* c : lockControls)
+    {
+        c->label.setVisible (showLocks);
+        c->slider.setVisible (showLocks);
+        c->clear.setVisible (showLocks);
+    }
+    clearLocksButton.setVisible (showLocks);
+    updateLockControls();
+    resized();
+    repaint();
+}
+
+// Unlocked values show the pad's own setting
+void SequencerGridComponent::updateLockControls()
+{
+    const auto step = processor.getSequencerStep (lockPad, lockStep);
+    for (int i = 0; i < lockControls.size(); ++i)
+    {
+        const auto lock = (StepLock) i;
+        auto* c = lockControls[i];
+        auto* param = processor.getAPVTS().getParameter (stepLockParameter (lock, lockPad));
+        const auto& range = param->getNormalisableRange();
+        const bool locked = step.locks.isLocked (lock);
+        c->slider.setRange (range.start, range.end, range.interval);
+        c->slider.setSkewFactor (range.skew);
+        if (! c->slider.isMouseButtonDown())
+            c->slider.setValue (locked ? step.locks[lock] : param->convertFrom0to1 (param->getValue()), juce::dontSendNotification);
+        c->slider.setColour (juce::Slider::trackColourId, locked ? juce::Colour::fromString ("#FFC4A673") : juce::Colour::fromString ("#FF3A3A3A"));
+        c->clear.setEnabled (locked);
+        c->clear.setAlpha (locked ? 1.0f : 0.3f);
+    }
+    clearLocksButton.setEnabled (step.locks.any());
     repaint();
 }
 
@@ -251,6 +343,13 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
     }
     g.drawRoundedRectangle (cell, corner, 0.75f);
 
+    if (step.locks.any())
+    {
+        const float size = juce::jmin (cell.getHeight(), cell.getWidth()) * 0.28f;
+        g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
+        g.fillEllipse (cell.getX() + size * 0.5f, cell.getY() + size * 0.5f, size, size);
+    }
+
     if (text.isNotEmpty())
     {
         g.setColour (juce::Colour::fromString ("#FFEFEBE0"));
@@ -280,6 +379,16 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
     patternAtPress = processor.getPattern();
     auto step = processor.getSequencerStep (pressedPad, pressedStep);
 
+    if (editMode == EditMode::locks)
+    {
+        step.on = true;
+        processor.setSequencerStep (pressedPad, pressedStep, step);
+        lockPad = pressedPad;
+        lockStep = pressedStep;
+        updateLockControls();
+        return;
+    }
+
     // A click on an empty step turns it on in every mode
     if (editMode == EditMode::steps || ! step.on)
     {
@@ -299,7 +408,7 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
 
 void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
 {
-    if (pressedPad < 0)
+    if (pressedPad < 0 || editMode == EditMode::locks)
         return;
 
     if (editMode != EditMode::steps)

@@ -45,7 +45,8 @@ KitSettings KitSettingsReader::read() const
     for (size_t i = 0; i < kit.size(); ++i)
     {
         auto& s = kit[i];
-        s.pitch = pads[i].pitch->load() + globalPitch->load();
+        s.pitch = pads[i].pitch->load();
+        s.pitchMacro = globalPitch->load();
         s.attackMs = pads[i].attack->load();
         s.holdMs = pads[i].hold->load();
         s.decay = pads[i].decay->load() * globalDecay->load();

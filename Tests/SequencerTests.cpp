@@ -273,7 +273,12 @@ public:
             Pattern pattern;
             for (auto& row : pattern)
                 for (auto& step : row)
+                {
                     step = { r.nextBool(), 1 + r.nextInt (127), r.nextInt (101), 1 + r.nextInt (4) };
+                    for (int l = 0; l < numStepLocks; ++l)
+                        if (r.nextInt (4) == 0)
+                            step.locks[(StepLock) l] = r.nextFloat() * 5.0f;
+                }
             rig.proc.setPattern (pattern);
             rig.proc.setSequencerPlaying (true);
             juce::MemoryBlock state;
@@ -282,6 +287,82 @@ public:
             other.proc.setStateInformation (state.getData(), (int) state.getSize());
             expect (other.proc.getPattern() == pattern);
             expect (other.proc.isSequencerPlaying());
+        }
+
+        beginTest ("A lock affects only its step, and the pad's settings stay");
+        {
+            Rig rig;
+            expect (rig.load (hitLoop (24, 0.4, sr), sr));
+            rig.set ("variation", 0.0f);
+            rig.proc.setSequencerPlaying (true);
+            rig.proc.setSequencerBpm (60.0); // a step is 12000 samples
+            rig.set ("decay14", 0.08f);
+            for (int s = 0; s < 8; ++s)
+                rig.proc.setSequencerStep (14, s, { true });
+
+            for (int l = 0; l < numStepLocks; ++l)
+            {
+                const float values[] = { 9.0f, 80.0f, 45.0f, 20.0f, 1.0f };
+                const auto id = stepLockParameter ((StepLock) l, 14);
+                rig.set (id, rig.get (id)); // rounded once, so that setting it back is exact
+                const float before = rig.get (id);
+                rig.proc.prepareToPlay (sr, 512);
+                const auto plain = rig.render (96000);
+
+                Step step { true };
+                step.locks[(StepLock) l] = values[l];
+                rig.proc.setSequencerStep (14, 3, step);
+                rig.proc.prepareToPlay (sr, 512);
+                const auto locked = rig.render (96000);
+                auto differs = [&] (int from, int to)
+                {
+                    for (int i = from; i < to; ++i)
+                        if (! juce::exactlyEqual (plain.getSample (0, i), locked.getSample (0, i)))
+                            return true;
+                    return false;
+                };
+                expect (! differs (0, 36000) && ! differs (48000, 96000), id + ": other steps");
+                expect (differs (36000, 48000), id + ": its step");
+                expectEquals (rig.get (id), before);
+
+                // The same as the pad's own setting being that
+                rig.proc.setSequencerStep (14, 3, { true });
+                rig.set (id, values[l]);
+                rig.proc.prepareToPlay (sr, 512);
+                const auto own = rig.render (96000);
+                float difference = 0.0f;
+                for (int i = 36000; i < 48000; ++i)
+                    difference = juce::jmax (difference, std::abs (own.getSample (0, i) - locked.getSample (0, i)));
+                expect (difference < 1.0e-4f, id + ": " + juce::String (difference));
+                rig.set (id, before);
+            }
+        }
+
+        beginTest ("A lock can be set, seen and cleared");
+        {
+            Rig rig;
+            SequencerGridComponent grid (rig.proc);
+            grid.setSize (960, 620);
+            grid.setEditMode (SequencerGridComponent::EditMode::locks);
+            Step step { true };
+            rig.proc.setSequencerStep (6, 2, step);
+            auto shot = [&grid] { return grid.createComponentSnapshot (grid.getCellBounds (6, 2)); };
+            auto differ = [] (const juce::Image& a, const juce::Image& b)
+            {
+                for (int y = 0; y < a.getHeight(); ++y)
+                    for (int x = 0; x < a.getWidth(); ++x)
+                        if (a.getPixelAt (x, y) != b.getPixelAt (x, y))
+                            return true;
+                return false;
+            };
+            const auto unlocked = shot();
+            step.locks[StepLock::grainSize] = 50.0f;
+            rig.proc.setSequencerStep (6, 2, step);
+            expect (differ (unlocked, shot()), "a locked step looks different");
+            step.locks = {};
+            rig.proc.setSequencerStep (6, 2, step);
+            expect (! rig.proc.getSequencerStep (6, 2).locks.any());
+            expect (! differ (unlocked, shot()));
         }
 
         beginTest ("The mouse edits steps, velocities, chances and ratchets");

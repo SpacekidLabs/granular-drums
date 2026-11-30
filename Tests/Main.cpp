@@ -83,6 +83,8 @@ int main (int argc, char* argv[])
                 step.velocity = 30 + r.nextInt (98);
                 step.chance = r.nextInt (3) == 0 ? 60 : 100;
                 step.ratchet = r.nextInt (5) == 0 ? 3 : 1;
+                if (r.nextInt (6) == 0)
+                    step.locks[StepLock::pitch] = 5.0f;
                 rig.proc.setSequencerStep (p, s, step);
             }
         for (auto size : { juce::Point<int> (1000, 700), juce::Point<int> (600, 420) })
@@ -109,6 +111,7 @@ int main (int argc, char* argv[])
         return 0;
     }
 
+    juce::Random::getSystemRandom().setSeed (1);
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
 

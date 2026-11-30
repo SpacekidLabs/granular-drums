@@ -8,6 +8,7 @@ struct PadEvent
     int sample = 0;
     int pad = 0;
     float velocity = 1.0f;
+    StepLocks locks {};
 };
 
 // What to play in one block, from MIDI, the sequencer and the interface.

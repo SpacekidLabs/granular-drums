@@ -5,8 +5,11 @@
 Step StepSequencer::getStep (int pad, int step) const
 {
     const auto& s = steps[pad][step];
-    return { s.on.load (std::memory_order_relaxed), s.velocity.load (std::memory_order_relaxed),
+    Step result { s.on.load (std::memory_order_relaxed), s.velocity.load (std::memory_order_relaxed),
              s.chance.load (std::memory_order_relaxed), s.ratchet.load (std::memory_order_relaxed) };
+    for (size_t i = 0; i < numStepLocks; ++i)
+        result.locks.values[i] = s.locks[i].load (std::memory_order_relaxed);
+    return result;
 }
 
 void StepSequencer::setStep (int pad, int step, const Step& value)
@@ -16,6 +19,8 @@ void StepSequencer::setStep (int pad, int step, const Step& value)
     s.velocity.store (juce::jlimit (1, 127, value.velocity), std::memory_order_relaxed);
     s.chance.store (juce::jlimit (0, 100, value.chance), std::memory_order_relaxed);
     s.ratchet.store (juce::jlimit (1, maxRatchet, value.ratchet), std::memory_order_relaxed);
+    for (size_t i = 0; i < numStepLocks; ++i)
+        s.locks[i].store (value.locks.values[i], std::memory_order_relaxed);
 }
 
 Pattern StepSequencer::getPattern() const
@@ -142,7 +147,7 @@ void StepSequencer::schedule (double fromPpq, double toPpq, double originPpq, in
 
                 const double offset = (ppq - originPpq) / beatsPerSample;
                 const int sample = juce::jlimit (0, numSamples - 1, originSample + (int) std::floor (offset + 0.5));
-                events.add ({ sample, pad, (float) s.velocity / 127.0f });
+                events.add ({ sample, pad, (float) s.velocity / 127.0f, s.locks });
             }
         }
     }

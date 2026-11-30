@@ -28,7 +28,7 @@ private:
 class PadVoice
 {
 public:
-    void start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings&, double sampleRate, juce::uint32 hitSeed);
+    void start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings&, const StepLocks&, double sampleRate, juce::uint32 hitSeed);
     void fadeOut();
     void stop();
 
@@ -65,6 +65,7 @@ private:
 
     std::array<Grain, 64> grains;
     PadSound::Ptr sound;
+    StepLocks locks;
     VoiceRandom character; // the same for every hit of a sound
     VoiceRandom random;    // differs from hit to hit
     float variation = 0.0f; // 1 at the knob's middle

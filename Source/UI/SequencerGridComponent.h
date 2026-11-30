@@ -17,7 +17,7 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
 
     // What the mouse changes in the grid
-    enum class EditMode { steps, velocity, chance, ratchet };
+    enum class EditMode { steps, velocity, chance, ratchet, locks };
     void setEditMode (EditMode);
 
     juce::Rectangle<int> getCellBounds (int pad, int step) const { return { gridX + step * (cellW + gapX), gridY + pad * (cellH + gapY), cellW, cellH }; }
@@ -48,6 +48,19 @@ private:
     int cellH = 18;
     int gapX = 4;
     int gapY = 4;
+
+    // Locks of the selected step
+    struct LockControl
+    {
+        juce::Label label;
+        juce::Slider slider;
+        juce::TextButton clear { "X" };
+    };
+    juce::OwnedArray<LockControl> lockControls;
+    juce::TextButton clearLocksButton { "CLEAR LOCKS" };
+    int lockPad = 0;
+    int lockStep = 0;
+    void updateLockControls();
 
     int pressedPad = -1;
     int pressedStep = -1;

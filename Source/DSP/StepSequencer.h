@@ -11,8 +11,9 @@ struct Step
     int velocity = 127;
     int chance = 100; // percent
     int ratchet = 1;  // hits within the step
+    StepLocks locks {};
 
-    bool operator== (const Step& o) const { return on == o.on && velocity == o.velocity && chance == o.chance && ratchet == o.ratchet; }
+    bool operator== (const Step& o) const { return on == o.on && velocity == o.velocity && chance == o.chance && ratchet == o.ratchet && locks == o.locks; }
 };
 
 constexpr int numSteps = 16;
@@ -58,6 +59,7 @@ private:
     {
         std::atomic<bool> on { false };
         std::atomic<int> velocity { 127 }, chance { 100 }, ratchet { 1 };
+        std::atomic<float> locks[numStepLocks] { StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked };
     };
     AtomicStep steps[numPads][numSteps];
     bool stepPlays (int pad, juce::int64 step, int chance);

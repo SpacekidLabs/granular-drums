@@ -123,7 +123,7 @@ void PadEngine::trigger (const PadEvent& e, const KitSettings& kit)
             v.fadeOut();
 
     const auto hitSeed = (juce::uint32) sound->seed * 2654435761u + (++hitCount[(size_t) e.pad]) * 40503u;
-    findFreeVoice().start (sound, e.pad, e.velocity, kit[(size_t) e.pad], sampleRate, hitSeed);
+    findFreeVoice().start (sound, e.pad, e.velocity, kit[(size_t) e.pad], e.locks, sampleRate, hitSeed);
 }
 
 void PadEngine::renderVoices (float* left, float* right, int numSamples, const KitSettings& kit)
@@ -161,7 +161,7 @@ void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& e
     const auto triggers = pendingTriggers.exchange (0);
     for (int pad = 0; pad < numPads; ++pad)
         if ((triggers >> pad) & 1u)
-            trigger ({ 0, pad, 1.0f }, kit);
+            trigger ({ 0, pad, 1.0f, {} }, kit);
 
     int position = 0;
     for (const auto& e : events)
