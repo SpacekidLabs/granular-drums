@@ -72,6 +72,7 @@ private:
     double sourceStep = 1.0; // source samples per output sample, unpitched
     int phase = 0;
     int ampLength = 0;
+    float velocityGain = 1.0f;
     double startPitch = 0.0;
     double hitPitchJitter = 0.0;
     double hitDecayJitter = 1.0;

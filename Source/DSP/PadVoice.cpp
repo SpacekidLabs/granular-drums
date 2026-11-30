@@ -3,6 +3,9 @@
 
 namespace
 {
+// Level falls with velocity to this power: -9 dB at half, -30 dB at a tenth
+constexpr float velocityCurve = 1.5f;
+
 inline float interpolateCubic (float ym1, float y0, float y1, float y2, float frac)
 {
     const float a = -0.5f * ym1 + 1.5f * y0 - 1.5f * y1 + 0.5f * y2;
@@ -32,6 +35,7 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     fading = false;
     fadeGain = 1.0f;
     phase = 0;
+    velocityGain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), velocityCurve);
 
     hitDecayJitter = 1.0 + 0.15 * random.nextBipolar();
     hitFilterSweepScale = (0.8 + velocity * 0.4) * (1.0 + 0.2 * random.nextBipolar());
@@ -247,8 +251,9 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 grain.active = false;
         }
 
-        double out[2] = { (double) ((directL * (float) directMix * directWeight + grainL * (float) (1.0 - directMix) * granularWeight) * sound->gain),
-                          (double) ((directR * (float) directMix * directWeight + grainR * (float) (1.0 - directMix) * granularWeight) * sound->gain) };
+        const float level = sound->gain * velocityGain;
+        double out[2] = { (double) ((directL * (float) directMix * directWeight + grainL * (float) (1.0 - directMix) * granularWeight) * level),
+                          (double) ((directR * (float) directMix * directWeight + grainR * (float) (1.0 - directMix) * granularWeight) * level) };
 
         for (int ch = 0; ch < 2; ++ch)
         {

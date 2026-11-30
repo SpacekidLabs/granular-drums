@@ -164,3 +164,35 @@ public:
 };
 
 static RateTests rateTests;
+
+class VelocityTests : public juce::UnitTest
+{
+public:
+    VelocityTests() : UnitTest ("Velocity") {}
+
+    void runTest() override
+    {
+        beginTest ("Softer hits are softer");
+        const auto file = noise (0.5, 48000.0);
+        auto level = [&file] (float velocity)
+        {
+            PadEngine engine;
+            engine.prepare (48000.0);
+            engine.setPadSound (4, new PadSound (file, 48000.0, 0, 24000, 5, "grit"));
+            PadEventList events;
+            events.add ({ 0, 4, velocity });
+            Buffer out (2, 4800);
+            out.clear();
+            engine.process (out, events, {});
+            return db (rms (out, 0, 384));
+        };
+        const float full = level (1.0f);
+        for (float v : { 1.0f, 0.75f, 0.5f, 0.25f, 0.1f })
+            logMessage ("velocity " + juce::String (v, 2) + ": " + juce::String (level (v) - full, 1) + " dB");
+        expect (level (0.5f) < full - 6.0f);
+        expect (level (0.1f) < level (0.5f) - 10.0f);
+        expect (level (0.75f) < full - 2.0f);
+    }
+};
+
+static VelocityTests velocityTests;
