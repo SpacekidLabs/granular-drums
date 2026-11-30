@@ -20,6 +20,7 @@ public:
     std::vector<RegionMarker> findRegions (const juce::AudioBuffer<float>& buffer, double sampleRate);
 
 private:
+    struct Frame;
     struct Candidate
     {
         RegionMarker marker;
@@ -28,12 +29,14 @@ private:
         float lowRatio = 0.0f;
         float midRatio = 0.0f;
         float highRatio = 0.0f;
-        float zeroCrossingRate = 0.0f;
+        float zeroCrossingHz = 0.0f;
         float stereoWidth = 0.0f;
         float variation = 0.0f;
         float timePosition = 0.0f;
     };
 
+    static std::vector<Frame> measureFrames (const juce::AudioBuffer<float>& buffer, double sampleRate, int frameSize);
+    static Candidate describe (const Frame* frames, int numFrames, int frameSize, double sampleRate);
     static float featureDistance (const Candidate& a, const Candidate& b);
     static juce::String classifyRegion (const Candidate& candidate);
 
