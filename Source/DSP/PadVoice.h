@@ -87,6 +87,9 @@ private:
     double filterPhase = 0.0;
     double punch = 1.0;
 
+    double bodyPhase = 0.0; // starts at 0 with every hit
+    double bodyLevel = 0.0;
+
     float velocityGain = 1.0f;
     double startPitch = 0.0;
     double hitPitchJitter = 0.0;

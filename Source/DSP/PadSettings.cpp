@@ -18,6 +18,7 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.hold = param ("hold" + n);
         p.decay = param ("decay" + n);
         p.mono = param ("mono" + n);
+        p.body = param ("body" + n);
     }
 
     globalPitch = param ("globalPitch");
@@ -43,6 +44,7 @@ KitSettings KitSettingsReader::read() const
         s.holdMs = pads[i].hold->load();
         s.decay = pads[i].decay->load() * globalDecay->load();
         s.mono = pads[i].mono->load() > 0.5f;
+        s.body = pads[i].body->load();
         s.grainSizeMs = grainSize->load();
         s.grainSprayMs = grainSpray->load();
         s.filterRes = filterRes->load();

@@ -12,3 +12,4 @@
 - Pads start where their texture is loudest, instead of on a fixed grid, and a region ends before anything louder than its start. Saved kits keep their regions.
 - Pads have fixed roles: 1-4 kicks, 5-8 snares, 9-12 hats, 13-16 toms and percussion. The role sets pitch, sweep, filter and decay, and the pitch is only random when you randomise. Old kits open, but sound different.
 - Attack and hold per pad, next to the decay. They are in the Engine tab, which now shows the selected pad. Sessions saved before get the old attack and no hold; their decays are shaped a little differently.
+- A tuned sine (Body) under kicks and toms, available on every pad. Sessions saved before have none.

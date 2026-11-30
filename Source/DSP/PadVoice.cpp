@@ -11,6 +11,8 @@ constexpr float velocityCurve = 1.5f;
 constexpr double punchFloor = 0.45;
 constexpr double punchSeconds = 0.018;
 
+constexpr double bodyGain = 0.8;
+
 inline float interpolateCubic (float ym1, float y0, float y1, float y2, float frac)
 {
     const float a = -0.5f * ym1 + 1.5f * y0 - 1.5f * y1 + 0.5f * y2;
@@ -44,6 +46,8 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     phase = 0;
     attackPhase = holdPhase = decayPhase = densityPhase = filterPhase = 0.0;
     punch = 1.0;
+    bodyPhase = 0.0;
+    bodyLevel = s.body;
     velocityGain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), velocityCurve);
 
     hitDecayJitter = 1.0 + vary (0.15);
@@ -137,6 +141,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const double attackStep = 1.0 / juce::jmax (1.0, sampleRate * s.attackMs * 0.001);
     const double holdStep = 1.0 / juce::jmax (1.0, sampleRate * s.holdMs * 0.001);
     const double decayStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * hitDecayJitter);
+    const double smoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.005)); // of levels while they are moved
     const double punchCoeff = std::exp (-1.0 / (sampleRate * punchSeconds));
     const double filterStep = 1.0 / juce::jmax (1.0, sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale);
     const double densityStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter);
@@ -273,6 +278,17 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 out[ch] = sound->shape.filter == PadFilter::highPass ? hp : lp;
             }
         }
+
+        // The body goes past the filter and follows the pad's own pitch, not the sample's
+        bodyLevel += (s.body - bodyLevel) * smoothing;
+        if (bodyLevel > 0.0001)
+        {
+            const double body = std::sin (juce::MathConstants<double>::twoPi * bodyPhase) * bodyLevel * bodyGain * amp * velocityGain;
+            out[0] += body;
+            out[1] += body;
+        }
+        bodyPhase += sound->shape.bodyHz * std::pow (2.0, (pitchSemitones - sound->shape.pitch) / 12.0) / sampleRate;
+        bodyPhase -= std::floor (bodyPhase);
 
         if (fading)
         {

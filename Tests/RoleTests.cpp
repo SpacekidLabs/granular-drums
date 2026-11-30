@@ -83,6 +83,75 @@ public:
             expect (centroids[0] < centroids[1] && centroids[1] < centroids[2], source.name + ": kicks darkest, hats brightest");
         }
 
+        beginTest ("Kicks have a solid low end from any source");
+        for (auto& source : sources())
+        {
+            Rig rig;
+            expect (rig.load (source.audio, sr));
+            rig.set ("variation", 0.0f);
+            juce::String line (source.name + ", share below 120 Hz (below 250 Hz for toms):");
+            for (int p : { 0, 1, 2, 3, 12, 13 })
+            {
+                const auto out = rig.render (24000, { Rig::on (p) });
+                const Spectrum s (out, 0, 13, sr);
+                const double low = s.band (20.0, p < 4 ? 120.0 : 250.0) / s.band (20.0, 24000.0);
+                line << " " << juce::String (low * 100.0, 0) << "%";
+                expect (low > (p < 4 ? 0.3 : 0.15), source.name + " pad " + juce::String (p + 1));
+            }
+            logMessage (line);
+        }
+
+        beginTest ("The body follows pitch and decay, and starts in phase without a click");
+        {
+            // A sound far quieter than the body
+            const auto file = noise (0.5, sr, 0.00001f);
+            auto play = [&file] (float pitch, float decay, float body, int hits)
+            {
+                PadEngine engine;
+                engine.prepare (sr);
+                engine.setPadSound (0, new PadSound (file, sr, 0, 24000, 5, 0));
+                KitSettings kit;
+                kit[0].pitch = pitch;
+                kit[0].decay = decay;
+                kit[0].body = body;
+                kit[0].pitchSweepDepth = 0.0f;
+                kit[0].variation = 0.5f;
+                PadEventList events;
+                for (int h = 0; h < hits; ++h)
+                    events.add ({ h * 24000 + h * 37, 0, 1.0f });
+                Buffer out (2, 24000 * hits + 100);
+                out.clear();
+                engine.process (out, events, kit);
+                return out;
+            };
+
+            const double base = Spectrum (play (0.0f, 2.0f, 1.0f, 1), 0, 14, sr).peakFrequency();
+            const double octave = Spectrum (play (12.0f, 2.0f, 1.0f, 1), 0, 14, sr).peakFrequency();
+            logMessage ("body at " + juce::String (base, 1) + " Hz, an octave up at " + juce::String (octave, 1) + " Hz");
+            expect (base > 45.0 && base < 56.0);
+            expect (std::abs (std::log2 (octave / base) - 1.0) < 0.12);
+            expect (db (rms (play (0.0f, 0.1f, 1.0f, 1), 9600, 4800)) < db (rms (play (0.0f, 1.0f, 1.0f, 1), 9600, 4800)) - 20.0f);
+            expect (db (rms (play (0.0f, 0.5f, 0.5f, 1), 0, 4800)) < db (rms (play (0.0f, 0.5f, 1.0f, 1), 0, 4800)) - 5.0f);
+
+            const auto hits = play (0.0f, 0.4f, 1.0f, 4);
+            const float start = maxStep (hits, 0, 480), running = maxStep (hits, 480, 4800);
+            logMessage ("largest step: in the first 10 ms " + juce::String (start, 4) + ", after " + juce::String (running, 4));
+            expect (start < 0.02f); // of a peak of 0.8
+            for (int h = 1; h < 4; ++h)
+            {
+                // Over the first 20 ms every hit correlates with the first
+                double ab = 0.0, aa = 0.0, bb = 0.0;
+                for (int i = 0; i < 960; ++i)
+                {
+                    const double a = hits.getSample (0, i), b = hits.getSample (0, h * 24037 + i);
+                    ab += a * b;
+                    aa += a * a;
+                    bb += b * b;
+                }
+                expect (ab / std::sqrt (aa * bb) > 0.95, "hit " + juce::String (h + 1) + ": " + juce::String (ab / std::sqrt (aa * bb), 3));
+            }
+        }
+
         beginTest ("The same file and settings give the same pitches every time");
         {
             std::vector<double> first;

@@ -14,6 +14,7 @@ struct PadSettings
     float holdMs = 10.0f;
     float decay = 0.3f;
     bool mono = false;
+    float body = 0.0f;
     float grainSizeMs = 30.0f;
     float grainSprayMs = 10.0f;
     float filterRes = 0.707f;
@@ -41,6 +42,7 @@ private:
         std::atomic<float>* hold = nullptr;
         std::atomic<float>* decay = nullptr;
         std::atomic<float>* mono = nullptr;
+        std::atomic<float>* body = nullptr;
     };
 
     std::array<PadParams, numPads> pads;

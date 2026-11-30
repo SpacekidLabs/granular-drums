@@ -78,6 +78,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     addPadKnob ("attack", "ATTACK", " ms");
     addPadKnob ("hold", "HOLD", " ms");
     addPadKnob ("decay", "DECAY", " s");
+    addPadKnob ("body", "BODY", "");
 
     for (int i = 0; i < numPads; ++i)
     {
