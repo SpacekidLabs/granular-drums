@@ -51,6 +51,10 @@ private:
     juce::TextButton samplerTabButton;
     juce::TextButton sequencerTabButton;
     juce::TextButton engineTabButton;
+    juce::TextButton saveKitButton { "SAVE KIT" }, loadKitButton { "LOAD KIT" };
+    std::unique_ptr<juce::FileChooser> kitChooser;
+    void chooseKit (bool save);
+    void loadKit (const juce::File& file);
     Tab activeTab = Tab::sampler;
     int shownKitVersion = -1;
 

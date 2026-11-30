@@ -56,6 +56,17 @@ void setParam (juce::ValueTree& state, const juce::String& id, float value)
 // Sessions without a version are from 0836c64 or earlier
 constexpr int stateVersion = 2;
 
+// A kit file is this, the size and the hash of the data, and the data
+constexpr char kitMagic[8] = { 'G', 'D', 'K', 'I', 'T', '0', '0', '1' };
+
+juce::int64 hashOf (const void* data, size_t size) // FNV-1a
+{
+    juce::uint64 hash = 14695981039346656037ull;
+    for (size_t i = 0; i < size; ++i)
+        hash = (hash ^ static_cast<const juce::uint8*> (data)[i]) * 1099511628211ull;
+    return (juce::int64) hash;
+}
+
 void migrateState (juce::ValueTree& state)
 {
     if ((int) state.getProperty ("stateVersion", 1) >= 2)
@@ -235,6 +246,7 @@ void GranularDrumsProcessor::randomizeAllPads()
 
 void GranularDrumsProcessor::randomizePad (int padIndex)
 {
+    float randomPitch = 0.0f;
     {
         const juce::ScopedLock lock (kitLock);
         const auto regions = _regionsInSelection();
@@ -244,9 +256,9 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
         auto& slot = padSlots[padIndex];
         slot.region = slot.home = regions[(size_t) random.nextInt ((int) regions.size())];
         slot.seed = _createPadSoundSeed();
+        randomPitch = std::round (-12.0f + random.nextFloat() * 24.0f);
         _assignSliceToPad (padIndex);
     }
-    float randomPitch = 0.0f;
 
     // Randomize pitch parameter between -12 and +12 semitones
     if (auto* param = apvts.getParameter ("pitch" + juce::String (padIndex)))
@@ -255,7 +267,6 @@ void GranularDrumsProcessor::randomizePad (int padIndex)
     }
 
     ++kitVersion;
-        randomPitch = std::round (-12.0f + random.nextFloat() * 24.0f);
 }
 
 const juce::String GranularDrumsProcessor::getName() const
@@ -443,6 +454,12 @@ juce::AudioProcessorEditor* GranularDrumsProcessor::createEditor()
 
 void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    std::unique_ptr<juce::XmlElement> xml (_createState().createXml());
+    copyXmlToBinary (*xml, destData);
+}
+
+juce::ValueTree GranularDrumsProcessor::_createState()
+{
     auto state = apvts.copyState();
     removeChildrenWithName (state, juce::Identifier (sampleStateName));
     removeChildrenWithName (state, juce::Identifier ("SEQUENCER"));
@@ -492,68 +509,139 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("stateVersion", stateVersion, nullptr);
     state.addChild (seqTree, -1, nullptr);
     _writeSampleState (state);
-    
-    std::unique_ptr<juce::XmlElement> xml (state.createXml());
-    copyXmlToBinary (*xml, destData);
+    return state;
 }
 
 void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
-    if (xmlState.get() != nullptr)
+    if (xmlState != nullptr && xmlState->hasTagName (apvts.state.getType()))
+        _applyState (juce::ValueTree::fromXml (*xmlState));
+}
+
+void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
+{
+    migrateState (newState);
+    apvts.replaceState (newState);
+    
+    auto seqTree = newState.getChildWithName ("SEQUENCER");
+    if (seqTree.isValid())
     {
-        if (xmlState->hasTagName (apvts.state.getType()))
+        Pattern pattern;
+        for (int pad = 0; pad < numPads; ++pad)
         {
-            auto newState = juce::ValueTree::fromXml (*xmlState);
-            migrateState (newState);
-            apvts.replaceState (newState);
-            
-            auto seqTree = newState.getChildWithName ("SEQUENCER");
-            if (seqTree.isValid())
+            const juce::String n (pad);
+            const auto stepString = seqTree.getProperty ("pad" + n, "").toString();
+            auto numbers = [&seqTree, &n] (const char* name)
             {
-                Pattern pattern;
-                for (int pad = 0; pad < numPads; ++pad)
-                {
-                    const juce::String n (pad);
-                    const auto stepString = seqTree.getProperty ("pad" + n, "").toString();
-                    auto numbers = [&seqTree, &n] (const char* name)
-                    {
-                        return juce::StringArray::fromTokens (seqTree.getProperty (name + n, "").toString(), false);
-                    };
-                    const auto velocities = numbers ("velocity"), chances = numbers ("chance"), ratchets = numbers ("ratchet");
-                    for (int i = 0; i < numSteps; ++i)
-                    {
-                        auto& step = pattern[(size_t) pad][(size_t) i];
-                        step.on = stepString[i] == '1';
-                        if (i < velocities.size())
-                            step.velocity = velocities[i].getIntValue();
-                        if (i < chances.size())
-                            step.chance = chances[i].getIntValue();
-                        if (i < ratchets.size())
-                            step.ratchet = ratchets[i].getIntValue();
-                    }
-                }
-                for (const auto& lockTree : seqTree)
-                {
-                    const int pad = lockTree.getProperty ("pad", -1), stepIndex = lockTree.getProperty ("step", -1);
-                    if (! lockTree.hasType ("LOCK") || ! juce::isPositiveAndBelow (pad, numPads) || ! juce::isPositiveAndBelow (stepIndex, numSteps))
-                        continue;
-                    for (int l = 0; l < numStepLocks; ++l)
-                        if (lockTree.hasProperty (stepLockName ((StepLock) l)))
-                            pattern[(size_t) pad][(size_t) stepIndex].locks[(StepLock) l] = (float) (double) lockTree.getProperty (stepLockName ((StepLock) l));
-                }
-                sequencer.setPattern (pattern);
-                sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");
-                sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
-                setPatternDensity ((float) (double) seqTree.getProperty ("density", 0.5));
+                return juce::StringArray::fromTokens (seqTree.getProperty (name + n, "").toString(), false);
+            };
+            const auto velocities = numbers ("velocity"), chances = numbers ("chance"), ratchets = numbers ("ratchet");
+            for (int i = 0; i < numSteps; ++i)
+            {
+                auto& step = pattern[(size_t) pad][(size_t) i];
+                step.on = stepString[i] == '1';
+                if (i < velocities.size())
+                    step.velocity = velocities[i].getIntValue();
+                if (i < chances.size())
+                    step.chance = chances[i].getIntValue();
+                if (i < ratchets.size())
+                    step.ratchet = ratchets[i].getIntValue();
             }
-            
-            // A file still loading belongs to the session that is being replaced
-            analysisEngine.cancel();
-            _restoreSampleState (newState);
-            ++kitVersion;
         }
+        for (const auto& lockTree : seqTree)
+        {
+            const int pad = lockTree.getProperty ("pad", -1), stepIndex = lockTree.getProperty ("step", -1);
+            if (! lockTree.hasType ("LOCK") || ! juce::isPositiveAndBelow (pad, numPads) || ! juce::isPositiveAndBelow (stepIndex, numSteps))
+                continue;
+            for (int l = 0; l < numStepLocks; ++l)
+                if (lockTree.hasProperty (stepLockName ((StepLock) l)))
+                    pattern[(size_t) pad][(size_t) stepIndex].locks[(StepLock) l] = (float) (double) lockTree.getProperty (stepLockName ((StepLock) l));
+        }
+        sequencer.setPattern (pattern);
+        sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");
+        sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
+        setPatternDensity ((float) (double) seqTree.getProperty ("density", 0.5));
     }
+    
+    // A file still loading belongs to the session that is being replaced
+    analysisEngine.cancel();
+    _restoreSampleState (newState);
+    ++kitVersion;
+}
+
+juce::String GranularDrumsProcessor::saveKit (const juce::File& file)
+{
+    if (getSample() == nullptr)
+        return "There's no sound to save yet";
+
+    auto state = _createState();
+    state.removeProperty ("winWidth", nullptr);
+    state.removeProperty ("winHeight", nullptr);
+    state.getChildWithName ("SEQUENCER").removeProperty ("playState", nullptr);
+
+    juce::MemoryBlock data;
+    {
+        juce::MemoryOutputStream out (data, false);
+        state.writeToStream (out);
+    }
+
+    juce::MemoryBlock contents;
+    {
+        juce::MemoryOutputStream out (contents, false);
+        out.write (kitMagic, sizeof (kitMagic));
+        out.writeInt64 ((juce::int64) data.getSize());
+        out.writeInt64 (hashOf (data.getData(), data.getSize()));
+        out << data;
+    }
+    return file.replaceWithData (contents.getData(), contents.getSize()) ? juce::String() : "Can't write " + file.getFileName();
+}
+
+juce::String GranularDrumsProcessor::loadKit (const juce::File& file)
+{
+    const juce::String notAKit = file.getFileName() + " isn't a Granular Drums kit, or it's damaged";
+
+    juce::MemoryBlock contents;
+    if (! file.existsAsFile() || ! file.loadFileAsData (contents))
+        return "Can't read " + file.getFileName();
+
+    juce::MemoryInputStream in (contents, false);
+    char magic[sizeof (kitMagic)] = {};
+    if (in.read (magic, (int) sizeof (magic)) != (int) sizeof (magic) || std::memcmp (magic, kitMagic, sizeof (magic)) != 0)
+        return notAKit;
+    const auto size = in.readInt64();
+    const auto hash = in.readInt64();
+    const auto* data = static_cast<const char*> (contents.getData()) + in.getPosition();
+    if (size != in.getNumBytesRemaining() || hash != hashOf (data, (size_t) size))
+        return notAKit;
+
+    auto state = juce::ValueTree::readFromData (data, (size_t) size);
+    if (! state.hasType (apvts.state.getType()))
+        return notAKit;
+    if ((int) state.getProperty ("stateVersion", 1) > stateVersion)
+        return file.getFileName() + " was saved by a newer version of Granular Drums";
+
+    auto sampleTree = state.getChildWithName (juce::Identifier (sampleStateName));
+    SampleData audio;
+    if (! _restoreEmbeddedAudio (sampleTree, audio))
+        return notAKit;
+    sampleTree.removeProperty ("sourcePath", nullptr);
+
+    for (auto* property : { "winWidth", "winHeight" })
+        if (apvts.state.hasProperty (property))
+            state.setProperty (property, apvts.state.getProperty (property), nullptr);
+    state.getChildWithName ("SEQUENCER").setProperty ("playState", sequencerPlaying ? "1" : "0", nullptr);
+
+    _rememberPattern();
+    _applyState (state);
+    return {};
+}
+
+void GranularDrumsProcessor::showError (const juce::String& error)
+{
+    const juce::ScopedLock lock (kitLock);
+    loadError = error;
+    ++kitVersion;
 }
 
 void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const

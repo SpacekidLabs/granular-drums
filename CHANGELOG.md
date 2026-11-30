@@ -22,3 +22,4 @@
 - A step can lock the pad's pitch, grain size, spray, density or reverse for its hit. Locked steps show a dot.
 - RANDOMIZE PATTERN plays each role as that role, with a density; BACK returns the earlier pattern, also after CLEAR.
 - Drag the pattern out as MIDI, and the kit as WAVs (32-bit float, whole tails, before the Mackity section). Steps with a chance under 50% and step locks aren't in the MIDI.
+- SAVE KIT and LOAD KIT: a kit is one `.gdkit` file with its sound, settings and pattern, which can also be dropped on the window. A damaged file says so and leaves the kit alone.

@@ -39,6 +39,12 @@ public:
     void startAnalysis (const juce::File& file);
     void triggerPad (int padIndex);
 
+    // A kit is one file with its sound, settings and pattern. Both return an error, or nothing.
+    juce::String saveKit (const juce::File& file);
+    juce::String loadKit (const juce::File& file);
+    static constexpr auto kitExtension = ".gdkit";
+    void showError (const juce::String& error);
+
     // Copies, safe on any thread but the audio thread
     SampleData::Ptr getSample() const;
     RegionMarker getPadRegion (int padIndex) const; // zero length if the pad is empty
@@ -86,14 +92,16 @@ public:
     juce::File exportMidi (const juce::File& folder) const;
     juce::Array<juce::File> exportWavs (const juce::File& folder) const;
 
+    void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
+
 private:
     void handleAsyncUpdate() override;
     void _rememberPattern();
+    juce::ValueTree _createState();
+    void _applyState (juce::ValueTree newState);
     void _setNoSample();
     void _clearPads();
     void _assignSliceToPad (int padIndex);
-    void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
-
     int _createPadSoundSeed();
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
@@ -124,6 +132,7 @@ private:
     };
     PadSlot padSlots[numPads];
     juce::String loadError;
+    juce::Random random;
     std::atomic<int> kitVersion { 0 };
 
     // Sequencer state and tracking
@@ -132,7 +141,6 @@ private:
     std::atomic<float> patternDensity { 0.5f };
     std::atomic<bool> sequencerPlaying { false };
     std::atomic<double> sequencerBpm { 120.0 };
-    juce::Random random;
 
     std::atomic<bool> isSyncedToHostCached { false };
     std::atomic<bool> hostPlayingCached { false };

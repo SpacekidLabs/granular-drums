@@ -42,6 +42,11 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     addAndMakeVisible (engineTabButton);
     engineTabButton.onClick = [this] { setTabActive (Tab::engine); };
 
+    saveKitButton.onClick = [this] { chooseKit (true); };
+    loadKitButton.onClick = [this] { chooseKit (false); };
+    addAndMakeVisible (saveKitButton);
+    addAndMakeVisible (loadKitButton);
+
     globalRandomButton.setButtonText ("GLOBAL RANDOMIZE");
     globalRandomButton.setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FFFF9F1C"));
     globalRandomButton.setColour (juce::TextButton::textColourOffId, juce::Colour::fromString ("#FF0C0C0C"));
@@ -165,6 +170,44 @@ GranularDrumsEditor::~GranularDrumsEditor()
     setLookAndFeel (nullptr);
 }
 
+void GranularDrumsEditor::loadKit (const juce::File& file)
+{
+    const auto error = audioProcessor.loadKit (file);
+    if (error.isNotEmpty())
+    {
+        setTabActive (Tab::sampler);
+        audioProcessor.showError (error);
+    }
+}
+
+void GranularDrumsEditor::chooseKit (bool save)
+{
+    const juce::String pattern = juce::String ("*") + GranularDrumsProcessor::kitExtension;
+    const auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    kitChooser = std::make_unique<juce::FileChooser> (save ? "Save kit" : "Load kit", save ? folder.getChildFile ("Kit" + juce::String (GranularDrumsProcessor::kitExtension)) : folder, pattern);
+
+    using Browser = juce::FileBrowserComponent;
+    const int flags = save ? Browser::saveMode | Browser::canSelectFiles | Browser::warnAboutOverwriting
+                           : Browser::openMode | Browser::canSelectFiles;
+    kitChooser->launchAsync (flags, [safe = juce::Component::SafePointer<GranularDrumsEditor> (this), save] (const juce::FileChooser& chooser)
+    {
+        const auto file = chooser.getResult();
+        if (safe == nullptr || file == juce::File())
+            return;
+        if (! save)
+        {
+            safe->loadKit (file);
+            return;
+        }
+        const auto error = safe->audioProcessor.saveKit (file.hasFileExtension (GranularDrumsProcessor::kitExtension) ? file : juce::File (file.getFullPathName() + GranularDrumsProcessor::kitExtension));
+        if (error.isNotEmpty())
+        {
+            safe->setTabActive (Tab::sampler);
+            safe->audioProcessor.showError (error);
+        }
+    });
+}
+
 void GranularDrumsEditor::timerCallback()
 {
     waveformDisplay.setAnalysisState (audioProcessor.isAnalyzing(), audioProcessor.getAnalysisProgress());
@@ -283,6 +326,12 @@ void GranularDrumsEditor::resized()
     
     auto r3 = headerBounds.removeFromRight (tabW).removeFromTop (tabH);
     samplerTabButton.setBounds (r3.translated (0, (headerH - tabH) / 2));
+
+    headerBounds.removeFromRight (gap * 3);
+    auto kitRow = headerBounds.withHeight (tabH).translated (0, (headerH - tabH) / 2);
+    loadKitButton.setBounds (kitRow.removeFromRight (tabW));
+    kitRow.removeFromRight (gap);
+    saveKitButton.setBounds (kitRow.removeFromRight (tabW));
 
     // Handle visible layouts depending on active tab
     if (activeTab == Tab::sequencer)
@@ -464,12 +513,17 @@ void GranularDrumsEditor::updateWaveforms()
 
 bool GranularDrumsEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return waveformDisplay.isInterestedInFileDrag (files);
+    return (files.size() == 1 && files[0].endsWithIgnoreCase (GranularDrumsProcessor::kitExtension)) || waveformDisplay.isInterestedInFileDrag (files);
 }
 
 void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int x, int y)
 {
     // Convert coordinates to waveformDisplay's local space
+    if (files.size() == 1 && files[0].endsWithIgnoreCase (GranularDrumsProcessor::kitExtension))
+    {
+        loadKit (juce::File (files[0]));
+        return;
+    }
     auto localPt = waveformDisplay.getLocalPoint (this, juce::Point<int> (x, y));
     waveformDisplay.fileDragEnter (files, localPt.x, localPt.y);
 }
@@ -481,6 +535,11 @@ void GranularDrumsEditor::fileDragExit (const juce::StringArray& files)
 
 void GranularDrumsEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
+    if (files.size() == 1 && files[0].endsWithIgnoreCase (GranularDrumsProcessor::kitExtension))
+    {
+        loadKit (juce::File (files[0]));
+        return;
+    }
     auto localPt = waveformDisplay.getLocalPoint (this, juce::Point<int> (x, y));
     waveformDisplay.filesDropped (files, localPt.x, localPt.y);
 }
