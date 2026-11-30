@@ -390,3 +390,81 @@ public:
 };
 
 static EnvelopeTests envelopeTests;
+
+class MixTests : public juce::UnitTest
+{
+public:
+    MixTests() : UnitTest ("Level, pan and choke") {}
+
+    void runTest() override
+    {
+        beginTest ("Level and pan");
+        {
+            Rig rig;
+            expect (rig.load (noise (3.0, 48000.0), 48000.0));
+            rig.set ("variation", 0.0f);
+            auto levels = [&rig] (int pad)
+            {
+                const auto out = rig.render (24000, { Rig::on (pad) });
+                return std::pair<float, float> (db (rms (out, 0, 12000, 0)), db (rms (out, 0, 12000, 1)));
+            };
+            const auto [l, r] = levels (4);
+            expectWithinAbsoluteError (l, r, 0.01f);
+
+            rig.set ("level4", -12.0f);
+            expectWithinAbsoluteError (levels (4).first, l - 12.0f, 0.05f);
+            rig.set ("level4", 0.0f);
+            rig.set ("pan4", -1.0f);
+            expect (levels (4).second < -100.0f);
+            expectWithinAbsoluteError (levels (4).first, l + 3.01f, 0.05f);
+            rig.set ("pan4", 0.5f);
+            expect (levels (4).second > levels (4).first + 5.0f);
+            rig.set ("level4", -60.0f);
+            expect (levels (4).second < -100.0f);
+        }
+
+        beginTest ("A choked sound fades quickly, without a click");
+        {
+            Rig rig;
+            expect (rig.load (sine (6000.0, 3.0, 48000.0), 48000.0));
+            rig.set ("variation", 0.0f);
+            rig.set ("level9", -60.0f); // the choking hit is silent, so only the choked one is heard
+            rig.set ("decay11", 0.5f);
+            rig.set ("pitch11", -10.0f);
+            rig.set ("directToGrains", 0.0f);
+            const auto open = rig.render (24000, { Rig::on (11) });
+            const auto choked = rig.render (24000, { Rig::on (11), Rig::on (9, 3000) });
+            const int end = 3000 + juce::roundToInt (48000 * PadVoice::fadeOutSeconds) + 2;
+            expect (rms (open, end, 1000) > 0.001f);
+            expect (choked.getMagnitude (end, 20000 - end) < 1.0e-6f);
+            expect (maxStep (choked, 2990, end) <= maxStep (open, 1000, 3000) * 1.1f);
+
+            rig.set ("choke9", 2.0f);
+            expect (rig.render (24000, { Rig::on (11), Rig::on (9, 3000) }).getMagnitude (end, 1000) > 0.001f, "different groups");
+            rig.set ("choke9", 0.0f);
+            rig.set ("choke11", 0.0f);
+            expect (rig.render (24000, { Rig::on (11), Rig::on (9, 3000) }).getMagnitude (end, 1000) > 0.001f, "no group");
+        }
+
+        beginTest ("They can be automated and are saved");
+        {
+            Rig rig;
+            expect (rig.load (noise (1.0, 48000.0), 48000.0));
+            const std::pair<const char*, float> values[] = { { "level3", -7.5f }, { "pan3", 0.4f }, { "choke3", 3.0f } };
+            for (auto& [id, value] : values)
+            {
+                expect (rig.proc.getAPVTS().getParameter (id)->isAutomatable());
+                rig.set (id, value);
+            }
+            juce::MemoryBlock state;
+            rig.proc.getStateInformation (state);
+            Rig other;
+            other.proc.setStateInformation (state.getData(), (int) state.getSize());
+            for (auto& [id, value] : values)
+                expectWithinAbsoluteError (other.get (id), value, 0.01f);
+            expectEquals (other.get ("choke8"), 1.0f);
+        }
+    }
+};
+
+static MixTests mixTests;

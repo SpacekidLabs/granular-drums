@@ -65,12 +65,13 @@ void migrateState (juce::ValueTree& state)
     if (getParam (state, "distortionEnable", 1.0f) < 0.5f)
         setParam (state, "distortionOutput", 1.0f);
 
-    // The attack was fixed, and there was no hold and no body
+    // The attack was fixed, and there was no hold, no body and no choke groups
     for (int i = 0; i < numPads; ++i)
     {
         setParam (state, "attack" + juce::String (i), 1.5f);
         setParam (state, "hold" + juce::String (i), 0.0f);
         setParam (state, "body" + juce::String (i), 0.0f);
+        setParam (state, "choke" + juce::String (i), 0.0f);
     }
 
     // The four jitters became Variation, where 0.5 is what their defaults were
@@ -675,6 +676,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("hold", "Hold", { 0.0f, 500.0f, 0.1f, 0.35f }, shape.holdMs);
         addFloat ("decay", "Decay", { 0.01f, 3.0f, 0.01f, 0.4f }, shape.decay);
         addFloat ("body", "Body", { 0.0f, 1.0f, 0.01f }, shape.body);
+        addFloat ("level", "Level", { silentLevelDb, 6.0f, 0.1f, 3.0f }, 0.0f);
+        addFloat ("pan", "Pan", { -1.0f, 1.0f, 0.01f }, 0.0f);
+
+        // The hats choke each other
+        juce::StringArray groups { "Off" };
+        for (int g = 1; g <= numChokeGroups; ++g)
+            groups.add (juce::String (g));
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("choke" + n, 1),
+                                                                        "Pad " + juce::String (i + 1) + " Choke Group", groups,
+                                                                        shape.role == PadRole::hat ? 1 : 0));
 
         params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("mono" + n, 1),
                                                                       "Pad " + juce::String (i + 1) + " Mono", false));

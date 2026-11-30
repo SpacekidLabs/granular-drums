@@ -117,8 +117,9 @@ void PadEngine::trigger (const PadEvent& e, const KitSettings& kit)
     if (sound == nullptr || sound->audio.getNumSamples() < 2)
         return;
 
+    const int choke = kit[(size_t) e.pad].choke;
     for (auto& v : voices)
-        if (v.isActive() && v.getPad() == e.pad)
+        if (v.isActive() && (v.getPad() == e.pad || (choke > 0 && kit[(size_t) v.getPad()].choke == choke)))
             v.fadeOut();
 
     const auto hitSeed = (juce::uint32) sound->seed * 2654435761u + (++hitCount[(size_t) e.pad]) * 40503u;

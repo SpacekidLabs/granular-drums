@@ -5,6 +5,8 @@
 
 constexpr int numPads = 16;
 constexpr int firstPadNote = 36;
+constexpr float silentLevelDb = -60.0f;
+constexpr int numChokeGroups = 4;
 
 // Everything a voice reads while it plays, copied from the parameters once per block
 struct PadSettings
@@ -15,6 +17,9 @@ struct PadSettings
     float decay = 0.3f;
     bool mono = false;
     float body = 0.0f;
+    float level = 1.0f; // gain
+    float pan = 0.0f;   // -1 to 1
+    int choke = 0;      // 0: none
     float grainSizeMs = 30.0f;
     float grainSprayMs = 10.0f;
     float filterRes = 0.707f;
@@ -43,6 +48,9 @@ private:
         std::atomic<float>* decay = nullptr;
         std::atomic<float>* mono = nullptr;
         std::atomic<float>* body = nullptr;
+        std::atomic<float>* level = nullptr;
+        std::atomic<float>* pan = nullptr;
+        std::atomic<float>* choke = nullptr;
     };
 
     std::array<PadParams, numPads> pads;

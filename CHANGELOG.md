@@ -14,3 +14,4 @@
 - Attack and hold per pad, next to the decay. They are in the Engine tab, which now shows the selected pad. Sessions saved before get the old attack and no hold; their decays are shaped a little differently.
 - A tuned sine (Body) under kicks and toms, available on every pad. Sessions saved before have none.
 - Soft hits are darker, on every role.
+- Level, pan and choke group per pad. The hats choke each other by default (not in sessions saved before).
