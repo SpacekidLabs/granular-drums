@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "DSP/AnalysisEngine.h"
 #include "DSP/PadEngine.h"
-#include "DSP/StepSequencer.h"
+#include "DSP/PatternTools.h"
 #include "DSP/MackityProcessor.h"
 
 class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -72,29 +72,23 @@ public:
     bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
     double getHostBpm() const { return hostBPMCached.load(); }
     
-    void clearPattern() { sequencer.setPattern ({}); }
-    
-    void randomizePattern()
-    {
-        auto& r = juce::Random::getSystemRandom();
-        for (int p = 0; p < 16; ++p)
-        {
-            double prob = 0.15;
-            if (p < 4) prob = 0.3;      // Kicks
-            else if (p < 8) prob = 0.2; // Snares
-            else if (p < 12) prob = 0.5;// Hats
-            
-            for (int s = 0; s < 16; ++s)
-            {
-                if (p < 4 && s % 4 == 0) sequencer.setStep (p, s, { (r.nextDouble() < 0.6) });
-                else if (p >= 4 && p < 8 && s % 8 == 4) sequencer.setStep (p, s, { (r.nextDouble() < 0.7) });
-                else sequencer.setStep (p, s, { (r.nextDouble() < prob) });
-            }
-        }
-    }
+    void clearPattern();
+    void randomizePattern();
+    bool canGoBack() const { return ! patternHistory.empty(); }
+    void previousPattern(); // undoes the last clear or randomise
+    float getPatternDensity() const { return patternDensity; }
+    void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); }
+
+    // One pad's hit at full velocity with its whole tail, as it plays before the master section
+    juce::AudioBuffer<float> renderPad (int padIndex) const;
+
+    // Written into a folder, for dragging out
+    juce::File exportMidi (const juce::File& folder) const;
+    juce::Array<juce::File> exportWavs (const juce::File& folder) const;
 
 private:
     void handleAsyncUpdate() override;
+    void _rememberPattern();
     void _setNoSample();
     void _clearPads();
     void _assignSliceToPad (int padIndex);
@@ -132,6 +126,8 @@ private:
 
     // Sequencer state and tracking
     StepSequencer sequencer;
+    std::vector<Pattern> patternHistory;
+    std::atomic<float> patternDensity { 0.5f };
     std::atomic<bool> sequencerPlaying { false };
     std::atomic<double> sequencerBpm { 120.0 };
 

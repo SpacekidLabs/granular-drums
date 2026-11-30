@@ -43,6 +43,41 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         repaint();
     };
 
+    densitySlider.setSliderStyle (juce::Slider::LinearBar);
+    densitySlider.setRange (0.0, 1.0, 0.01);
+    densitySlider.setTextValueSuffix ({});
+    densitySlider.textFromValueFunction = [] (double v) { return "DENSITY " + juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+    densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
+    densitySlider.updateText();
+    densitySlider.setColour (juce::Slider::trackColourId, juce::Colour::fromString ("#FF6A5A3C"));
+    densitySlider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFEFEBE0"));
+    densitySlider.onValueChange = [this] { processor.setPatternDensity ((float) densitySlider.getValue()); };
+    addAndMakeVisible (densitySlider);
+
+    backButton.onClick = [this] { processor.previousPattern(); updateLockControls(); };
+    addAndMakeVisible (backButton);
+
+    // A new folder each time: the host may go on using the files of an earlier drag
+    auto folder = []
+    {
+        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Granular Drums export")
+                   .getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), {});
+    };
+    dragMidiButton.makeFiles = [this, folder]
+    {
+        const auto file = processor.exportMidi (folder());
+        return file == juce::File() ? juce::StringArray() : juce::StringArray (file.getFullPathName());
+    };
+    dragWavsButton.makeFiles = [this, folder]
+    {
+        juce::StringArray paths;
+        for (const auto& file : processor.exportWavs (folder()))
+            paths.add (file.getFullPathName());
+        return paths;
+    };
+    addAndMakeVisible (dragMidiButton);
+    addAndMakeVisible (dragWavsButton);
+
     // Clear Pattern Button setup
     clearButton.setButtonText ("CLEAR");
     clearButton.setColour (juce::TextButton::buttonColourId, juce::Colour::fromString ("#FF252525"));
@@ -129,6 +164,10 @@ void SequencerGridComponent::timerCallback()
     syncLabel.setColour (juce::Label::textColourId, juce::Colour::fromString (isSynced ? "#FF7C9482" : "#FFA0A0A0"));
     bpmSlider.setEnabled (! isSynced);
     playButton.setToggleState (processor.isSequencerPlaying(), juce::dontSendNotification);
+    backButton.setEnabled (processor.canGoBack());
+    backButton.setAlpha (processor.canGoBack() ? 1.0f : 0.4f);
+    if (! densitySlider.isMouseButtonDown())
+        densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
 
     repaint();
 }
@@ -215,11 +254,20 @@ void SequencerGridComponent::resized()
     randomizeButton.setBounds (topBar.removeFromLeft (juce::roundToInt (140.0f * scale)).reduced (0, juce::roundToInt (2.0f * scale)));
     topBar.removeFromLeft (gap);
 
+    densitySlider.setBounds (topBar.removeFromLeft (juce::roundToInt (120.0f * scale)).reduced (0, juce::roundToInt (4.0f * scale)));
+    topBar.removeFromLeft (gap);
+
+    backButton.setBounds (topBar.removeFromLeft (juce::roundToInt (60.0f * scale)).reduced (0, juce::roundToInt (2.0f * scale)));
+    topBar.removeFromLeft (gap);
+
     clearButton.setBounds (topBar.removeFromLeft (btnW).reduced (0, juce::roundToInt (2.0f * scale)));
 
     syncLabel.setBounds (topBar.removeFromRight (juce::roundToInt (120.0f * scale)).reduced (0, juce::roundToInt (4.0f * scale)));
 
     auto modeBar = bounds.removeFromTop (juce::roundToInt (28.0f * scale)).withTrimmedTop (juce::roundToInt (4.0f * scale));
+    dragWavsButton.setBounds (modeBar.removeFromRight (juce::roundToInt (120.0f * scale)));
+    modeBar.removeFromRight (juce::roundToInt (4.0f * scale));
+    dragMidiButton.setBounds (modeBar.removeFromRight (juce::roundToInt (90.0f * scale)));
     for (auto* button : modeButtons)
     {
         button->setBounds (modeBar.removeFromLeft (juce::roundToInt (84.0f * scale)));

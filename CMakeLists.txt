@@ -65,6 +65,8 @@ target_sources(GranularDrums
         Source/DSP/PadSound.h
         Source/DSP/PadVoice.cpp
         Source/DSP/PadVoice.h
+        Source/DSP/PatternTools.cpp
+        Source/DSP/PatternTools.h
         Source/DSP/StepSequencer.cpp
         Source/DSP/StepSequencer.h
         Source/DSP/RegionAnalysisEngine.cpp
@@ -78,6 +80,7 @@ target_sources(GranularDrums
         Source/UI/SequencerGridComponent.cpp
         Source/UI/SequencerGridComponent.h
         Source/UI/Knob.h
+        Source/UI/FileDragButton.h
 )
 
 # Compile options

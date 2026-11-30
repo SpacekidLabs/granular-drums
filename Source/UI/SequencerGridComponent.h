@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
+#include "FileDragButton.h"
 
 class SequencerGridComponent : public juce::Component, public juce::Timer
 {
@@ -35,6 +36,10 @@ private:
     juce::TextButton clearButton;
     juce::TextButton randomizeButton;
     juce::Label syncLabel;
+    juce::TextButton backButton { "BACK" };
+    juce::Slider densitySlider;
+    FileDragButton dragMidiButton { "DRAG MIDI" };
+    FileDragButton dragWavsButton { "DRAG KIT WAVS" };
 
     juce::OwnedArray<juce::TextButton> modeButtons;
     EditMode editMode = EditMode::steps;

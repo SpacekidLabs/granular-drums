@@ -486,6 +486,7 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
+    seqTree.setProperty ("density", patternDensity.load(), nullptr);
     
     state.setProperty ("stateVersion", stateVersion, nullptr);
     state.addChild (seqTree, -1, nullptr);
@@ -543,6 +544,7 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
                 sequencer.setPattern (pattern);
                 sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");
                 sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
+                setPatternDensity ((float) (double) seqTree.getProperty ("density", 0.5));
             }
             
             // A file still loading belongs to the session that is being replaced
@@ -916,6 +918,97 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
                 param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (roleShape (i).decay));
 
     ++kitVersion;
+}
+
+void GranularDrumsProcessor::_rememberPattern()
+{
+    patternHistory.push_back (sequencer.getPattern());
+    if (patternHistory.size() > 64)
+        patternHistory.erase (patternHistory.begin());
+}
+
+void GranularDrumsProcessor::clearPattern()
+{
+    _rememberPattern();
+    sequencer.setPattern ({});
+}
+
+void GranularDrumsProcessor::randomizePattern()
+{
+    _rememberPattern();
+    sequencer.setPattern (PatternTools::randomPattern (patternDensity, juce::Random::getSystemRandom()));
+}
+
+void GranularDrumsProcessor::previousPattern()
+{
+    if (patternHistory.empty())
+        return;
+    sequencer.setPattern (patternHistory.back());
+    patternHistory.pop_back();
+}
+
+juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex) const
+{
+    const auto sound = padEngine.getPadSound (padIndex);
+    if (sound == nullptr || sound->audio.getNumSamples() < 2)
+        return {};
+
+    const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+    const auto kit = kitSettings.read();
+    const auto& s = kit[(size_t) padIndex];
+
+    auto engine = std::make_unique<PadEngine>();
+    engine->prepare (rate);
+    engine->setPadSound (padIndex, sound);
+    PadEventList events;
+    events.add ({ 0, padIndex, 1.0f, {} });
+
+    juce::AudioBuffer<float> audio (2, juce::roundToInt (rate * (0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02)));
+    audio.clear();
+    engine->process (audio, events, kit);
+
+    int length = audio.getNumSamples();
+    while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
+        --length;
+    audio.setSize (2, length, true);
+    return audio;
+}
+
+juce::File GranularDrumsProcessor::exportMidi (const juce::File& folder) const
+{
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("Granular Drums pattern.mid");
+    file.deleteFile();
+    juce::FileOutputStream stream (file);
+    const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
+    return stream.openedOk() && PatternTools::toMidi (getPattern(), bpm).writeTo (stream, 0) ? file : juce::File();
+}
+
+juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& folder) const
+{
+    folder.createDirectory();
+    juce::Array<juce::File> files;
+    juce::WavAudioFormat wav;
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        const auto audio = renderPad (pad);
+        if (audio.getNumSamples() == 0)
+            continue;
+
+        // 32-bit float, so nothing clips
+        const auto file = folder.getChildFile (juce::String (pad + 1).paddedLeft ('0', 2) + " " + roleName (pad) + ".wav");
+        file.deleteFile();
+        auto stream = std::make_unique<juce::FileOutputStream> (file);
+        if (! stream->openedOk())
+            continue;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), getSampleRate() > 0.0 ? getSampleRate() : 44100.0, 2, 32, {}, 0));
+        if (writer == nullptr)
+            continue;
+        stream.release();
+        if (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
+            files.add (file);
+    }
+    return files;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

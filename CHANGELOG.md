@@ -20,3 +20,5 @@
 - Velocity, chance and ratchets per step. Pick what the mouse edits above the grid: drag up and down for the value, sideways to take other steps along, with Shift for the whole row.
 - The sequencer has its own Play button and follows the host only while it's on. A new instance starts with it off; saved sessions open with it on, as they played before.
 - A step can lock the pad's pitch, grain size, spray, density or reverse for its hit. Locked steps show a dot.
+- RANDOMIZE PATTERN plays each role as that role, with a density; BACK returns the earlier pattern, also after CLEAR.
+- Drag the pattern out as MIDI, and the kit as WAVs (32-bit float, whole tails, before the Mackity section). Steps with a chance under 50% and step locks aren't in the MIDI.
