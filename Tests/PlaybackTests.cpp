@@ -90,3 +90,64 @@ public:
 };
 
 static HitTests hitTests;
+
+class RateTests : public juce::UnitTest
+{
+public:
+    RateTests() : UnitTest ("File and host rate") {}
+
+    static Buffer play (double fileRate, double hostRate, float decay)
+    {
+        auto file = sine (440.0, 1.0, fileRate);
+        Rig rig (hostRate, 512);
+        PadEngine engine;
+        engine.prepare (hostRate);
+        engine.setPadSound (0, new PadSound (file, fileRate, 0, juce::roundToInt (fileRate * 0.5), 1234, "motion"));
+        PadEventList events;
+        events.add ({ 0, 0, 0.7f });
+        KitSettings kit;
+        kit[0].pitchSweepDepth = kit[0].drift = kit[0].grainPitchJitter = kit[0].panJitter = 0.0f;
+        kit[0].decay = decay;
+        Buffer out (2, juce::roundToInt (hostRate));
+        out.clear();
+        engine.process (out, events, kit);
+        return out;
+    }
+
+    void runTest() override
+    {
+        beginTest ("Same pitch and length whatever the file's and the host's rate");
+        double reference = 0.0, referenceLength = 0.0;
+        for (double host : { 48000.0, 44100.0, 96000.0 })
+            for (double file : { 44100.0, 48000.0, 96000.0 })
+            {
+                auto out = play (file, host, 0.6f);
+                const double f = Spectrum (out, juce::roundToInt (host * 0.06), host > 90000.0 ? 14 : 13, host).peakFrequency();
+                int last = out.getNumSamples();
+                while (last > 0 && std::abs (out.getSample (0, last - 1)) < 1.0e-4f)
+                    --last;
+                const double length = last / host;
+                if (reference == 0.0)
+                {
+                    reference = f;
+                    referenceLength = length;
+                }
+                const double semitones = std::log2 (f / reference) * 12.0;
+                logMessage (juce::String (file) + " Hz file in a " + juce::String (host) + " Hz host: " + juce::String (semitones, 3)
+                            + " semitones off, sounds for " + juce::String (length, 3) + " s");
+                expect (std::abs (semitones) < 0.1);
+                expect (std::abs (length - referenceLength) < 0.03);
+            }
+
+        beginTest ("Slices are the same length in seconds");
+        for (double file : { 44100.0, 48000.0, 96000.0 })
+        {
+            Rig rig (48000.0, 512);
+            expect (rig.load (noise (3.0, file), file));
+            for (int p = 0; p < 16; ++p)
+                expectWithinAbsoluteError (rig.proc.getPadEngine().getPadSound (p)->audio.getNumSamples() / file, 0.5, 0.001);
+        }
+    }
+};
+
+static RateTests rateTests;

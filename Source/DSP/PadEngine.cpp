@@ -18,7 +18,7 @@ namespace
 // A pad that was cleared still has to be handed over, so it gets an empty sound
 PadSound::Ptr makeEmptySound()
 {
-    return new PadSound (juce::AudioBuffer<float>(), 0, 0, 1, {});
+    return new PadSound (juce::AudioBuffer<float>(), 44100.0, 0, 0, 1, {});
 }
 }
 

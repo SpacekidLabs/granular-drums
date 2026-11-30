@@ -48,6 +48,7 @@ public:
     void randomizePad (int padIndex);
     bool isPadPlaying (int padIndex) const { return padEngine.isPadPlaying (padIndex); }
 
+    const PadEngine& getPadEngine() const { return padEngine; }
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     
     bool isAnalyzing() const { return analysisEngine.isAnalyzing(); }

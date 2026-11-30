@@ -136,14 +136,14 @@ void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
         juce::String category = activeMarkers[(size_t)mIdx].category;
         
         // Ensure we don't grab the entire rest of the file - cap slice length to 0.5s max
-        int maxSliceLength = (int)(getSampleRate() * 0.5);
+        int maxSliceLength = (int)(currentSampleRate * 0.5);
         if (maxSliceLength <= 0) maxSliceLength = 22050;
         
         if (numSamples > maxSliceLength)
             numSamples = maxSliceLength;
             
         if (numSamples > 0)
-            padEngine.setPadSound (padIndex, new PadSound (currentBuffer, startSample, numSamples, padSoundSeeds[padIndex], category));
+            padEngine.setPadSound (padIndex, new PadSound (currentBuffer, currentSampleRate, startSample, numSamples, padSoundSeeds[padIndex], category));
     }
 }
 

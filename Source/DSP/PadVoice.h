@@ -69,6 +69,7 @@ private:
     float lastLeft = 0.0f, lastRight = 0.0f;
 
     double sampleRate = 44100.0;
+    double sourceStep = 1.0; // source samples per output sample, unpitched
     int phase = 0;
     int ampLength = 0;
     double startPitch = 0.0;

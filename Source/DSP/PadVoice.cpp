@@ -28,6 +28,7 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
 
     random.seed (hitSeed);
     sampleRate = newSampleRate;
+    sourceStep = sound->sampleRate / sampleRate;
     fading = false;
     fadeGain = 1.0f;
     phase = 0;
@@ -76,34 +77,24 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
         g.active = true;
         const double progress = ampLength > 0 ? juce::jmin (1.0, (double) phase / ampLength) : 0.0;
 
-        const double jitterSamples = juce::jmin (sampleRate * s.grainSprayMs * 0.001, sourceLength * 0.25);
+        const double jitterSamples = juce::jmin (sound->sampleRate * s.grainSprayMs * 0.001, sourceLength * 0.25);
         const double offset = random.nextBipolar() * jitterSamples;
 
+        const double pitchJitter = random.nextBipolar() * s.grainPitchJitter * (1.0 + progress * 2.0);
+        const double step = rate * (1.0 + 0.02 * random.nextBipolar()) * std::pow (2.0, pitchJitter / 12.0);
+
+        // The grain's length in the output, kept to what the source can feed at this rate
         double grainSamples = sampleRate * s.grainSizeMs * 0.001
                               * juce::jmax (0.01, 1.0 + s.grainSizeJitter * random.nextBipolar());
-        const double minGrainSamples = juce::jmax (4.0, juce::jmin (sampleRate * 0.002, sourceLength * 0.9));
-        grainSamples = juce::jmax (minGrainSamples, juce::jmin (grainSamples, sourceLength * 0.5));
+        grainSamples = juce::jmax (grainSamples, sampleRate * 0.002);
+        grainSamples = juce::jmax (4.0, juce::jmin (grainSamples, sourceLength * 0.5 / step));
         g.windowInc = 1.0 / grainSamples;
 
-        const double rateJitter = 1.0 + 0.02 * random.nextBipolar();
+        const double span = grainSamples * step;
+        const double start = juce::jlimit (0.0, juce::jmax (0.0, sourceLength - span - 1.0), startPos + offset);
         const bool reversed = random.next() < s.reverse * (0.5 + progress * 0.5);
-
-        if (reversed)
-        {
-            g.rate = -rate * rateJitter;
-            g.position = startPos + offset + grainSamples;
-            if (g.position >= sourceLength)
-                g.position = sourceLength - 1.0;
-            if (g.position < grainSamples)
-                g.position = grainSamples;
-        }
-        else
-        {
-            g.rate = rate * rateJitter;
-            g.position = juce::jlimit (0.0, juce::jmax (0.0, sourceLength - grainSamples - 1.0), startPos + offset);
-        }
-
-        g.rate *= std::pow (2.0, random.nextBipolar() * s.grainPitchJitter * (1.0 + progress * 2.0) / 12.0);
+        g.rate = reversed ? -step : step;
+        g.position = reversed ? juce::jmin (start + span, sourceLength - 1.0) : start;
 
         g.windowPhase = 0.0;
         g.amp = 1.0f + 0.1f * random.nextBipolar();
@@ -144,7 +135,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const double layerDetuneMult = std::pow (2.0, s.layerDetune / 12.0);
     const int transientStartFade = (int) (sampleRate * 0.008);
     const int transientEndFade = (int) (sampleRate * 0.020);
-    const double maxPlayhead = juce::jmax (0.0, sourceLength - sampleRate * 0.060);
+    const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
     const float directWeight = (1.0f - s.layerBalance) * 2.0f;
     const float granularWeight = s.layerBalance * 2.0f;
 
@@ -172,7 +163,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
 
         const double filterCurve = curve (filterLength, 3.0);
         const double pitchSemitones = sound->pitchOffset + s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
-        const double pitch = std::pow (2.0, pitchSemitones / 12.0);
+        const double pitch = sourceStep * std::pow (2.0, pitchSemitones / 12.0);
         const double density = 5.0 + curve (densityLength, 4.0) * 145.0;
 
         const double cutoff = sound->noisy ? 200.0 + filterCurve * 5800.0 : 1200.0 + filterCurve * 18800.0;
@@ -283,7 +274,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         if (right != nullptr)
             right[i] += lastRight;
 
-        mainPlayhead += 1.0;
+        mainPlayhead += sourceStep;
         ++phase;
     }
 }

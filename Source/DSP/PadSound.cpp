@@ -1,7 +1,7 @@
 #include "PadSound.h"
 
-PadSound::PadSound (const juce::AudioBuffer<float>& source, int startSample, int numSamples, int seedToUse, const juce::String& category)
-    : seed (seedToUse != 0 ? seedToUse : 1), noisy (category == "noise")
+PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRate, int startSample, int numSamples, int seedToUse, const juce::String& category)
+    : sampleRate (fileSampleRate > 0.0 ? fileSampleRate : 44100.0), seed (seedToUse != 0 ? seedToUse : 1), noisy (category == "noise")
 {
     startSample = juce::jlimit (0, source.getNumSamples(), startSample);
     numSamples = juce::jlimit (0, source.getNumSamples() - startSample, numSamples);
@@ -19,8 +19,8 @@ PadSound::PadSound (const juce::AudioBuffer<float>& source, int startSample, int
     // Peak near 0.8, with the boost capped
     gain = juce::jmin (10.0f, 0.8f / peak);
 
-    const int fadeIn = juce::jmin (88, numSamples / 10);
-    const int fadeOut = juce::jmin (660, numSamples / 5);
+    const int fadeIn = juce::jmin (juce::roundToInt (sampleRate * 0.002), numSamples / 10);
+    const int fadeOut = juce::jmin (juce::roundToInt (sampleRate * 0.015), numSamples / 5);
     audio.applyGainRamp (0, fadeIn, 0.0f, 1.0f);
     audio.applyGainRamp (numSamples - fadeOut, fadeOut, 1.0f, 0.0f);
 
