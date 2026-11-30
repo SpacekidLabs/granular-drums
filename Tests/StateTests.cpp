@@ -41,6 +41,7 @@ public:
             expectWithinAbsoluteError (rig.get ("directToGrains"), 0.7f, 0.01f);
             for (auto* n : { "0", "7", "15" })
             {
+                expectWithinAbsoluteError (rig.get (juce::String ("resonance") + n), 1.5f, 0.01f);
                 expectWithinAbsoluteError (rig.get (juce::String ("grainSize") + n), 42.0f, 0.1f);
                 expectWithinAbsoluteError (rig.get (juce::String ("grainSpray") + n), 20.0f, 0.1f);
                 expectWithinAbsoluteError (rig.get (juce::String ("grainReverse") + n), 0.3f, 0.01f);

@@ -60,7 +60,6 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
 
     addEngineKnob ("variation", "VARIATION", "");
     addEngineKnob ("directToGrains", "DIRECT / GRAINS", "");
-    addEngineKnob ("globalFilterRes", "FILTER Q", " Q");
     addEngineKnob ("globalFilterSweepTime", "SWEEP TIME", " s");
     addEngineKnob ("globalPitchSweepDepth", "SWEEP DEPTH", " st");
 
@@ -79,6 +78,9 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     addPadKnob ("level", "LEVEL", " dB");
     addPadKnob ("pan", "PAN", "");
     addPadKnob ("choke", "CHOKE", "");
+    addPadKnob ("cutoff", "CUTOFF", " Hz");
+    addPadKnob ("resonance", "RESONANCE", "");
+    addPadKnob ("drive", "DRIVE", "");
     addPadKnob ("grainSize", "GRAIN SIZE", " ms");
     addPadKnob ("grainSpray", "GRAIN SPRAY", " ms");
     addPadKnob ("grainDensity", "DENSITY", " /s");
@@ -375,8 +377,7 @@ void GranularDrumsEditor::resized()
         juce::Array<Knob*> knobsOfPad;
         for (auto& padKnob : padKnobs)
             knobsOfPad.add (padKnob.knob.get());
-        // Room for five rows
-        layoutKnobs (knobsOfPad, rightArea.withHeight (rightArea.getHeight() / 5 * ((knobsOfPad.size() + 3) / 4)), 4, scale);
+        layoutKnobs (knobsOfPad, rightArea, 4, scale);
     }
 }
 

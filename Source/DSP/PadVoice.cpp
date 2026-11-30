@@ -92,6 +92,9 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     bodyLevel = s.body;
     panGains (s, outputGain);
     direct = s.directToGrains;
+    cutoffNow = s.cutoff;
+    resonanceNow = s.resonance;
+    driveStage.start (s.drive, sampleRate);
     velocityDarkening = 1.0 - juce::jlimit (0.0, 1.0, (double) velocity);
     const double toneHz = 20000.0 * std::pow (2.0, -velocityToneOctaves * velocityDarkening);
     toneCoeff = velocityDarkening > 0.0 ? 1.0 - std::exp (-juce::MathConstants<double>::twoPi * juce::jmin (toneHz, sampleRate * 0.45) / sampleRate) : 1.0;
@@ -190,6 +193,8 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const double holdStep = 1.0 / juce::jmax (1.0, sampleRate * s.holdMs * 0.001);
     const double decayStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * hitDecayJitter);
     const double smoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.005)); // of levels while they are moved
+    const double controlSmoothing = 1.0 - std::exp (-controlInterval / (sampleRate * 0.005));
+    driveStage.setDrive (s.drive);
     double targetGain[2];
     panGains (s, targetGain);
     const double punchCoeff = std::exp (-1.0 / (sampleRate * punchSeconds));
@@ -234,11 +239,13 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             pitch = sourceStep * ratio * std::pow (2.0, sound->shape.pitch / 12.0);
             bodyStep = sound->shape.bodyHz * ratio / sampleRate;
 
-            const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
+            cutoffNow += (s.cutoff - cutoffNow) * controlSmoothing;
+            resonanceNow += (s.resonance - resonanceNow) * controlSmoothing;
+            const double cutoff = cutoffNow * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
             filterG = std::tan (juce::MathConstants<double>::pi * juce::jlimit (0.0002, 0.45, cutoff / sampleRate));
         }
         const double g = filterG;
-        const double r = 1.0 / s.filterRes;
+        const double r = 1.0 / resonanceNow;
 
         // Up to the middle the grains fade in, from there the sample's start fades out;
         // below it the sample carries on under the grains
@@ -355,6 +362,8 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         }
         bodyPhase += bodyStep;
         bodyPhase -= std::floor (bodyPhase);
+
+        driveStage.process (out);
 
         for (int ch = 0; ch < 2; ++ch)
         {

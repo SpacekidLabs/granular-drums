@@ -26,11 +26,13 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.grainSpray = param ("grainSpray" + n);
         p.grainDensity = param ("grainDensity" + n);
         p.grainReverse = param ("grainReverse" + n);
+        p.cutoff = param ("cutoff" + n);
+        p.resonance = param ("resonance" + n);
+        p.drive = param ("drive" + n);
     }
 
     globalPitch = param ("globalPitch");
     globalDecay = param ("globalDecay");
-    filterRes = param ("globalFilterRes");
     variation = param ("variation");
     directToGrains = param ("directToGrains");
     filterSweepTime = param ("globalFilterSweepTime");
@@ -55,7 +57,9 @@ KitSettings KitSettingsReader::read() const
         s.grainSizeMs = pads[i].grainSize->load();
         s.grainSprayMs = pads[i].grainSpray->load();
         s.grainDensity = pads[i].grainDensity->load();
-        s.filterRes = filterRes->load();
+        s.cutoff = pads[i].cutoff->load();
+        s.resonance = pads[i].resonance->load();
+        s.drive = pads[i].drive->load();
         s.reverse = pads[i].grainReverse->load();
         s.variation = variation->load();
         s.directToGrains = directToGrains->load();

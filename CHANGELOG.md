@@ -16,3 +16,4 @@
 - Soft hits are darker, on every role.
 - Level, pan and choke group per pad. The hats choke each other by default (not in sessions saved before).
 - Grain size, spray, density and reverse per pad, instead of one setting for all. Saved sessions give every pad their old setting; automation of the old parameters does nothing.
+- Cutoff, resonance and level-matched drive per pad, instead of one filter Q for all. The cutoff is where the role's filter rests after its sweep. Saved sessions keep their Q; they get the cutoffs of the roles.

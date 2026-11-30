@@ -76,6 +76,7 @@ void migrateState (juce::ValueTree& state)
         // These were for all pads
         setParam (state, "grainSize" + juce::String (i), getParam (state, "globalGrainSize", 30.0f));
         setParam (state, "grainSpray" + juce::String (i), getParam (state, "globalGrainSpray", 10.0f));
+        setParam (state, "resonance" + juce::String (i), juce::jlimit (0.3f, 6.0f, getParam (state, "globalFilterRes", 0.707f)));
         setParam (state, "grainReverse" + juce::String (i), getParam (state, "globalReverse", 0.1f));
     }
 
@@ -87,7 +88,7 @@ void migrateState (juce::ValueTree& state)
     setParam (state, "directToGrains", getParam (state, "globalLayerBalance", 0.5f));
 
     // Parameters that no longer exist
-    for (auto* prefix : { "globalAnalogDrift", "globalGrain", "globalPanJitter", "globalReverse", "globalLayer",
+    for (auto* prefix : { "globalAnalogDrift", "globalGrain", "globalFilterRes", "globalPanJitter", "globalReverse", "globalLayer",
                           "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
         for (int i = state.getNumChildren(); --i >= 0;)
             if (state.getChild (i).getProperty ("id").toString().startsWith (prefix))
@@ -666,6 +667,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
+    juce::NormalisableRange<float> cutoffRange (20.0f, 20000.0f,
+                                                [] (float start, float end, float v) { return start * std::pow (end / start, v); },
+                                                [] (float start, float end, float v) { return std::log (v / start) / std::log (end / start); },
+                                                [] (float start, float end, float v) { return juce::jlimit (start, end, std::round (v)); });
+
     for (int i = 0; i < numPads; ++i)
     {
         const juce::String n (i);
@@ -685,8 +691,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("grainSpray", "Grain Spray", { 0.0f, 50.0f, 0.1f, 0.5f }, 10.0f);
         addFloat ("grainDensity", "Grain Density", { 10.0f, 300.0f, 1.0f, 0.6f }, 150.0f);
         addFloat ("grainReverse", "Grain Reverse", { 0.0f, 1.0f, 0.01f }, 0.1f);
+        addFloat ("cutoff", "Cutoff", cutoffRange, shape.cutoff);
+        addFloat ("resonance", "Resonance", { 0.3f, 6.0f, 0.01f, 0.5f }, 0.71f);
+        addFloat ("drive", "Drive", { 0.0f, 1.0f, 0.01f }, 0.0f);
         addFloat ("level", "Level", { silentLevelDb, 6.0f, 0.1f, 3.0f }, 0.0f);
-        addFloat ("pan", "Pan", { -1.0f, 1.0f, 0.01f }, 0.0f);
+
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID ("pan" + n, 1), "Pad " + juce::String (i + 1) + " Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+            {
+                const int percent = juce::roundToInt (std::abs (v) * 100.0f);
+                return percent == 0 ? juce::String ("C") : (v < 0.0f ? "L" : "R") + juce::String (percent);
+            }).withValueFromStringFunction ([] (const juce::String& text)
+            {
+                const float v = text.retainCharacters ("0123456789.").getFloatValue() * 0.01f;
+                return text.trim().startsWithIgnoreCase ("L") || text.trim().startsWith ("-") ? -v : v;
+            })));
 
         // The hats choke each other
         juce::StringArray groups { "Off" };
@@ -726,13 +746,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         "Global Decay Macro",
         juce::NormalisableRange<float> (0.1f, 4.0f, 0.01f, 0.5f), // 0.1x to 4.0x, 0.5 skew
         2.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalFilterRes", 1),
-        "Filter Resonance",
-        juce::NormalisableRange<float> (0.1f, 5.0f, 0.01f, 0.5f),
-        0.707f
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (

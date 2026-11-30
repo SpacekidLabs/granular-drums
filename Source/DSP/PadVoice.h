@@ -2,6 +2,7 @@
 
 #include "PadSettings.h"
 #include "PadSound.h"
+#include "PadDrive.h"
 
 // Small generator of its own: the audio thread must not touch the shared one
 class VoiceRandom
@@ -91,6 +92,9 @@ private:
     double bodyLevel = 0.0;
     double outputGain[2] = { 1.0, 1.0 };
     double direct = 0.5;
+    double cutoffNow = 1000.0;
+    double resonanceNow = 0.707;
+    PadDrive driveStage;
 
     // Worked out every few samples
     double pitch = 1.0;

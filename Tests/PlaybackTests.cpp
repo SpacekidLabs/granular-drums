@@ -32,6 +32,7 @@ public:
                 {
                     engine.setPadSound (p, new PadSound (tone, 48000.0, 0, 24000, 100 + p, 12));
                     kit[(size_t) p].decay = 2.0f;
+                    kit[(size_t) p].cutoff = 2500.0f;
                     kit[(size_t) p].pitchSweepDepth = 0.0f;
                 }
                 PadEventList events;
