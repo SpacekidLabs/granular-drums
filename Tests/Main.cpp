@@ -19,7 +19,7 @@ int main (int argc, char* argv[])
             rig.set ("decay" + juce::String (p), 0.1f + 0.05f * (float) p);
             rig.set ("mono" + juce::String (p), p % 2 ? 1.0f : 0.0f);
             for (int s = 0; s < 16; ++s)
-                rig.proc.setSequencerStep (p, s, (p + s) % 5 == 0);
+                rig.proc.setSequencerStep (p, s, { (p + s) % 5 == 0 });
         }
         rig.set ("globalGrainSize", 42.0f);
         rig.set ("globalGrainSpray", 20.0f);
@@ -74,6 +74,17 @@ int main (int argc, char* argv[])
         gdtest::Rig rig;
         rig.load (gdtest::hitLoop (24, 0.5, 48000.0), 48000.0);
         rig.proc.randomizePattern();
+        const int sequencerMode = args.getValueForOption ("--mode").getIntValue();
+        juce::Random r (4);
+        for (int p = 0; p < 16; ++p)
+            for (int s = 0; s < 16; ++s)
+            {
+                auto step = rig.proc.getSequencerStep (p, s);
+                step.velocity = 30 + r.nextInt (98);
+                step.chance = r.nextInt (3) == 0 ? 60 : 100;
+                step.ratchet = r.nextInt (5) == 0 ? 3 : 1;
+                rig.proc.setSequencerStep (p, s, step);
+            }
         for (auto size : { juce::Point<int> (1000, 700), juce::Point<int> (600, 420) })
         {
             std::unique_ptr<juce::AudioProcessorEditor> base (rig.proc.createEditor());
@@ -83,6 +94,10 @@ int main (int argc, char* argv[])
             {
                 editor->setTabActive ((GranularDrumsEditor::Tab) tab);
                 gdtest::pumpMessages (100);
+                if (tab == 1)
+                    for (auto* child : editor->getChildren())
+                        if (auto* grid = dynamic_cast<SequencerGridComponent*> (child))
+                            grid->setEditMode ((SequencerGridComponent::EditMode) sequencerMode);
                 auto image = editor->createComponentSnapshot (editor->getLocalBounds());
                 auto file = juce::File (args.getValueForOption ("--screenshots"))
                                 .getChildFile ("ui-" + juce::String (size.x) + "-" + juce::String (tab) + ".png");

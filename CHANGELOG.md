@@ -17,3 +17,5 @@
 - Level, pan and choke group per pad. The hats choke each other by default (not in sessions saved before).
 - Grain size, spray, density and reverse per pad, instead of one setting for all. Saved sessions give every pad their old setting; automation of the old parameters does nothing.
 - Cutoff, resonance and level-matched drive per pad, instead of one filter Q for all. The cutoff is where the role's filter rests after its sweep. Saved sessions keep their Q; they get the cutoffs of the roles.
+- Velocity, chance and ratchets per step. Pick what the mouse edits above the grid: drag up and down for the value, sideways to take other steps along, with Shift for the whole row.
+- The sequencer has its own Play button and follows the host only while it's on. A new instance starts with it off; saved sessions open with it on, as they played before.

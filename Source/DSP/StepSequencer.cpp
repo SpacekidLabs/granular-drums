@@ -1,23 +1,60 @@
 #include "StepSequencer.h"
 #include <cmath>
+#include <limits>
 
-void StepSequencer::clear()
+Step StepSequencer::getStep (int pad, int step) const
 {
-    for (auto& pad : on)
-        for (auto& step : pad)
-            step.store (false, std::memory_order_relaxed);
+    const auto& s = steps[pad][step];
+    return { s.on.load (std::memory_order_relaxed), s.velocity.load (std::memory_order_relaxed),
+             s.chance.load (std::memory_order_relaxed), s.ratchet.load (std::memory_order_relaxed) };
+}
+
+void StepSequencer::setStep (int pad, int step, const Step& value)
+{
+    auto& s = steps[pad][step];
+    s.on.store (value.on, std::memory_order_relaxed);
+    s.velocity.store (juce::jlimit (1, 127, value.velocity), std::memory_order_relaxed);
+    s.chance.store (juce::jlimit (0, 100, value.chance), std::memory_order_relaxed);
+    s.ratchet.store (juce::jlimit (1, maxRatchet, value.ratchet), std::memory_order_relaxed);
+}
+
+Pattern StepSequencer::getPattern() const
+{
+    Pattern pattern;
+    for (int pad = 0; pad < numPads; ++pad)
+        for (int step = 0; step < numSteps; ++step)
+            pattern[(size_t) pad][(size_t) step] = getStep (pad, step);
+    return pattern;
+}
+
+void StepSequencer::setPattern (const Pattern& pattern)
+{
+    for (int pad = 0; pad < numPads; ++pad)
+        for (int step = 0; step < numSteps; ++step)
+            setStep (pad, step, pattern[(size_t) pad][(size_t) step]);
+}
+
+bool StepSequencer::stepPlays (int pad, juce::int64 step, int chance)
+{
+    if (rolledStep[(size_t) pad] != step)
+    {
+        rolledStep[(size_t) pad] = step;
+        rolledResult[(size_t) pad] = chance >= 100 || random.next() * 100.0f < (float) chance;
+    }
+    return rolledResult[(size_t) pad];
 }
 
 void StepSequencer::reset()
 {
-    running = false;
-    internalPpq = 0.0;
+    stopped();
+    random.seed (20251130u);
 }
 
 void StepSequencer::stopped()
 {
     running = false;
     internalPpq = 0.0;
+    rolledStep.fill (std::numeric_limits<juce::int64>::min());
 }
 
 void StepSequencer::processHost (const HostPosition& host, int numSamples, double sampleRate, PadEventList& events)
@@ -30,6 +67,10 @@ void StepSequencer::processHost (const HostPosition& host, int numSamples, doubl
     const double half = 0.5 * beatsPerSample;
     const bool continues = running && std::abs (host.ppq - expectedPpq) < 2.0 * beatsPerSample;
     running = true;
+
+    // After a jump the same step may come round again
+    if (! continues)
+        rolledStep.fill (std::numeric_limits<juce::int64>::min());
 
     double from = continues ? expectedPpq : host.ppq;
     double origin = host.ppq;
@@ -48,6 +89,7 @@ void StepSequencer::processHost (const HostPosition& host, int numSamples, doubl
             origin += samplesToEnd * beatsPerSample - loopLength;
             originSample += samplesToEnd;
             from = host.loopStart;
+            rolledStep.fill (std::numeric_limits<juce::int64>::min());
             expectedPpq = origin;
             continue;
         }
@@ -59,7 +101,10 @@ void StepSequencer::processHost (const HostPosition& host, int numSamples, doubl
 
     // Exactly at the loop's end, the next block starts at its beginning
     if (loopLength > beatsPerSample && std::abs (expectedPpq - host.loopEnd) < half)
+    {
         expectedPpq -= loopLength;
+        rolledStep.fill (std::numeric_limits<juce::int64>::min());
+    }
 }
 
 void StepSequencer::processInternal (double bpm, int numSamples, double sampleRate, PadEventList& events)
@@ -76,16 +121,29 @@ void StepSequencer::processInternal (double bpm, int numSamples, double sampleRa
 void StepSequencer::schedule (double fromPpq, double toPpq, double originPpq, int originSample, int numSamples,
                               double beatsPerSample, PadEventList& events)
 {
-    const auto first = (juce::int64) std::ceil (fromPpq / beatsPerStep);
-    for (auto step = first; step * beatsPerStep < toPpq; ++step)
+    // From the step the block starts in: its ratchets may still be to come
+    for (auto step = (juce::int64) std::floor (fromPpq / beatsPerStep); step * beatsPerStep < toPpq; ++step)
     {
-        const double offset = (step * beatsPerStep - originPpq) / beatsPerSample;
-        const int sample = juce::jlimit (0, numSamples - 1, originSample + (int) std::floor (offset + 0.5));
         const int wrapped = (int) (((step % numSteps) + numSteps) % numSteps);
-        currentStep.store (wrapped, std::memory_order_relaxed);
+        if (step * beatsPerStep >= fromPpq)
+            currentStep.store (wrapped, std::memory_order_relaxed);
 
         for (int pad = 0; pad < numPads; ++pad)
-            if (isStepOn (pad, wrapped))
-                events.add ({ sample, pad, 1.0f });
+        {
+            const auto s = getStep (pad, wrapped);
+            if (! s.on)
+                continue;
+
+            for (int hit = 0; hit < s.ratchet; ++hit)
+            {
+                const double ppq = (step + (double) hit / s.ratchet) * beatsPerStep;
+                if (ppq < fromPpq || ppq >= toPpq || ! stepPlays (pad, step, s.chance))
+                    continue;
+
+                const double offset = (ppq - originPpq) / beatsPerSample;
+                const int sample = juce::jlimit (0, numSamples - 1, originSample + (int) std::floor (offset + 0.5));
+                events.add ({ sample, pad, (float) s.velocity / 127.0f });
+            }
+        }
     }
 }

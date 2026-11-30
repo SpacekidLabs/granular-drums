@@ -16,8 +16,16 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
 
+    // What the mouse changes in the grid
+    enum class EditMode { steps, velocity, chance, ratchet };
+    void setEditMode (EditMode);
+
+    juce::Rectangle<int> getCellBounds (int pad, int step) const { return { gridX + step * (cellW + gapX), gridY + pad * (cellH + gapY), cellW, cellH }; }
+
 private:
-    void handleMouseGridInteraction (const juce::Point<int>& pos, bool isDragState);
+    bool findCell (juce::Point<int> position, int& pad, int& step) const;
+    void dragValue (const juce::MouseEvent&);
+    void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, float scale);
 
     GranularDrumsProcessor& processor;
 
@@ -27,6 +35,9 @@ private:
     juce::TextButton clearButton;
     juce::TextButton randomizeButton;
     juce::Label syncLabel;
+
+    juce::OwnedArray<juce::TextButton> modeButtons;
+    EditMode editMode = EditMode::steps;
 
     // Grid coordinates
     int gridX = 100;
@@ -38,8 +49,10 @@ private:
     int gapX = 4;
     int gapY = 4;
 
-    int lastClickedPad = -1;
-    int lastClickedStep = -1;
+    int pressedPad = -1;
+    int pressedStep = -1;
+    bool paintOn = false;
+    Pattern patternAtPress;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SequencerGridComponent)
 };

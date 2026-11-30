@@ -256,7 +256,7 @@ public:
             first.set ("distortionEnable", 1.0f);
             for (int p = 0; p < 16; ++p)
                 for (int s = 0; s < 16; ++s)
-                    first.proc.setSequencerStep (p, s, (p * 7 + s * 3) % 5 == 0);
+                    first.proc.setSequencerStep (p, s, { (p * 7 + s * 3) % 5 == 0 });
             first.proc.setSequencerPlaying (true);
             juce::MemoryBlock state;
             first.proc.getStateInformation (state);

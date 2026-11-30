@@ -56,7 +56,7 @@ public:
                 const auto last = files[r.nextInt (files.size())];
                 proc->startAnalysis (last);
                 juce::Image shot = editor->createComponentSnapshot (editor->getLocalBounds());
-                proc->setSequencerStep (r.nextInt (16), r.nextInt (16), r.nextBool());
+                proc->setSequencerStep (r.nextInt (16), r.nextInt (16), { r.nextBool() });
                 if (round % 5 == 0)
                     proc->randomizeAllPads();
                 if (round % 7 == 0)

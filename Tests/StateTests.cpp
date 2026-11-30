@@ -31,7 +31,7 @@ public:
                 expectWithinAbsoluteError (rig.get ("decay" + juce::String (p)), 0.1f + 0.05f * (float) p, 0.01f);
                 expect ((rig.get ("mono" + juce::String (p)) > 0.5f) == (p % 2 == 1));
                 for (int s = 0; s < 16; ++s)
-                    expect (rig.proc.getSequencerStep (p, s) == ((p + s) % 5 == 0));
+                    expect (rig.proc.getSequencerStep (p, s).on == ((p + s) % 5 == 0));
                 sounding += rms (rig.render (19200, { Rig::on (p) }), 0, 19200) > 0.0001f;
             }
             expect (sounding >= 14, juce::String (sounding) + " of 16 pads sound");

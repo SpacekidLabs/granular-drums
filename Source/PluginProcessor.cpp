@@ -87,6 +87,9 @@ void migrateState (juce::ValueTree& state)
                                                                       + getParam (state, "globalPanJitter", 0.45f) / 0.45f)));
     setParam (state, "directToGrains", getParam (state, "globalLayerBalance", 0.5f));
 
+    // The sequencer always ran with the host
+    state.getChildWithName ("SEQUENCER").setProperty ("playState", "1", nullptr);
+
     // Parameters that no longer exist
     for (auto* prefix : { "globalAnalogDrift", "globalGrain", "globalFilterRes", "globalPanJitter", "globalReverse", "globalLayer",
                           "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
@@ -375,56 +378,41 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             padEngine.allSoundOff();
     }
 
-    bool triggeredByHost = false;
+    // With Play on the sequencer follows the host, or its own clock if there is none
     bool currentlySynced = false;
     double currentHostBPM = 120.0;
+    bool hostPlaying = false;
+    StepSequencer::HostPosition position;
 
-    // 1. Check DAW Playhead for Sync
     if (auto* playHead = getPlayHead())
     {
         if (auto positionInfo = playHead->getPosition())
         {
-            auto optBpm = positionInfo->getBpm();
-            auto optPpq = positionInfo->getPpqPosition();
-            double bpm = optBpm.hasValue() ? *optBpm : 120.0;
-            double ppqPosition = optPpq.hasValue() ? *optPpq : 0.0;
-            bool isPlaying = positionInfo->getIsPlaying();
-            
             currentlySynced = true;
-            currentHostBPM = bpm;
-            
-            if (isPlaying)
+            currentHostBPM = positionInfo->getBpm().orFallback (120.0);
+            hostPlaying = positionInfo->getIsPlaying();
+
+            position.ppq = positionInfo->getPpqPosition().orFallback (0.0);
+            position.bpm = currentHostBPM;
+            if (const auto loop = positionInfo->getLoopPoints())
             {
-                triggeredByHost = true;
-                StepSequencer::HostPosition position;
-                position.ppq = ppqPosition;
-                position.bpm = bpm;
                 position.looping = positionInfo->getIsLooping();
-                if (const auto loop = positionInfo->getLoopPoints())
-                {
-                    position.loopStart = loop->ppqStart;
-                    position.loopEnd = loop->ppqEnd;
-                }
-                else
-                {
-                    position.looping = false;
-                }
-                sequencer.processHost (position, numSamples, sampleRate, blockEvents);
+                position.loopStart = loop->ppqStart;
+                position.loopEnd = loop->ppqEnd;
             }
         }
     }
 
     isSyncedToHostCached.store (currentlySynced);
+    hostPlayingCached.store (hostPlaying);
     hostBPMCached.store (currentHostBPM);
 
-    // 2. Internal Clock Fallback (if DAW is stopped/standalone, and internal playing is active)
-    if (! triggeredByHost)
-    {
-        if (sequencerPlaying)
-            sequencer.processInternal (sequencerBpm, numSamples, sampleRate, blockEvents);
-        else
-            sequencer.stopped();
-    }
+    if (sequencerPlaying && currentlySynced && hostPlaying)
+        sequencer.processHost (position, numSamples, sampleRate, blockEvents);
+    else if (sequencerPlaying && ! currentlySynced)
+        sequencer.processInternal (sequencerBpm, numSamples, sampleRate, blockEvents);
+    else
+        sequencer.stopped();
 
     blockEvents.sort();
     padEngine.process (buffer, blockEvents, kitSettings.read());
@@ -464,12 +452,23 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty ("winHeight", apvts.state.getProperty ("winHeight"), nullptr);
     
     juce::ValueTree seqTree ("SEQUENCER");
-    for (int pad = 0; pad < 16; ++pad)
+    const auto pattern = sequencer.getPattern();
+    for (int pad = 0; pad < numPads; ++pad)
     {
         juce::String stepString;
-        for (int step = 0; step < 16; ++step)
-            stepString += sequencer.isStepOn (pad, step) ? "1" : "0";
-        seqTree.setProperty ("pad" + juce::String (pad), stepString, nullptr);
+        juce::StringArray velocities, chances, ratchets;
+        for (const auto& step : pattern[(size_t) pad])
+        {
+            stepString += step.on ? "1" : "0";
+            velocities.add (juce::String (step.velocity));
+            chances.add (juce::String (step.chance));
+            ratchets.add (juce::String (step.ratchet));
+        }
+        const juce::String n (pad);
+        seqTree.setProperty ("pad" + n, stepString, nullptr);
+        seqTree.setProperty ("velocity" + n, velocities.joinIntoString (" "), nullptr);
+        seqTree.setProperty ("chance" + n, chances.joinIntoString (" "), nullptr);
+        seqTree.setProperty ("ratchet" + n, ratchets.joinIntoString (" "), nullptr);
     }
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
@@ -496,15 +495,29 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
             auto seqTree = newState.getChildWithName ("SEQUENCER");
             if (seqTree.isValid())
             {
-                for (int pad = 0; pad < 16; ++pad)
+                Pattern pattern;
+                for (int pad = 0; pad < numPads; ++pad)
                 {
-                    juce::String stepString = seqTree.getProperty ("pad" + juce::String (pad), "0000000000000000");
-                    for (int step = 0; step < 16; ++step)
+                    const juce::String n (pad);
+                    const auto stepString = seqTree.getProperty ("pad" + n, "").toString();
+                    auto numbers = [&seqTree, &n] (const char* name)
                     {
-                        if (step < stepString.length())
-                            sequencer.setStepOn (pad, step, stepString[step] == '1');
+                        return juce::StringArray::fromTokens (seqTree.getProperty (name + n, "").toString(), false);
+                    };
+                    const auto velocities = numbers ("velocity"), chances = numbers ("chance"), ratchets = numbers ("ratchet");
+                    for (int i = 0; i < numSteps; ++i)
+                    {
+                        auto& step = pattern[(size_t) pad][(size_t) i];
+                        step.on = stepString[i] == '1';
+                        if (i < velocities.size())
+                            step.velocity = velocities[i].getIntValue();
+                        if (i < chances.size())
+                            step.chance = chances[i].getIntValue();
+                        if (i < ratchets.size())
+                            step.ratchet = ratchets[i].getIntValue();
                     }
                 }
+                sequencer.setPattern (pattern);
                 sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");
                 sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
             }

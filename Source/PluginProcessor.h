@@ -59,17 +59,20 @@ public:
     float getAnalysisProgress() const { return analysisEngine.getProgress(); }
 
     // Sequencer API
-    bool getSequencerStep (int pad, int step) const { return sequencer.isStepOn (pad, step); }
-    void setSequencerStep (int pad, int step, bool state) { sequencer.setStepOn (pad, step, state); }
+    Step getSequencerStep (int pad, int step) const { return sequencer.getStep (pad, step); }
+    void setSequencerStep (int pad, int step, const Step& s) { sequencer.setStep (pad, step, s); }
+    Pattern getPattern() const { return sequencer.getPattern(); }
+    void setPattern (const Pattern& p) { sequencer.setPattern (p); }
     bool isSequencerPlaying() const { return sequencerPlaying; }
     void setSequencerPlaying (bool play) { sequencerPlaying = play; }
     double getSequencerBpm() const { return sequencerBpm; }
     void setSequencerBpm (double bpm) { sequencerBpm = bpm; }
     int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
     bool isSyncedToHost() const { return isSyncedToHostCached.load(); }
+    bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
     double getHostBpm() const { return hostBPMCached.load(); }
     
-    void clearPattern() { sequencer.clear(); }
+    void clearPattern() { sequencer.setPattern ({}); }
     
     void randomizePattern()
     {
@@ -83,9 +86,9 @@ public:
             
             for (int s = 0; s < 16; ++s)
             {
-                if (p < 4 && s % 4 == 0) sequencer.setStepOn (p, s, (r.nextDouble() < 0.6));
-                else if (p >= 4 && p < 8 && s % 8 == 4) sequencer.setStepOn (p, s, (r.nextDouble() < 0.7));
-                else sequencer.setStepOn (p, s, (r.nextDouble() < prob));
+                if (p < 4 && s % 4 == 0) sequencer.setStep (p, s, { (r.nextDouble() < 0.6) });
+                else if (p >= 4 && p < 8 && s % 8 == 4) sequencer.setStep (p, s, { (r.nextDouble() < 0.7) });
+                else sequencer.setStep (p, s, { (r.nextDouble() < prob) });
             }
         }
     }
@@ -133,6 +136,7 @@ private:
     std::atomic<double> sequencerBpm { 120.0 };
 
     std::atomic<bool> isSyncedToHostCached { false };
+    std::atomic<bool> hostPlayingCached { false };
     std::atomic<double> hostBPMCached { 120.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GranularDrumsProcessor)
