@@ -36,6 +36,7 @@ private:
     };
 
     static std::vector<Frame> measureFrames (const juce::AudioBuffer<float>& buffer, double sampleRate, int frameSize);
+    static int findOnset (const juce::AudioBuffer<float>& buffer, double sampleRate, int frameSize, int peakFrame);
     static Candidate describe (const Frame* frames, int numFrames, int frameSize, double sampleRate);
     static float featureDistance (const Candidate& a, const Candidate& b);
     static juce::String classifyRegion (const Candidate& candidate);

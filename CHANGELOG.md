@@ -9,3 +9,4 @@
 - Velocity changes the loudness: half velocity is 9 dB softer, full velocity is as loud as before. Existing MIDI parts play with more dynamics.
 - Mackity's loudness is matched: the drive and the on/off switch change the character only, and switching doesn't click. Its Level is now the output level whether Mackity is on or off (sessions saved with it off keep their level). Kits that relied on Mackity's extra loudness will be quieter.
 - One Variation knob instead of drift, size, pitch and pan jitter: at 0 a pad repeats the same hit exactly. One Direct to Grains knob instead of layer balance, delay and detune. Old sessions open with the nearest settings; layer delay and detune are lost, and automation of the old parameters does nothing.
+- Pads start where their texture is loudest, instead of on a fixed grid, and a region ends before anything louder than its start. Saved kits keep their regions.

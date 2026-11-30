@@ -156,9 +156,10 @@ public:
         for (double file : { 44100.0, 48000.0, 96000.0 })
         {
             Rig rig (48000.0, 512);
-            expect (rig.load (noise (3.0, file), file));
+            expect (rig.load (hitLoop (20, 0.4, file), file));
             for (int p = 0; p < 16; ++p)
-                expectWithinAbsoluteError (rig.proc.getPadEngine().getPadSound (p)->audio.getNumSamples() / file, 0.5, 0.001);
+                if (rig.proc.getPadRegion (p).sampleIndex < 7.5 * file) // the file ends at 8.05 s
+                    expectWithinAbsoluteError (rig.proc.getPadEngine().getPadSound (p)->audio.getNumSamples() / file, 0.5, 0.006);
         }
     }
 };

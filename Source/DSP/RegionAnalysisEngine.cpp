@@ -16,6 +16,7 @@ struct RegionAnalysisEngine::Frame
 namespace
 {
 constexpr double frameSeconds = 0.005;
+constexpr double regionSeconds = 0.5;
 constexpr double lowBandHz = 300.0;
 constexpr double highBandHz = 3500.0;
 
@@ -70,6 +71,35 @@ std::vector<RegionAnalysisEngine::Frame> RegionAnalysisEngine::measureFrames (co
         }
     }
     return frames;
+}
+
+// The sample where the sound that peaks in this frame sets in
+int RegionAnalysisEngine::findOnset (const juce::AudioBuffer<float>& buffer, double sampleRate, int frameSize, int peakFrame)
+{
+    const int end = juce::jmin (buffer.getNumSamples(), (peakFrame + 1) * frameSize);
+    const int begin = juce::jmax (0, (peakFrame - 2) * frameSize);
+
+    auto level = [&buffer] (int i)
+    {
+        float l = 0.0f;
+        for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
+            l = juce::jmax (l, std::abs (buffer.getSample (ch, i)));
+        return l;
+    };
+
+    float peak = 0.0f;
+    for (int i = begin; i < end; ++i)
+        peak = juce::jmax (peak, level (i));
+
+    int onset = begin;
+    while (onset < end - 1 && level (onset) < peak * 0.1f)
+        ++onset;
+
+    // Sound all the way: start at the loudest frame itself
+    if (onset == begin && begin > 0)
+        onset = peakFrame * frameSize;
+
+    return juce::jmax (0, onset - juce::roundToInt (sampleRate * 0.001));
 }
 
 RegionAnalysisEngine::Candidate RegionAnalysisEngine::describe (const Frame* frames, int numFrames, int frameSize, double sampleRate)
@@ -130,30 +160,61 @@ std::vector<RegionMarker> RegionAnalysisEngine::findRegions (const juce::AudioBu
     const int frameSize = juce::jmax (1, juce::roundToInt (sampleRate * frameSeconds));
     const auto frames = measureFrames (buffer, sampleRate, frameSize);
     const int numFrames = (int) frames.size();
-    const int windowFrames = juce::jlimit (1, numFrames, juce::roundToInt (0.75 / frameSeconds));
-    const int hopFrames = juce::jmax (1, windowFrames / 3);
-    const int windowSize = juce::jmin (numSamples, windowFrames * frameSize);
+    const int regionFrames = juce::jlimit (1, numFrames, juce::roundToInt (regionSeconds / frameSeconds));
+    const int minFrames = juce::jmin (regionFrames, juce::roundToInt (0.1 / frameSeconds));
+    const int cellFrames = juce::jmax (1, juce::roundToInt (0.125 / frameSeconds));
+    const double quietest = 0.002 * 0.002 * frameSize;
+
+    auto energyAt = [&] (int f) { return f >= 0 && f < numFrames ? frames[(size_t) f].energy : 0.0; };
 
     std::vector<Candidate> candidates;
-    candidates.reserve ((size_t) (numFrames / hopFrames + 1));
+    candidates.reserve ((size_t) (numFrames / cellFrames + 1));
 
-    for (int start = 0; start + windowFrames <= numFrames; start += hopFrames)
+    for (int cell = 0; cell < numFrames; cell += cellFrames)
     {
-        auto candidate = describe (frames.data() + start, windowFrames, frameSize, sampleRate);
-        if (candidate.rms < 0.002f)
+        int peak = cell;
+        for (int f = cell; f < juce::jmin (numFrames, cell + cellFrames); ++f)
+            if (energyAt (f) > energyAt (peak))
+                peak = f;
+
+        // Not the tail of something louder just before
+        double before = 0.0;
+        for (int f = peak - 4; f < peak; ++f)
+            before = juce::jmax (before, energyAt (f));
+        if (energyAt (peak) < quietest || before > energyAt (peak) * 1.5)
             continue;
 
-        candidate.timePosition = (float) start / (float) juce::jmax (1, numFrames - windowFrames);
-        candidate.marker.sampleIndex = start * frameSize;
-        candidate.marker.lengthInSamples = juce::jmin (windowSize, numSamples - start * frameSize);
+        const int start = findOnset (buffer, sampleRate, frameSize, peak);
+        const int startFrame = start / frameSize;
+
+        // Ends before anything louder than its own start
+        int endFrame = juce::jmin (numFrames, startFrame + regionFrames);
+        for (int f = peak + 1; f < endFrame; ++f)
+            if (energyAt (f) > energyAt (peak) * 2.0)
+                endFrame = f - 2;
+        if (endFrame - startFrame < minFrames)
+            continue;
+
+        auto candidate = describe (frames.data() + startFrame, endFrame - startFrame, frameSize, sampleRate);
+        candidate.timePosition = (float) startFrame / (float) numFrames;
+        candidate.marker.sampleIndex = start;
+        candidate.marker.lengthInSamples = juce::jmin (numSamples - start, endFrame * frameSize - start + (endFrame == startFrame + regionFrames ? start % frameSize : 0));
         candidate.marker.confidence = candidate.rms + candidate.variation * 0.5f + candidate.stereoWidth * 0.25f;
         candidate.marker.category = classifyRegion (candidate);
+
+        // The same hit found from two cells
+        if (! candidates.empty() && start - candidates.back().marker.sampleIndex < juce::roundToInt (sampleRate * 0.06))
+        {
+            if (candidate.marker.confidence > candidates.back().marker.confidence)
+                candidates.back() = candidate;
+            continue;
+        }
         candidates.push_back (candidate);
     }
 
     if (candidates.empty())
     {
-        selectedRegions.push_back ({ 0, juce::jmin (numSamples, windowSize), 1.0f, "texture" });
+        selectedRegions.push_back ({ 0, juce::jmin (numSamples, regionFrames * frameSize), 1.0f, "texture" });
         return selectedRegions;
     }
 

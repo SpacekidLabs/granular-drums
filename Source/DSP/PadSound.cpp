@@ -19,7 +19,7 @@ PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRat
     // Peak near 0.8, with the boost capped
     gain = juce::jmin (10.0f, 0.8f / peak);
 
-    const int fadeIn = juce::jmin (juce::roundToInt (sampleRate * 0.002), numSamples / 10);
+    const int fadeIn = juce::jmin (juce::roundToInt (sampleRate * 0.0005), numSamples / 10);
     const int fadeOut = juce::jmin (juce::roundToInt (sampleRate * 0.015), numSamples / 5);
     audio.applyGainRamp (0, fadeIn, 0.0f, 1.0f);
     audio.applyGainRamp (numSamples - fadeOut, fadeOut, 1.0f, 0.0f);
