@@ -45,6 +45,8 @@ for bundle in "$STAGE/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "$STAGE/Library/Au
   [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "error: $bin has only: $archs" >&2; exit 1; }
   plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")"
   [[ "$plist_version" == "$VERSION" ]] || { echo "error: $bundle is $plist_version, CMakeLists.txt says $VERSION" >&2; exit 1; }
+  mkdir -p "$bundle/Contents/Resources"
+  cp LICENSE THIRD_PARTY.md "$bundle/Contents/Resources/"
   xattr -cr "$bundle"
   codesign --force --deep --sign - "$bundle"
   codesign --verify --deep --strict "$bundle"

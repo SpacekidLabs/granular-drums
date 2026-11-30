@@ -23,3 +23,4 @@
 - RANDOMIZE PATTERN plays each role as that role, with a density; BACK returns the earlier pattern, also after CLEAR.
 - Drag the pattern out as MIDI, and the kit as WAVs (32-bit float, whole tails, before the Mackity section). Steps with a chance under 50% and step locks aren't in the MIDI.
 - SAVE KIT and LOAD KIT: a kit is one `.gdkit` file with its sound, settings and pattern, which can also be dropped on the window. A damaged file says so and leaves the kit alone.
+- THIRD_PARTY.md lists the software in the plug-ins with its licences, and is inside the installed plug-ins.

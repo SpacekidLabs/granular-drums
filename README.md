@@ -1,6 +1,6 @@
 # Granular Drums
 
-Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across a 16-pad grid, and includes granular playback controls, sequencing, modulation, and master character processing.
+Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, kit files, MIDI and WAV export, and master character processing.
 
 ## Install
 
@@ -49,4 +49,4 @@ ctest --test-dir build/tests --output-on-failure
 
 ## Notes
 
-MIT licensed. See [LICENSE](LICENSE).
+MIT licensed. See [LICENSE](LICENSE). The plug-ins contain other software under its own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).
