@@ -77,7 +77,6 @@ GranularDrumsProcessor::GranularDrumsProcessor()
     distortionDrive (apvts.getRawParameterValue ("distortionDrive")),
     distortionOutput (apvts.getRawParameterValue ("distortionOutput"))
 {
-    clearPattern();
     analysisEngine.onAnalysisFinished = [this] (const std::vector<RegionMarker>& markers,
                                                 const juce::AudioBuffer<float>& sourceBuffer,
                                                 const juce::File& sourceFile,
@@ -276,6 +275,7 @@ void GranularDrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 {
     juce::ignoreUnused (samplesPerBlock);
     padEngine.prepare (sampleRate);
+    sequencer.reset();
     mackityProcessor.prepareToPlay (sampleRate);
 }
 
@@ -347,45 +347,20 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             if (isPlaying)
             {
                 triggeredByHost = true;
-                double beatsPerSample = bpm / (60.0 * sampleRate);
-                
-                double startPpq = lastPpqPosition;
-                double endPpq = ppqPosition;
-                
-                // If loop or timeline jump occurs, sync start to end position
-                if (std::abs (endPpq - startPpq) > 1.0)
-                    startPpq = endPpq;
-                    
-                double stepDur = 0.25; // 1/16th note = 0.25 beats
-                
-                double startStepDouble = startPpq / stepDur;
-                double endStepDouble = endPpq / stepDur;
-                
-                int startStep = (int)std::ceil (startStepDouble);
-                int endStep = (int)std::ceil (endStepDouble);
-                
-                for (int step = startStep; step < endStep; ++step)
+                StepSequencer::HostPosition position;
+                position.ppq = ppqPosition;
+                position.bpm = bpm;
+                position.looping = positionInfo->getIsLooping();
+                if (const auto loop = positionInfo->getLoopPoints())
                 {
-                    double stepPpq = (double)step * stepDur;
-                    double ppqOffset = stepPpq - startPpq;
-                    int sampleOffset = (int)(ppqOffset / beatsPerSample);
-                    
-                    if (sampleOffset >= 0 && sampleOffset < numSamples)
-                    {
-                        int step16 = step % 16;
-                        currentActiveStep.store (step16);
-                        
-                        for (int pad = 0; pad < 16; ++pad)
-                        {
-                            if (sequencerSteps[pad][step16])
-                            {
-                                blockEvents.add ({ sampleOffset, pad, 1.0f });
-                            }
-                        }
-                    }
+                    position.loopStart = loop->ppqStart;
+                    position.loopEnd = loop->ppqEnd;
                 }
-                
-                lastPpqPosition = endPpq;
+                else
+                {
+                    position.looping = false;
+                }
+                sequencer.processHost (position, numSamples, sampleRate, blockEvents);
             }
         }
     }
@@ -394,36 +369,12 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     hostBPMCached.store (currentHostBPM);
 
     // 2. Internal Clock Fallback (if DAW is stopped/standalone, and internal playing is active)
-    if (!triggeredByHost && sequencerPlaying)
+    if (! triggeredByHost)
     {
-        double samplesPerStep = (60.0 / sequencerBpm) * sampleRate * 0.25;
-        
-        for (int sampleIdx = 0; sampleIdx < numSamples; ++sampleIdx)
-        {
-            internalSequencerTimer += 1.0;
-            if (internalSequencerTimer >= samplesPerStep)
-            {
-                internalSequencerTimer -= samplesPerStep;
-                
-                int step16 = internalSequencerStep % 16;
-                currentActiveStep.store (step16);
-                
-                for (int pad = 0; pad < 16; ++pad)
-                {
-                    if (sequencerSteps[pad][step16])
-                    {
-                        blockEvents.add ({ sampleIdx, pad, 1.0f });
-                    }
-                }
-                
-                internalSequencerStep = (internalSequencerStep + 1) % 16;
-            }
-        }
-    }
-    else if (!triggeredByHost && !sequencerPlaying)
-    {
-        internalSequencerTimer = 0.0;
-        internalSequencerStep = 0;
+        if (sequencerPlaying)
+            sequencer.processInternal (sequencerBpm, numSamples, sampleRate, blockEvents);
+        else
+            sequencer.stopped();
     }
 
     blockEvents.sort();
@@ -468,11 +419,11 @@ void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
         juce::String stepString;
         for (int step = 0; step < 16; ++step)
-            stepString += sequencerSteps[pad][step] ? "1" : "0";
+            stepString += sequencer.isStepOn (pad, step) ? "1" : "0";
         seqTree.setProperty ("pad" + juce::String (pad), stepString, nullptr);
     }
-    seqTree.setProperty ("playState", sequencerPlaying ? "1" : "0", nullptr);
-    seqTree.setProperty ("bpm", sequencerBpm, nullptr);
+    seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
+    seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
     
     state.addChild (seqTree, -1, nullptr);
     _writeSampleState (state);
@@ -500,7 +451,7 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
                     for (int step = 0; step < 16; ++step)
                     {
                         if (step < stepString.length())
-                            sequencerSteps[pad][step] = (stepString[step] == '1');
+                            sequencer.setStepOn (pad, step, stepString[step] == '1');
                     }
                 }
                 sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");

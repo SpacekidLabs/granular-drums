@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "DSP/AnalysisEngine.h"
 #include "DSP/PadEngine.h"
+#include "DSP/StepSequencer.h"
 #include "DSP/MackityProcessor.h"
 
 class GranularDrumsProcessor  : public juce::AudioProcessor
@@ -55,21 +56,17 @@ public:
     float getAnalysisProgress() const { return analysisEngine.getProgress(); }
 
     // Sequencer API
-    bool getSequencerStep (int pad, int step) const { return sequencerSteps[pad][step]; }
-    void setSequencerStep (int pad, int step, bool state) { sequencerSteps[pad][step] = state; }
+    bool getSequencerStep (int pad, int step) const { return sequencer.isStepOn (pad, step); }
+    void setSequencerStep (int pad, int step, bool state) { sequencer.setStepOn (pad, step, state); }
     bool isSequencerPlaying() const { return sequencerPlaying; }
-    void setSequencerPlaying (bool play) { sequencerPlaying = play; if (play) { internalSequencerTimer = 0.0; internalSequencerStep = 0; } }
+    void setSequencerPlaying (bool play) { sequencerPlaying = play; }
     double getSequencerBpm() const { return sequencerBpm; }
     void setSequencerBpm (double bpm) { sequencerBpm = bpm; }
-    int getCurrentActiveStep() const { return currentActiveStep.load(); }
+    int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
     bool isSyncedToHost() const { return isSyncedToHostCached.load(); }
     double getHostBpm() const { return hostBPMCached.load(); }
     
-    void clearPattern()
-    {
-        for (int p = 0; p < 16; ++p)
-            std::fill_n (sequencerSteps[p], 16, false);
-    }
+    void clearPattern() { sequencer.clear(); }
     
     void randomizePattern()
     {
@@ -83,9 +80,9 @@ public:
             
             for (int s = 0; s < 16; ++s)
             {
-                if (p < 4 && s % 4 == 0) sequencerSteps[p][s] = (r.nextDouble() < 0.6);
-                else if (p >= 4 && p < 8 && s % 8 == 4) sequencerSteps[p][s] = (r.nextDouble() < 0.7);
-                else sequencerSteps[p][s] = (r.nextDouble() < prob);
+                if (p < 4 && s % 4 == 0) sequencer.setStepOn (p, s, (r.nextDouble() < 0.6));
+                else if (p >= 4 && p < 8 && s % 8 == 4) sequencer.setStepOn (p, s, (r.nextDouble() < 0.7));
+                else sequencer.setStepOn (p, s, (r.nextDouble() < prob));
             }
         }
     }
@@ -121,13 +118,9 @@ private:
     double currentSampleRate = 44100.0;
 
     // Sequencer state and tracking
-    bool sequencerSteps[16][16];
-    bool sequencerPlaying = false;
-    double sequencerBpm = 120.0;
-    std::atomic<int> currentActiveStep {0};
-    double internalSequencerTimer = 0.0;
-    int internalSequencerStep = 0;
-    double lastPpqPosition = 0.0;
+    StepSequencer sequencer;
+    std::atomic<bool> sequencerPlaying { false };
+    std::atomic<double> sequencerBpm { 120.0 };
 
     std::atomic<bool> isSyncedToHostCached { false };
     std::atomic<double> hostBPMCached { 120.0 };

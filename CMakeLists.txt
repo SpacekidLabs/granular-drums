@@ -60,6 +60,8 @@ target_sources(GranularDrums
         Source/DSP/PadSound.h
         Source/DSP/PadVoice.cpp
         Source/DSP/PadVoice.h
+        Source/DSP/StepSequencer.cpp
+        Source/DSP/StepSequencer.h
         Source/DSP/RegionAnalysisEngine.cpp
         Source/DSP/RegionAnalysisEngine.h
         Source/UI/GranularDrumsLookAndFeel.cpp
