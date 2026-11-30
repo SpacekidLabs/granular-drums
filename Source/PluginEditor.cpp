@@ -60,9 +60,6 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
 
     addEngineKnob ("variation", "VARIATION", "");
     addEngineKnob ("directToGrains", "DIRECT / GRAINS", "");
-    addEngineKnob ("globalGrainSize", "GRAIN SIZE", " ms");
-    addEngineKnob ("globalGrainSpray", "GRAIN SPRAY", " ms");
-    addEngineKnob ("globalReverse", "REVERSE %", " %");
     addEngineKnob ("globalFilterRes", "FILTER Q", " Q");
     addEngineKnob ("globalFilterSweepTime", "SWEEP TIME", " s");
     addEngineKnob ("globalPitchSweepDepth", "SWEEP DEPTH", " st");
@@ -82,6 +79,10 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     addPadKnob ("level", "LEVEL", " dB");
     addPadKnob ("pan", "PAN", "");
     addPadKnob ("choke", "CHOKE", "");
+    addPadKnob ("grainSize", "GRAIN SIZE", " ms");
+    addPadKnob ("grainSpray", "GRAIN SPRAY", " ms");
+    addPadKnob ("grainDensity", "DENSITY", " /s");
+    addPadKnob ("grainReverse", "REVERSE", "");
 
     for (int i = 0; i < numPads; ++i)
     {

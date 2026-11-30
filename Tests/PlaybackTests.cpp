@@ -216,7 +216,7 @@ public:
     {
         Rig rig;
         rig.load (hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0);
-        rig.set ("globalReverse", 0.5f);
+        rig.set ("grainReverse" + juce::String (pad), 0.5f);
         rig.set ("variation", variation);
         return rig.render (120000, { Rig::on (pad, 700), Rig::on (pad, 60123) });
     }
@@ -468,3 +468,76 @@ public:
 };
 
 static MixTests mixTests;
+
+class GrainTests : public juce::UnitTest
+{
+public:
+    GrainTests() : UnitTest ("Grains") {}
+
+    void runTest() override
+    {
+        beginTest ("Two pads with the same sound can be made clearly different");
+        {
+            const double sr = 48000.0;
+            const auto file = hitLoop (3, 0.16, sr, 0.001);
+            auto play = [&] (float size, float spray, float density, float reverse)
+            {
+                PadEngine engine;
+                engine.prepare (sr);
+                engine.setPadSound (14, new PadSound (file, sr, 0, 23000, 5, 14));
+                KitSettings kit;
+                auto& s = kit[14];
+                s.variation = 0.0f;
+                s.decay = 0.6f;
+                s.grainSizeMs = size;
+                s.grainSprayMs = spray;
+                s.grainDensity = density;
+                s.reverse = reverse;
+                PadEventList events;
+                events.add ({ 0, 14, 1.0f });
+                Buffer out (2, 24000);
+                out.clear();
+                engine.process (out, events, kit);
+                return out;
+            };
+            auto features = [&] (const Buffer& b)
+            {
+                // Level every 10 ms, in dB, after the sample's own start
+                std::vector<float> f;
+                for (int pos = 960; pos + 480 < 14400; pos += 480)
+                    f.push_back (juce::jmax (-60.0f, db (rms (b, pos, 480))));
+                return f;
+            };
+            const auto base = features (play (30.0f, 10.0f, 150.0f, 0.1f));
+            auto compare = [&] (const juce::String& name, const Buffer& b)
+            {
+                const auto f = features (b);
+                float sum = 0.0f;
+                for (size_t i = 0; i < f.size(); ++i)
+                    sum += std::abs (f[i] - base[i]);
+                logMessage (name + ": level differs by " + juce::String (sum / (float) f.size(), 1) + " dB on average");
+                expect (sum / (float) f.size() > 1.0f);
+            };
+            compare ("size 8 ms", play (8.0f, 10.0f, 150.0f, 0.1f));
+            compare ("size 100 ms", play (100.0f, 10.0f, 150.0f, 0.1f));
+            compare ("spray 50 ms", play (30.0f, 50.0f, 150.0f, 0.1f));
+            compare ("density 20", play (30.0f, 10.0f, 20.0f, 0.1f));
+            compare ("density 300", play (30.0f, 10.0f, 300.0f, 0.1f));
+            compare ("reverse", play (30.0f, 10.0f, 150.0f, 1.0f));
+            compare ("all", play (100.0f, 50.0f, 300.0f, 1.0f));
+        }
+
+        beginTest ("Changing one pad's grains leaves the others alone");
+        {
+            Rig rig;
+            expect (rig.load (hitLoop (24, 0.4, 48000.0), 48000.0));
+            rig.set ("variation", 0.0f);
+            const auto before = rig.render (24000, { Rig::on (5) });
+            rig.set ("grainSize4", 90.0f);
+            rig.set ("grainDensity4", 20.0f);
+            expect (VariationTests::difference (before, 0, rig.render (24000, { Rig::on (5) }), 0, 24000) == 0.0f);
+        }
+    }
+};
+
+static GrainTests grainTests;

@@ -15,3 +15,4 @@
 - A tuned sine (Body) under kicks and toms, available on every pad. Sessions saved before have none.
 - Soft hits are darker, on every role.
 - Level, pan and choke group per pad. The hats choke each other by default (not in sessions saved before).
+- Grain size, spray, density and reverse per pad, instead of one setting for all. Saved sessions give every pad their old setting; automation of the old parameters does nothing.

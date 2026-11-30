@@ -22,14 +22,15 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.level = param ("level" + n);
         p.pan = param ("pan" + n);
         p.choke = param ("choke" + n);
+        p.grainSize = param ("grainSize" + n);
+        p.grainSpray = param ("grainSpray" + n);
+        p.grainDensity = param ("grainDensity" + n);
+        p.grainReverse = param ("grainReverse" + n);
     }
 
     globalPitch = param ("globalPitch");
     globalDecay = param ("globalDecay");
-    grainSize = param ("globalGrainSize");
-    grainSpray = param ("globalGrainSpray");
     filterRes = param ("globalFilterRes");
-    reverse = param ("globalReverse");
     variation = param ("variation");
     directToGrains = param ("directToGrains");
     filterSweepTime = param ("globalFilterSweepTime");
@@ -51,10 +52,11 @@ KitSettings KitSettingsReader::read() const
         s.level = juce::Decibels::decibelsToGain (pads[i].level->load(), silentLevelDb);
         s.pan = pads[i].pan->load();
         s.choke = juce::roundToInt (pads[i].choke->load());
-        s.grainSizeMs = grainSize->load();
-        s.grainSprayMs = grainSpray->load();
+        s.grainSizeMs = pads[i].grainSize->load();
+        s.grainSprayMs = pads[i].grainSpray->load();
+        s.grainDensity = pads[i].grainDensity->load();
         s.filterRes = filterRes->load();
-        s.reverse = reverse->load();
+        s.reverse = pads[i].grainReverse->load();
         s.variation = variation->load();
         s.directToGrains = directToGrains->load();
         s.filterSweepTime = filterSweepTime->load();

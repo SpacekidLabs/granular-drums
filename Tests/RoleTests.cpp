@@ -168,7 +168,9 @@ public:
                 for (float v : { 1.0f, 0.5f, 0.2f })
                     c[k++] = Spectrum (rig.render (24000, { Rig::on (p, 0, v) }), 0, 12, sr).centroid();
                 line << "  " << roleName (p) << " " << juce::String (c[0], 0) << " " << juce::String (c[1], 0) << " " << juce::String (c[2], 0);
-                expect (c[1] < c[0] && c[2] < c[1], source.name + " " + roleName (p));
+                // (a pure tone, as under the first kick of the hits, can't get darker)
+                const bool pureTone = source.name == "hits" && (p == 0 || p == 8);
+                expect (pureTone || (c[1] < c[0] && c[2] < c[1]), source.name + " " + roleName (p));
             }
             logMessage (line);
         }

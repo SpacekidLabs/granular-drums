@@ -72,6 +72,11 @@ void migrateState (juce::ValueTree& state)
         setParam (state, "hold" + juce::String (i), 0.0f);
         setParam (state, "body" + juce::String (i), 0.0f);
         setParam (state, "choke" + juce::String (i), 0.0f);
+
+        // These were for all pads
+        setParam (state, "grainSize" + juce::String (i), getParam (state, "globalGrainSize", 30.0f));
+        setParam (state, "grainSpray" + juce::String (i), getParam (state, "globalGrainSpray", 10.0f));
+        setParam (state, "grainReverse" + juce::String (i), getParam (state, "globalReverse", 0.1f));
     }
 
     // The four jitters became Variation, where 0.5 is what their defaults were
@@ -82,7 +87,7 @@ void migrateState (juce::ValueTree& state)
     setParam (state, "directToGrains", getParam (state, "globalLayerBalance", 0.5f));
 
     // Parameters that no longer exist
-    for (auto* prefix : { "globalAnalogDrift", "globalGrainSizeJitter", "globalGrainPitchJitter", "globalPanJitter", "globalLayer",
+    for (auto* prefix : { "globalAnalogDrift", "globalGrain", "globalPanJitter", "globalReverse", "globalLayer",
                           "globalResonator", "globalLfo", "modSrc", "modDst", "modDepth" })
         for (int i = state.getNumChildren(); --i >= 0;)
             if (state.getChild (i).getProperty ("id").toString().startsWith (prefix))
@@ -676,6 +681,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("hold", "Hold", { 0.0f, 500.0f, 0.1f, 0.35f }, shape.holdMs);
         addFloat ("decay", "Decay", { 0.01f, 3.0f, 0.01f, 0.4f }, shape.decay);
         addFloat ("body", "Body", { 0.0f, 1.0f, 0.01f }, shape.body);
+        addFloat ("grainSize", "Grain Size", { 5.0f, 100.0f, 0.1f, 0.5f }, 30.0f);
+        addFloat ("grainSpray", "Grain Spray", { 0.0f, 50.0f, 0.1f, 0.5f }, 10.0f);
+        addFloat ("grainDensity", "Grain Density", { 10.0f, 300.0f, 1.0f, 0.6f }, 150.0f);
+        addFloat ("grainReverse", "Grain Reverse", { 0.0f, 1.0f, 0.01f }, 0.1f);
         addFloat ("level", "Level", { silentLevelDb, 6.0f, 0.1f, 3.0f }, 0.0f);
         addFloat ("pan", "Pan", { -1.0f, 1.0f, 0.01f }, 0.0f);
 
@@ -720,31 +729,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalGrainSize", 1),
-        "Grain Size",
-        juce::NormalisableRange<float> (5.0f, 100.0f, 0.1f, 0.5f),
-        30.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalGrainSpray", 1),
-        "Grain Spray",
-        juce::NormalisableRange<float> (0.0f, 50.0f, 0.1f, 0.5f),
-        10.0f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("globalFilterRes", 1),
         "Filter Resonance",
         juce::NormalisableRange<float> (0.1f, 5.0f, 0.01f, 0.5f),
         0.707f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID ("globalReverse", 1),
-        "Reverse Chance",
-        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
-        0.1f
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (

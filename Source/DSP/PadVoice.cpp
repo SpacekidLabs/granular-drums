@@ -18,6 +18,32 @@ constexpr double punchSeconds = 0.018;
 
 constexpr double bodyGain = 0.8;
 
+// Grain density at the end of its sweep, as a share of where it starts
+constexpr double sparsest = 1.0 / 30.0;
+
+// Pitch and filter follow their sweeps in steps of this many samples
+constexpr int controlInterval = 8;
+
+struct HannTable
+{
+    HannTable()
+    {
+        for (int i = 0; i <= size; ++i)
+            values[i] = (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / size));
+        values[size + 1] = 0.0f;
+    }
+    static constexpr int size = 2048;
+    float values[size + 2];
+};
+const HannTable hannTable;
+
+inline float hann (double phase)
+{
+    const double at = phase * HannTable::size;
+    const int index = juce::jlimit (0, (int) HannTable::size, (int) at);
+    return hannTable.values[index] + (hannTable.values[index + 1] - hannTable.values[index]) * (float) (at - index);
+}
+
 inline float interpolateCubic (float ym1, float y0, float y1, float y2, float frac)
 {
     const float a = -0.5f * ym1 + 1.5f * y0 - 1.5f * y1 + 0.5f * y2;
@@ -65,6 +91,7 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     bodyPhase = 0.0;
     bodyLevel = s.body;
     panGains (s, outputGain);
+    direct = s.directToGrains;
     velocityDarkening = 1.0 - juce::jlimit (0.0, 1.0, (double) velocity);
     const double toneHz = 20000.0 * std::pow (2.0, -velocityToneOctaves * velocityDarkening);
     toneCoeff = velocityDarkening > 0.0 ? 1.0 - std::exp (-juce::MathConstants<double>::twoPi * juce::jmin (toneHz, sampleRate * 0.45) / sampleRate) : 1.0;
@@ -173,12 +200,6 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const int transientEndFade = (int) (sampleRate * 0.020);
     const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
 
-    // Up to the middle the grains fade in, from there the sample's start fades out;
-    // below it the sample carries on under the grains
-    const float d = s.directToGrains;
-    const float directStart = juce::jmin (1.0f, 2.0f - 2.0f * d), directTail = juce::jmax (0.0f, 1.0f - 2.0f * d);
-    const float grainStart = juce::jmax (0.0f, 2.0f * d - 1.0f), grainTail = juce::jmin (1.0f, 2.0f * d);
-
     auto curve = [this] (double length, double power)
     {
         const double progress = length > 0.0 ? juce::jmin (1.0, phase / length) : 1.0;
@@ -203,13 +224,28 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         mainPlayhead = juce::jmin (mainPlayhead, maxPlayhead);
 
         const double filterCurve = cube (1.0 - filterPhase);
-        const double pitchSemitones = sound->shape.pitch + s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
-        const double pitch = sourceStep * std::pow (2.0, pitchSemitones / 12.0);
-        const double density = 5.0 + cube (1.0 - densityPhase) * (1.0 - densityPhase) * 145.0;
+        const double densityCurve = cube (1.0 - densityPhase) * (1.0 - densityPhase);
+        const double density = s.grainDensity * (sparsest + (1.0 - sparsest) * densityCurve);
 
-        const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
-        const double g = juce::jlimit (0.001, 20.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (cutoff / sampleRate, 0.45)));
+        if (phase % controlInterval == 0)
+        {
+            const double semitones = s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
+            const double ratio = std::pow (2.0, semitones / 12.0);
+            pitch = sourceStep * ratio * std::pow (2.0, sound->shape.pitch / 12.0);
+            bodyStep = sound->shape.bodyHz * ratio / sampleRate;
+
+            const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
+            filterG = std::tan (juce::MathConstants<double>::pi * juce::jlimit (0.0002, 0.45, cutoff / sampleRate));
+        }
+        const double g = filterG;
         const double r = 1.0 / s.filterRes;
+
+        // Up to the middle the grains fade in, from there the sample's start fades out;
+        // below it the sample carries on under the grains
+        direct += (s.directToGrains - direct) * smoothing;
+        const float d = (float) direct;
+        const float directStart = juce::jmin (1.0f, 2.0f - 2.0f * d), directTail = juce::jmax (0.0f, 1.0f - 2.0f * d);
+        const float grainStart = juce::jmax (0.0f, 2.0f * d - 1.0f), grainTail = juce::jmin (1.0f, 2.0f * d);
 
         const bool attacking = attackPhase < 1.0;
         const bool holding = ! attacking && holdPhase < 1.0 && s.holdMs > 0.0f;
@@ -249,7 +285,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         }
 
         // Sparse grains are boosted, so the texture doesn't thin out with the density
-        const float grainAmp = (float) (amp * (1.0 + (1.0 - (density - 5.0) / 145.0) * 1.5));
+        const float grainAmp = (float) (amp * (1.0 + (1.0 - densityCurve) * 1.5));
         float grainL = 0.0f, grainR = 0.0f;
         for (auto& grain : grains)
         {
@@ -259,7 +295,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             const int index = (int) grain.position;
             if (index >= 0 && index + 1 < sourceLength)
             {
-                const float window = (float) (0.5 * (1.0 - std::cos (juce::MathConstants<double>::twoPi * grain.windowPhase)));
+                const float window = hann (grain.windowPhase);
                 const float frac = (float) (grain.position - index);
                 float l = readSource (sourceL, sourceLength, index, frac);
                 float rr = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
@@ -317,7 +353,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             out[0] += body;
             out[1] += body;
         }
-        bodyPhase += sound->shape.bodyHz * std::pow (2.0, (pitchSemitones - sound->shape.pitch) / 12.0) / sampleRate;
+        bodyPhase += bodyStep;
         bodyPhase -= std::floor (bodyPhase);
 
         for (int ch = 0; ch < 2; ++ch)

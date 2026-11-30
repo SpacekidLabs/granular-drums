@@ -90,6 +90,12 @@ private:
     double bodyPhase = 0.0; // starts at 0 with every hit
     double bodyLevel = 0.0;
     double outputGain[2] = { 1.0, 1.0 };
+    double direct = 0.5;
+
+    // Worked out every few samples
+    double pitch = 1.0;
+    double bodyStep = 0.0;
+    double filterG = 0.0;
 
     float velocityGain = 1.0f;
     double velocityDarkening = 0.0;

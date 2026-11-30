@@ -22,6 +22,7 @@ struct PadSettings
     int choke = 0;      // 0: none
     float grainSizeMs = 30.0f;
     float grainSprayMs = 10.0f;
+    float grainDensity = 150.0f; // grains per second at the start
     float filterRes = 0.707f;
     float reverse = 0.1f;
     float variation = 0.5f;      // 0: every hit the same; 0.5: the amounts below; 1: twice that
@@ -51,15 +52,16 @@ private:
         std::atomic<float>* level = nullptr;
         std::atomic<float>* pan = nullptr;
         std::atomic<float>* choke = nullptr;
+        std::atomic<float>* grainSize = nullptr;
+        std::atomic<float>* grainSpray = nullptr;
+        std::atomic<float>* grainDensity = nullptr;
+        std::atomic<float>* grainReverse = nullptr;
     };
 
     std::array<PadParams, numPads> pads;
     std::atomic<float>* globalPitch;
     std::atomic<float>* globalDecay;
-    std::atomic<float>* grainSize;
-    std::atomic<float>* grainSpray;
     std::atomic<float>* filterRes;
-    std::atomic<float>* reverse;
     std::atomic<float>* variation;
     std::atomic<float>* directToGrains;
     std::atomic<float>* filterSweepTime;
