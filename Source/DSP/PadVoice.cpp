@@ -6,6 +6,11 @@ namespace
 // Level falls with velocity to this power: -9 dB at half, -30 dB at a tenth
 constexpr float velocityCurve = 1.5f;
 
+// After the hold the level falls to this, at this speed, whatever the decay; the
+// decay shapes what is left. It keeps the punch of long hits.
+constexpr double punchFloor = 0.45;
+constexpr double punchSeconds = 0.018;
+
 inline float interpolateCubic (float ym1, float y0, float y1, float y2, float frac)
 {
     const float a = -0.5f * ym1 + 1.5f * y0 - 1.5f * y1 + 0.5f * y2;
@@ -37,6 +42,8 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     fading = false;
     fadeGain = 1.0f;
     phase = 0;
+    attackPhase = holdPhase = decayPhase = densityPhase = filterPhase = 0.0;
+    punch = 1.0;
     velocityGain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), velocityCurve);
 
     hitDecayJitter = 1.0 + vary (0.15);
@@ -82,7 +89,7 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
             continue;
 
         g.active = true;
-        const double progress = ampLength > 0 ? juce::jmin (1.0, (double) phase / ampLength) : 0.0;
+        const double progress = decayPhase;
 
         const double jitterSamples = juce::jmin (sound->sampleRate * s.grainSprayMs * 0.001, sourceLength * 0.25);
         const float fixedOffset = character.nextBipolar(), otherOffset = random.nextBipolar();
@@ -127,20 +134,12 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const float* sourceL = source.getReadPointer (0);
     const float* sourceR = source.getNumChannels() > 1 ? source.getReadPointer (1) : nullptr;
 
-    ampLength = (int) (sampleRate * s.decay * hitDecayJitter);
-    int attackSamples = (int) (sampleRate * 0.0015);
-    int decaySamples = (int) (sampleRate * 0.050);
-    const double sustainLevel = 0.05 + 0.1 * s.decay;
-    int releaseSamples = ampLength - attackSamples - decaySamples;
-    if (releaseSamples < 1)
-    {
-        attackSamples = (int) (ampLength * 0.05);
-        decaySamples = (int) (ampLength * 0.25);
-        releaseSamples = juce::jmax (1, ampLength - attackSamples - decaySamples);
-    }
-
-    const double filterLength = sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale;
-    const double densityLength = sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter;
+    const double attackStep = 1.0 / juce::jmax (1.0, sampleRate * s.attackMs * 0.001);
+    const double holdStep = 1.0 / juce::jmax (1.0, sampleRate * s.holdMs * 0.001);
+    const double decayStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * hitDecayJitter);
+    const double punchCoeff = std::exp (-1.0 / (sampleRate * punchSeconds));
+    const double filterStep = 1.0 / juce::jmax (1.0, sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale);
+    const double densityStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter);
     const int transientStartFade = (int) (sampleRate * 0.008);
     const int transientEndFade = (int) (sampleRate * 0.020);
     const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
@@ -156,6 +155,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         const double progress = length > 0.0 ? juce::jmin (1.0, phase / length) : 1.0;
         return std::pow (1.0 - progress, power);
     };
+    auto cube = [] (double x) { return x * x * x; };
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -173,24 +173,20 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         // Hold the playhead near the end, so the tail stays granular
         mainPlayhead = juce::jmin (mainPlayhead, maxPlayhead);
 
-        const double filterCurve = curve (filterLength, 3.0);
+        const double filterCurve = cube (1.0 - filterPhase);
         const double pitchSemitones = sound->shape.pitch + s.pitch + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
         const double pitch = sourceStep * std::pow (2.0, pitchSemitones / 12.0);
-        const double density = 5.0 + curve (densityLength, 4.0) * 145.0;
+        const double density = 5.0 + cube (1.0 - densityPhase) * (1.0 - densityPhase) * 145.0;
 
         const double cutoff = sound->shape.cutoff * std::pow (2.0, sound->shape.sweepOctaves * filterCurve);
         const double g = juce::jlimit (0.001, 20.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (cutoff / sampleRate, 0.45)));
         const double r = 1.0 / s.filterRes;
 
-        double amp;
-        if (phase < attackSamples)
-            amp = (double) phase / attackSamples;
-        else if (phase < attackSamples + decaySamples)
-            amp = sustainLevel + (1.0 - sustainLevel) * std::pow (1.0 - (double) (phase - attackSamples) / decaySamples, 3.0);
-        else
-            amp = sustainLevel * std::pow (1.0 - juce::jmin (1.0, (double) (phase - attackSamples - decaySamples) / releaseSamples), 3.0);
+        const bool attacking = attackPhase < 1.0;
+        const bool holding = ! attacking && holdPhase < 1.0 && s.holdMs > 0.0f;
+        const double amp = attacking ? attackPhase : (punchFloor + (1.0 - punchFloor) * punch) * cube (1.0 - decayPhase);
 
-        if (phase >= ampLength || (phase > attackSamples && amp <= 0.001) || (fading && fadeGain <= 0.0f))
+        if (decayPhase >= 1.0 || (decayPhase > 0.0 && amp <= 0.0005) || (fading && fadeGain <= 0.0f))
         {
             stop();
             return;
@@ -293,6 +289,17 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             right[i] += lastRight;
 
         mainPlayhead += sourceStep;
+        filterPhase = juce::jmin (1.0, filterPhase + filterStep);
+        densityPhase = juce::jmin (1.0, densityPhase + densityStep);
+        if (attacking)
+            attackPhase += attackStep;
+        else if (holding)
+            holdPhase += holdStep;
+        else
+        {
+            decayPhase = juce::jmin (1.0, decayPhase + decayStep);
+            punch *= punchCoeff;
+        }
         ++phase;
     }
 }

@@ -65,6 +65,13 @@ void migrateState (juce::ValueTree& state)
     if (getParam (state, "distortionEnable", 1.0f) < 0.5f)
         setParam (state, "distortionOutput", 1.0f);
 
+    // The attack was fixed, and there was no hold
+    for (int i = 0; i < numPads; ++i)
+    {
+        setParam (state, "attack" + juce::String (i), 1.5f);
+        setParam (state, "hold" + juce::String (i), 0.0f);
+    }
+
     // The four jitters became Variation, where 0.5 is what their defaults were
     setParam (state, "variation", juce::jlimit (0.0f, 1.0f, 0.125f * (getParam (state, "globalAnalogDrift", 0.75f) / 0.75f
                                                                       + getParam (state, "globalGrainSizeJitter", 0.2f) / 0.2f
@@ -275,8 +282,8 @@ double GranularDrumsProcessor::getTailLengthSeconds() const
 {
     double longest = 0.0;
     for (const auto& pad : kitSettings.read())
-        longest = juce::jmax (longest, (double) pad.decay);
-    return longest * 1.15 + 0.01; // the decay varies by up to 15%
+        longest = juce::jmax (longest, 0.001 * pad.attackMs + 0.001 * pad.holdMs + pad.decay * 1.3); // the decay varies by up to 30%
+    return longest + 0.01;
 }
 
 int GranularDrumsProcessor::getNumPrograms()
@@ -652,27 +659,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < numPads; ++i)
     {
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID ("pitch" + juce::String (i), 1),
-            "Pad " + juce::String (i + 1) + " Pitch",
-            juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), // 0.1st steps
-            0.0f
-        ));
-        
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID ("decay" + juce::String (i), 1),
-            "Pad " + juce::String (i + 1) + " Decay",
-            juce::NormalisableRange<float> (0.01f, 3.0f, 0.01f, 0.4f), // 10ms steps, 0.4 skew
-            roleShape (i).decay
-        ));
-        
-        params.push_back (std::make_unique<juce::AudioParameterBool> (
-            juce::ParameterID ("mono" + juce::String (i), 1),
-            "Pad " + juce::String (i + 1) + " Mono",
-            false
-        ));
+        const juce::String n (i);
+        const auto& shape = roleShape (i);
+        auto addFloat = [&] (const char* id, const char* name, juce::NormalisableRange<float> range, float defaultValue)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id + n, 1),
+                                                                           "Pad " + juce::String (i + 1) + " " + name, range, defaultValue));
+        };
+
+        addFloat ("pitch", "Pitch", { -24.0f, 24.0f, 0.1f }, 0.0f);
+        addFloat ("attack", "Attack", { 0.1f, 200.0f, 0.1f, 0.35f }, shape.attackMs);
+        addFloat ("hold", "Hold", { 0.0f, 500.0f, 0.1f, 0.35f }, shape.holdMs);
+        addFloat ("decay", "Decay", { 0.01f, 3.0f, 0.01f, 0.4f }, shape.decay);
+
+        params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("mono" + n, 1),
+                                                                      "Pad " + juce::String (i + 1) + " Mono", false));
     }
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (

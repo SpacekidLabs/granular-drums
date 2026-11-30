@@ -67,6 +67,26 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     addEngineKnob ("globalFilterSweepTime", "SWEEP TIME", " s");
     addEngineKnob ("globalPitchSweepDepth", "SWEEP DEPTH", " st");
 
+    auto addPadKnob = [this] (const char* id, const char* text, const char* suffix)
+    {
+        auto knob = std::make_unique<Knob> (audioProcessor.getAPVTS(), id + juce::String (selectedPad), text, suffix);
+        addChildComponent (*knob);
+        padKnobs.push_back ({ std::move (knob), id });
+    };
+
+    addPadKnob ("pitch", "PITCH", " st");
+    addPadKnob ("attack", "ATTACK", " ms");
+    addPadKnob ("hold", "HOLD", " ms");
+    addPadKnob ("decay", "DECAY", " s");
+
+    for (int i = 0; i < numPads; ++i)
+    {
+        auto* button = padSelectButtons.add (new juce::TextButton (juce::String (i + 1)));
+        button->setColour (juce::TextButton::buttonOnColourId, roleColour (i));
+        button->onClick = [this, i] { selectPad (i); };
+        addChildComponent (button);
+    }
+
     // Master Distortion setup
     distortionEnableButton.setButtonText ("MACKITY");
     distortionEnableButton.setClickingTogglesState (true);
@@ -101,6 +121,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     padGrid.onPadClicked = [this] (int padIndex)
     {
         audioProcessor.triggerPad (padIndex);
+        selectPad (padIndex);
     };
     
     padGrid.onPadRandomizeClicked = [this] (int padIndex) {
@@ -125,6 +146,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     // Initialise UI with current state if processor already has data
     updateWaveforms();
     
+    selectPad (0);
     setTabActive (Tab::sampler);
     
     startTimerHz (30);
@@ -203,8 +225,12 @@ void GranularDrumsEditor::paint (juce::Graphics& g)
         g.drawText ("ENGINE CONTROLS", leftPanelX, contentY + juce::roundToInt (20.0f * scale), panelWidth, juce::roundToInt (25.0f * scale),
                     juce::Justification::centred, true);
 
+        g.drawText ("PAD " + juce::String (selectedPad + 1) + " " + roleName (selectedPad).toUpperCase(),
+                    rightPanelX, contentY + juce::roundToInt (20.0f * scale), panelWidth, juce::roundToInt (25.0f * scale),
+                    juce::Justification::centred, true);
+
         g.setFont (juce::FontOptions (13.0f * scale).withStyle ("Bold"));
-        g.drawText ("MACKITY MASTER DSP", rightPanelX, contentY + juce::roundToInt (25.0f * scale), panelWidth, juce::roundToInt (35.0f * scale),
+        g.drawText ("MACKITY MASTER DSP", leftPanelX, mackityArea.getY() - juce::roundToInt (22.0f * scale), panelWidth, juce::roundToInt (20.0f * scale),
                     juce::Justification::centred, true);
     }
 }
@@ -314,18 +340,38 @@ void GranularDrumsEditor::resized()
         // Spacing
         leftArea.removeFromBottom (juce::roundToInt (10.0f * scale));
         
+        mackityArea = leftArea.removeFromBottom (juce::roundToInt (70.0f * scale));
+        leftArea.removeFromBottom (juce::roundToInt (30.0f * scale)); // its title
+        auto mackity = mackityArea;
+        auto rEnable = mackity.removeFromLeft (mackity.getWidth() / 3).reduced (juce::roundToInt (5.0f * scale));
+        distortionEnableButton.setBounds (rEnable.withSizeKeepingCentre (rEnable.getWidth(), juce::roundToInt (28.0f * scale)));
+        layoutKnobs ({ &distortionDriveKnob, &distortionOutputKnob }, mackity, 2, scale);
+
         juce::Array<Knob*> knobs { &globalPitchKnob, &globalDecayKnob };
         for (auto* knob : engineKnobs)
             knobs.add (knob);
         layoutKnobs (knobs, leftArea, 3, scale);
         
-        // --- Right Panel Layout (Mackity DSP) ---
+        // --- Right Panel Layout (selected pad) ---
         auto rightArea = rightPanelBounds.reduced (juce::roundToInt (25.0f * scale));
-        rightArea.removeFromTop (juce::roundToInt (35.0f * scale)); // spacer for title
-        auto mackityArea = rightArea.removeFromTop (juce::roundToInt (80.0f * scale));
-        auto rEnable = mackityArea.removeFromLeft (mackityArea.getWidth() / 3).reduced (juce::roundToInt (5.0f * scale));
-        distortionEnableButton.setBounds (rEnable.withSizeKeepingCentre (rEnable.getWidth(), juce::roundToInt (28.0f * scale)));
-        layoutKnobs ({ &distortionDriveKnob, &distortionOutputKnob }, mackityArea, 2, scale);
+        rightArea.removeFromTop (juce::roundToInt (30.0f * scale)); // spacer for title
+
+        const int buttonH = juce::roundToInt (24.0f * scale);
+        const int buttonGap = juce::roundToInt (4.0f * scale);
+        for (int row = 0; row < 2; ++row)
+        {
+            auto rowArea = rightArea.removeFromTop (buttonH + buttonGap);
+            const int buttonW = rowArea.getWidth() / 8;
+            for (int c = 0; c < 8; ++c)
+                padSelectButtons[row * 8 + c]->setBounds (rowArea.removeFromLeft (buttonW).reduced (buttonGap / 2));
+        }
+
+        rightArea.removeFromTop (juce::roundToInt (10.0f * scale));
+        juce::Array<Knob*> knobsOfPad;
+        for (auto& padKnob : padKnobs)
+            knobsOfPad.add (padKnob.knob.get());
+        // Room for five rows
+        layoutKnobs (knobsOfPad, rightArea.withHeight (rightArea.getHeight() / 5 * ((knobsOfPad.size() + 3) / 4)), 4, scale);
     }
 }
 
@@ -369,12 +415,28 @@ void GranularDrumsEditor::setTabActive (Tab newTab)
     for (auto* knob : engineKnobs)
         knob->setVisible (isEngine);
 
+    for (auto& padKnob : padKnobs)
+        padKnob.knob->setVisible (isEngine);
+    for (auto* button : padSelectButtons)
+        button->setVisible (isEngine);
+
     distortionEnableButton.setVisible (isEngine);
     distortionDriveKnob.setVisible (isEngine);
     distortionOutputKnob.setVisible (isEngine);
     
     resized();
     repaint();
+}
+
+void GranularDrumsEditor::selectPad (int padIndex)
+{
+    selectedPad = padIndex;
+    for (auto& padKnob : padKnobs)
+        padKnob.knob->attach (padKnob.id + juce::String (selectedPad));
+    for (int i = 0; i < numPads; ++i)
+        padSelectButtons[i]->setToggleState (i == selectedPad, juce::dontSendNotification);
+    if (activeTab == Tab::engine)
+        repaint();
 }
 
 void GranularDrumsEditor::updateWaveforms()

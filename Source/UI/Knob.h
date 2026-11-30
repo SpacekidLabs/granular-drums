@@ -11,7 +11,6 @@ public:
         : state (stateToUse)
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 45, 15);
         slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour::fromString ("#FFA0A0A0"));
         slider.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour::fromString ("#FFC4A673"));
@@ -45,6 +44,8 @@ public:
         label.setJustificationType (sideLabel ? juce::Justification::centredRight : juce::Justification::centred);
         label.setBounds (sideLabel ? area.removeFromLeft (juce::roundToInt (75.0f * scale))
                                    : area.removeFromTop (juce::roundToInt (16.0f * scale)));
+        slider.setTextBoxStyle (sideLabel ? juce::Slider::TextBoxLeft : juce::Slider::TextBoxBelow, false,
+                                juce::roundToInt (juce::jmax (45.0f, (sideLabel ? 45.0f : 70.0f) * scale)), juce::roundToInt (juce::jmax (13.0f, 14.0f * scale)));
         slider.setBounds (area);
     }
 

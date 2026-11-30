@@ -169,7 +169,7 @@ public:
             
             // Draw PAD Number overlay so it still looks like a pad
             float padScale = height / 59.0f;
-            g.setColour (textColour);
+            g.setColour (isDown || isPlayingHighlight ? textColour : juce::Colour (0xffa0a0a0));
             g.setFont (juce::FontOptions(12.0f * padScale));
             g.drawText (juce::String (index + 1) + " " + roleName (index), getLocalBounds().reduced (juce::roundToInt (6.0f * padScale)), juce::Justification::bottomLeft, false);
             

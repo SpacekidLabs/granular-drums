@@ -10,6 +10,8 @@ constexpr int firstPadNote = 36;
 struct PadSettings
 {
     float pitch = 0.0f;
+    float attackMs = 1.0f;
+    float holdMs = 10.0f;
     float decay = 0.3f;
     bool mono = false;
     float grainSizeMs = 30.0f;
@@ -35,6 +37,8 @@ private:
     struct PadParams
     {
         std::atomic<float>* pitch = nullptr;
+        std::atomic<float>* attack = nullptr;
+        std::atomic<float>* hold = nullptr;
         std::atomic<float>* decay = nullptr;
         std::atomic<float>* mono = nullptr;
     };

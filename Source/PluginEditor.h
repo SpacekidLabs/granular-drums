@@ -26,6 +26,7 @@ public:
         engine
     };
     void setTabActive (Tab newTab);
+    void selectPad (int padIndex);
     
     // Timer override
     void timerCallback() override;
@@ -57,6 +58,17 @@ private:
 
     Knob globalPitchKnob, globalDecayKnob;
     juce::OwnedArray<Knob> engineKnobs;
+
+    // Settings of the selected pad
+    struct PadKnob
+    {
+        std::unique_ptr<Knob> knob;
+        juce::String id;
+    };
+    std::vector<PadKnob> padKnobs;
+    juce::OwnedArray<juce::TextButton> padSelectButtons;
+    int selectedPad = 0;
+    juce::Rectangle<int> mackityArea;
 
     // Master Distortion controls
     juce::TextButton distortionEnableButton;

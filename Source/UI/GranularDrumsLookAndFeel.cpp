@@ -94,8 +94,8 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
     g.setColour (button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId));
     
     auto cornerSize = juce::jmin (button.getWidth(), button.getHeight()) / 6;
-    g.drawText (button.getButtonText(),
-                button.getLocalBounds().reduced (cornerSize, 0),
-                juce::Justification::centred, false);
+    g.drawFittedText (button.getButtonText(),
+                      button.getLocalBounds().reduced (cornerSize, 0),
+                      juce::Justification::centred, 1, 0.6f);
 }
 

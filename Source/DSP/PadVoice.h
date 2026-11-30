@@ -77,7 +77,16 @@ private:
     double sampleRate = 44100.0;
     double sourceStep = 1.0; // source samples per output sample, unpitched
     int phase = 0;
-    int ampLength = 0;
+
+    // Progress through each stage, 0 to 1. Advanced by what the controls say now, so
+    // moving them changes the speed and never the level.
+    double attackPhase = 0.0;
+    double holdPhase = 0.0;
+    double decayPhase = 0.0;
+    double densityPhase = 0.0;
+    double filterPhase = 0.0;
+    double punch = 1.0;
+
     float velocityGain = 1.0f;
     double startPitch = 0.0;
     double hitPitchJitter = 0.0;

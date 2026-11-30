@@ -308,3 +308,85 @@ public:
 };
 
 static VariationTests variationTests;
+
+class EnvelopeTests : public juce::UnitTest
+{
+public:
+    EnvelopeTests() : UnitTest ("Envelope") {}
+
+    static constexpr double sr = 48000.0;
+
+    // Plays a steady tone through one pad, with its settings given block by block
+    static Buffer play (std::function<void (PadSettings&, int)> change, int length = 48000, int pad = 14)
+    {
+        // The sample alone, so the level is the envelope
+        static const auto tone = sine (400.0, 1.0, sr, 0.8f);
+        PadEngine engine;
+        engine.prepare (sr);
+        engine.setPadSound (pad, new PadSound (tone, sr, 0, 48000, 5, pad));
+        KitSettings kit;
+        auto& s = kit[(size_t) pad];
+        s.variation = 0.0f;
+        s.directToGrains = 0.0f;
+        s.pitchSweepDepth = 0.0f;
+        Buffer out (2, length);
+        out.clear();
+        for (int pos = 0; pos < length; pos += 64)
+        {
+            change (s, pos);
+            PadEventList events;
+            if (pos == 0)
+                events.add ({ 0, pad, 1.0f });
+            const int n = juce::jmin (64, length - pos);
+            Buffer view (out.getArrayOfWritePointers(), 2, pos, n);
+            engine.process (view, events, kit);
+        }
+        return out;
+    }
+
+    void runTest() override
+    {
+        beginTest ("Short and long hits both keep their punch");
+        for (float decay : { 0.05f, 0.2f, 0.8f, 3.0f })
+        {
+            const auto out = play ([decay] (PadSettings& s, int) { s.holdMs = 5.0f; s.decay = decay; });
+            const float start = db (rms (out, 48, 288)), after = db (rms (out, 2640, 480));
+            logMessage ("decay " + juce::String (decay, 2) + " s: " + juce::String (start, 1) + " dB in the first 6 ms, " + juce::String (after - start, 1) + " dB after 55 ms");
+            expect (after < start - 5.0f);
+            expect (std::abs (start - db (rms (play ([] (PadSettings& s, int) { s.holdMs = 5.0f; s.decay = 0.2f; }), 48, 288))) < 1.5f);
+        }
+
+        beginTest ("Attack and hold do what they say");
+        {
+            auto out = play ([] (PadSettings& s, int) { s.attackMs = 50.0f; s.holdMs = 100.0f; s.decay = 0.5f; });
+            expect (db (rms (out, 0, 480)) < db (rms (out, 2880, 480)) - 15.0f);
+            expect (std::abs (db (rms (out, 2880, 480)) - db (rms (out, 6000, 480))) < 0.2f);
+            expect (db (rms (out, 12000, 480)) < db (rms (out, 6000, 480)) - 5.0f);
+        }
+
+        beginTest ("Moving the controls while it plays doesn't click");
+        {
+            auto click = [] (const Buffer& b)
+            {
+                float worst = -200.0f;
+                for (int at = 4000; at + 1024 < 20000; at += 256)
+                    worst = juce::jmax (worst, db ((float) std::sqrt (Spectrum (b, at, 10, sr).band (8000.0, 24000.0))));
+                return worst;
+            };
+            const float still = click (play ([] (PadSettings& s, int) { s.attackMs = 120.0f; s.holdMs = 100.0f; s.decay = 0.4f; }));
+            juce::Random r (5);
+            float worst = -200.0f;
+            for (int k = 0; k < 20; ++k)
+                worst = juce::jmax (worst, click (play ([&r] (PadSettings& s, int)
+                {
+                    s.attackMs = r.nextBool() ? 120.0f : 20.0f;
+                    s.holdMs = r.nextFloat() * 200.0f;
+                    s.decay = 0.2f + r.nextFloat() * 2.0f;
+                })));
+            logMessage ("above 8 kHz: " + juce::String (still, 1) + " dB with the controls still, " + juce::String (worst, 1) + " dB while they jump every 64 samples");
+            expect (worst < still + 12.0f || worst < -45.0f);
+        }
+    }
+};
+
+static EnvelopeTests envelopeTests;
