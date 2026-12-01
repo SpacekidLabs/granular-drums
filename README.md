@@ -49,6 +49,6 @@ ctest --test-dir build/tests --output-on-failure
 
 ## Notes
 
-The factory sounds in `Sounds/` are SpaceKidLabs' own, from the DataBend Process Pack.
+The factory sounds in `Sounds/` are SpaceKidLabs' own, from their sample packs: DataBend Process Pack, Raw Sessions, Cybernetics, Shlims, and Trap & Tape.
 
 The source and the factory sounds are MIT licensed. See [LICENSE](LICENSE). The released plug-ins use JUCE under its free Starter licence. The plug-ins contain other software under its own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).

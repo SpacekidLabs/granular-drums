@@ -17,7 +17,8 @@ public:
     {
         const auto names = GranularDrumsProcessor::getFactorySounds();
         beginTest ("Every sound loads and gives all pads a hit");
-        expectEquals (names.size(), 8);
+        expectEquals (names.size(), 40);
+        expectEquals (names[0], juce::String ("Drum Loop 2"));
         for (int i = 0; i < names.size(); ++i)
         {
             GranularDrumsProcessor proc;

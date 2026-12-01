@@ -87,8 +87,9 @@ target_sources(GranularDrums
         Source/UI/FileDragButton.h
 )
 
-# The factory sounds, in the order of their names
+# The factory sounds, in the order of their names; a new instance opens with the first
 file(GLOB FACTORY_SOUNDS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Sounds/*.flac")
+list(SORT FACTORY_SOUNDS COMPARE NATURAL)
 juce_add_binary_data(GranularDrumsSounds HEADER_NAME FactorySounds.h NAMESPACE FactorySounds SOURCES ${FACTORY_SOUNDS})
 
 # Compile options

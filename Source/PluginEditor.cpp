@@ -255,7 +255,7 @@ void GranularDrumsEditor::chooseSound()
     juce::PopupMenu menu;
     for (int i = 0; i < names.size(); ++i)
         menu.addItem (i + 1, names[i], true, sample != nullptr && sample->name == names[i]);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundsButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundsButton).withMinimumNumColumns (2), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
     {
         if (safe != nullptr && id > 0)
             safe->audioProcessor.loadFactorySound (id - 1);
