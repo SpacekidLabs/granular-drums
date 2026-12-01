@@ -29,8 +29,8 @@ FetchContent_MakeAvailable(juce clap-juce-extensions)
 juce_add_plugin(GranularDrums
     COMPANY_NAME "SpaceKidLabs"
     PRODUCT_NAME "Granular Drums"
-    BUNDLE_ID "com.antigravityaudio.granulardrums"
-    PLUGIN_MANUFACTURER_CODE Anti
+    BUNDLE_ID "com.spacekidlabs.granulardrums"
+    PLUGIN_MANUFACTURER_CODE SpKL
     PLUGIN_CODE GrDr
     FORMATS VST3
     IS_SYNTH TRUE
@@ -118,7 +118,7 @@ target_link_libraries(GranularDrums
 )
 
 clap_juce_extensions_plugin(TARGET GranularDrums
-    CLAP_ID "com.antigravityaudio.granulardrums"
+    CLAP_ID "com.spacekidlabs.granulardrums"
     CLAP_FEATURES instrument sampler drum-machine stereo
 )
 

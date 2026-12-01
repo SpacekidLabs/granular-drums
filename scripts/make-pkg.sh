@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 NAME="Granular Drums"
 TARGET="GranularDrums"
-PKG_ID="com.antigravityaudio.granulardrums.pkg"
+PKG_ID="com.spacekidlabs.granulardrums.pkg"
 VERSION="$(sed -n 's/^project([A-Za-z]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 BUILD_DIR="build/universal"
 BUNDLES="$BUILD_DIR/${TARGET}_artefacts/Release"
