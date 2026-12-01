@@ -27,7 +27,7 @@ FetchContent_MakeAvailable(juce clap-juce-extensions)
 
 # Add our plugin
 juce_add_plugin(GranularDrums
-    COMPANY_NAME "Antigravity Audio"
+    COMPANY_NAME "SpaceKidLabs"
     PRODUCT_NAME "Granular Drums"
     BUNDLE_ID "com.antigravityaudio.granulardrums"
     PLUGIN_MANUFACTURER_CODE Anti
