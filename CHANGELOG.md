@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - 32 more factory sounds, 40 in all: jams, synths, junk, noise, water, textures and processed recordings, for different timbres. A new instance still opens with the same one.
 
