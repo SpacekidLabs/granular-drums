@@ -19,7 +19,7 @@ It installs these two plug-ins and nothing else:
 
 ## Build
 
-You need CMake 3.22 or newer, the Xcode Command Line Tools, and network access on the first configure (CMake fetches pinned versions of JUCE 8.0.4 and clap-juce-extensions).
+You need CMake 3.22 or newer, the Xcode Command Line Tools, and network access on the first configure (CMake fetches pinned versions of JUCE 8.0.17 and clap-juce-extensions).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -51,4 +51,4 @@ ctest --test-dir build/tests --output-on-failure
 
 The factory sounds in `Sounds/` are SpaceKidLabs' own, from the DataBend Process Pack.
 
-MIT licensed. See [LICENSE](LICENSE). The plug-ins contain other software under its own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).
+The source and the factory sounds are MIT licensed. See [LICENSE](LICENSE). The released plug-ins use JUCE under its free Starter licence. The plug-ins contain other software under its own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).

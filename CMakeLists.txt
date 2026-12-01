@@ -14,8 +14,8 @@ option(GRANULARDRUMS_BUILD_TESTS "Build the offline tests" OFF)
 include(FetchContent)
 FetchContent_Declare(
     juce
-    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.4.tar.gz
-    URL_HASH SHA256=0effe9823a6fd8a4f98e5c08be7d308350e417b2d15dcf34011e778fefbbf005
+    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.17-security.tar.gz
+    URL_HASH SHA256=d37bab9f2330c50f42ba979575f6b55d5d3b23fa94221c2e57cac3abb69ac6d9
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_Declare(

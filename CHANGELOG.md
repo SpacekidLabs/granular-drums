@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+The first release. The list is against the earlier development builds.
+
+- JUCE 8.0.17 and the VST3 SDK 3.8.0 (MIT). Reading malformed WAV and AIFF files no longer crashes.
 - Eight factory sounds, under Sounds. A new instance opens with the first one; saved sessions keep theirs.
 - The vendor is SpaceKidLabs, and the plug-in IDs and codes changed with it. Sessions made with earlier builds look for the old plug-in; keep that copy installed to open them.
 - The four mod slots, the LFO and the resonator are gone (17 parameters). Sessions that used them still open and play without them; automation of those parameters does nothing.
