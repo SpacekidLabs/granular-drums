@@ -37,6 +37,8 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     void startAnalysis (const juce::File& file);
+    static juce::StringArray getFactorySounds();
+    void loadFactorySound (int index);
     void triggerPad (int padIndex);
 
     // A kit is one file with its sound, settings and pattern. Both return an error, or nothing.
@@ -96,6 +98,7 @@ public:
 
 private:
     void handleAsyncUpdate() override;
+    bool untouched = true; // nothing was loaded or restored yet
     void _rememberPattern();
     juce::ValueTree _createState();
     void _applyState (juce::ValueTree newState);

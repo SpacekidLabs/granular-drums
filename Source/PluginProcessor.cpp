@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FactorySounds.h"
 #include <algorithm>
 
 namespace
@@ -434,7 +435,26 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
 void GranularDrumsProcessor::startAnalysis (const juce::File& file)
 {
+    untouched = false;
     analysisEngine.startAnalysis (file);
+}
+
+juce::StringArray GranularDrumsProcessor::getFactorySounds()
+{
+    juce::StringArray names;
+    for (int i = 0; i < FactorySounds::namedResourceListSize; ++i)
+        names.add (juce::String::fromUTF8 (FactorySounds::originalFilenames[i]).upToLastOccurrenceOf (".", false, false));
+    return names;
+}
+
+void GranularDrumsProcessor::loadFactorySound (int index)
+{
+    if (! juce::isPositiveAndBelow (index, FactorySounds::namedResourceListSize))
+        return;
+    untouched = false;
+    int size = 0;
+    const auto* data = FactorySounds::getNamedResource (FactorySounds::namedResourceList[index], size);
+    analysisEngine.startAnalysis (data, (size_t) size, getFactorySounds()[index]);
 }
 
 void GranularDrumsProcessor::triggerPad (int padIndex)
@@ -449,6 +469,9 @@ bool GranularDrumsProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* GranularDrumsProcessor::createEditor()
 {
+    // A new instance starts with a sound; one whose session was restored keeps what it had
+    if (untouched)
+        loadFactorySound (0);
     return new GranularDrumsEditor (*this);
 }
 
@@ -521,6 +544,7 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
 
 void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
 {
+    untouched = false;
     migrateState (newState);
     apvts.replaceState (newState);
     

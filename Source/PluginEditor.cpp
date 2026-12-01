@@ -64,6 +64,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     clockLabel.setColour (juce::Label::textColourId, theme::mute);
     clockLabel.setBorderSize ({});
 
+    soundsButton.onClick = [this] { chooseSound(); };
     loadKitButton.onClick = [this] { chooseKit (false); };
     saveKitButton.onClick = [this] { chooseKit (true); };
     randomKitButton.onClick = [this] { audioProcessor.randomizeAllPads(); };
@@ -99,7 +100,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         updatePadPanel();
     };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &loadKitButton, &saveKitButton, &randomKitButton, &playButton, &bpmLabel, &bpmSlider,
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &loadKitButton, &saveKitButton, &randomKitButton, &playButton, &bpmLabel, &bpmSlider,
                                                                         &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
@@ -149,7 +150,7 @@ void GranularDrumsEditor::layout()
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
     title.setBounds (head.removeFromLeft (200));
     for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 24 },
-                                        { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &loadKitButton, 72, 0 } })
+                                        { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &loadKitButton, 72, 8 }, { &soundsButton, 72, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
         head.removeFromRight (space);
@@ -245,6 +246,20 @@ void GranularDrumsEditor::showKitError (const juce::String& error)
 {
     if (error.isNotEmpty())
         audioProcessor.showError (error);
+}
+
+void GranularDrumsEditor::chooseSound()
+{
+    const auto names = GranularDrumsProcessor::getFactorySounds();
+    const auto sample = audioProcessor.getSample();
+    juce::PopupMenu menu;
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem (i + 1, names[i], true, sample != nullptr && sample->name == names[i]);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundsButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
+    {
+        if (safe != nullptr && id > 0)
+            safe->audioProcessor.loadFactorySound (id - 1);
+    });
 }
 
 void GranularDrumsEditor::chooseKit (bool save)

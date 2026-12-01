@@ -41,6 +41,7 @@ private:
     void layout();
     void updateSound();
     void updatePadPanel();
+    void chooseSound();
     void chooseKit (bool save);
     void showKitError (const juce::String& error);
     static bool isKit (const juce::StringArray& files);
@@ -50,7 +51,7 @@ private:
 
     juce::Component content;
     juce::Label title, clockLabel, bpmLabel;
-    juce::TextButton loadKitButton { "Load kit" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, playButton { "Play" };
+    juce::TextButton soundsButton { "Sounds" }, loadKitButton { "Load kit" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, playButton { "Play" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;

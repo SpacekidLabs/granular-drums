@@ -87,6 +87,10 @@ target_sources(GranularDrums
         Source/UI/FileDragButton.h
 )
 
+# The factory sounds, in the order of their names
+file(GLOB FACTORY_SOUNDS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Sounds/*.flac")
+juce_add_binary_data(GranularDrumsSounds HEADER_NAME FactorySounds.h NAMESPACE FactorySounds SOURCES ${FACTORY_SOUNDS})
+
 # Compile options
 target_compile_definitions(GranularDrums
     PUBLIC
@@ -111,6 +115,7 @@ target_link_libraries(GranularDrums
         juce::juce_gui_basics
         juce::juce_gui_extra
         juce::juce_dsp
+        GranularDrumsSounds
     PUBLIC
         juce::juce_recommended_config_flags
         $<$<NOT:$<BOOL:${GRANULARDRUMS_BUILD_TESTS}>>:juce::juce_recommended_lto_flags>

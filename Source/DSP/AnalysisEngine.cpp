@@ -13,11 +13,14 @@ AnalysisEngine::~AnalysisEngine()
     stopThread (-1);
 }
 
-void AnalysisEngine::startAnalysis (const juce::File& audioFile)
+void AnalysisEngine::startAnalysis (const juce::File& audioFile) { start ({ audioFile, nullptr, 0, audioFile.getFileName() }); }
+void AnalysisEngine::startAnalysis (const void* data, size_t size, const juce::String& name) { start ({ {}, data, size, name }); }
+
+void AnalysisEngine::start (Request newRequest)
 {
     {
         const juce::ScopedLock sl (lock);
-        requestedFile = audioFile;
+        requested = std::move (newRequest);
         hasRequest = true;
         ++request;
         result.reset();
@@ -53,18 +56,22 @@ bool AnalysisEngine::takeResult (Result& destination)
 
 juce::String AnalysisEngine::readFile (const juce::File& file, SampleData& sample, const std::function<bool (float)>& keepGoing)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
+    return read (std::unique_ptr<juce::AudioFormatReader> (formatManager.createReaderFor (file)), file.getFileName(), sample, keepGoing);
+}
+
+juce::String AnalysisEngine::read (std::unique_ptr<juce::AudioFormatReader> reader, const juce::String& name, SampleData& sample, const std::function<bool (float)>& keepGoing)
+{
     if (reader == nullptr || reader->numChannels == 0 || ! (reader->sampleRate > 0.0))
-        return "Can't read " + file.getFileName();
+        return "Can't read " + name;
     if (reader->lengthInSamples <= 1)
-        return file.getFileName() + " is empty";
+        return name + " is empty";
     if ((double) reader->lengthInSamples > maxSeconds * reader->sampleRate)
-        return file.getFileName() + " is too long (" + juce::String (juce::roundToInt (maxSeconds / 60.0)) + " minutes at most)";
+        return name + " is too long (" + juce::String (juce::roundToInt (maxSeconds / 60.0)) + " minutes at most)";
 
     const int numSamples = (int) reader->lengthInSamples;
     const int channels = (int) juce::jmin (2u, reader->numChannels);
     sample.sampleRate = reader->sampleRate;
-    sample.name = file.getFileName();
+    sample.name = name;
     sample.buffer.setSize (channels, numSamples);
 
     constexpr int chunk = 1 << 18;
@@ -73,7 +80,7 @@ juce::String AnalysisEngine::readFile (const juce::File& file, SampleData& sampl
         if (! keepGoing ((float) pos / (float) numSamples))
             return "Cancelled";
         if (! reader->read (&sample.buffer, pos, juce::jmin (chunk, numSamples - pos), pos, true, true))
-            return "Can't read " + file.getFileName();
+            return "Can't read " + name;
     }
 
     for (int ch = 0; ch < channels; ++ch)
@@ -90,13 +97,13 @@ void AnalysisEngine::run()
 {
     while (! threadShouldExit())
     {
-        juce::File file;
+        Request wanted;
         int current = 0;
         {
             const juce::ScopedLock sl (lock);
             if (hasRequest)
             {
-                file = requestedFile;
+                wanted = requested;
                 current = request;
                 hasRequest = false;
             }
@@ -118,11 +125,15 @@ void AnalysisEngine::run()
         try
         {
             auto sample = std::make_shared<SampleData>();
-            finished.error = readFile (file, *sample, [&] (float p)
+            auto keepGoing = [&] (float p)
             {
                 progress = p * 0.7f;
                 return stillWanted();
-            });
+            };
+            finished.error = wanted.data == nullptr
+                ? readFile (wanted.file, *sample, keepGoing)
+                : read (std::unique_ptr<juce::AudioFormatReader> (formatManager.createReaderFor (std::make_unique<juce::MemoryInputStream> (wanted.data, wanted.size, false))),
+                        wanted.name, *sample, keepGoing);
 
             if (finished.error.isEmpty() && stillWanted())
             {
@@ -136,7 +147,7 @@ void AnalysisEngine::run()
         catch (const std::bad_alloc&)
         {
             finished = {};
-            finished.error = "Not enough memory for " + file.getFileName();
+            finished.error = "Not enough memory for " + wanted.name;
         }
 
         bool deliver = false;

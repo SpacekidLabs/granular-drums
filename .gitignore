@@ -40,3 +40,6 @@ drag_log.txt
 *.aiff
 *.mp3
 *.flac
+
+# The factory sounds
+!Sounds/*.flac

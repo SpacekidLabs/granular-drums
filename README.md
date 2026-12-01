@@ -49,4 +49,6 @@ ctest --test-dir build/tests --output-on-failure
 
 ## Notes
 
+The factory sounds in `Sounds/` are SpaceKidLabs' own, from the DataBend Process Pack.
+
 MIT licensed. See [LICENSE](LICENSE). The plug-ins contain other software under its own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).

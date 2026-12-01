@@ -20,6 +20,7 @@ public:
     static constexpr double maxSeconds = 600.0;
 
     void startAnalysis (const juce::File& audioFile);
+    void startAnalysis (const void* audioFile, size_t size, const juce::String& name); // the data must outlive the engine
     void cancel();
 
     // True until the result has been taken
@@ -34,13 +35,22 @@ public:
     juce::String readFile (const juce::File&, SampleData&, const std::function<bool (float)>& keepGoing);
 
 private:
+    struct Request
+    {
+        juce::File file;
+        const void* data = nullptr; // a file in memory, if it isn't null
+        size_t size = 0;
+        juce::String name;
+    };
+    void start (Request);
+    juce::String read (std::unique_ptr<juce::AudioFormatReader>, const juce::String& name, SampleData&, const std::function<bool (float)>& keepGoing);
     void run() override;
 
     std::atomic<bool> analyzing { false };
     std::atomic<float> progress { 0.0f };
 
     juce::CriticalSection lock;
-    juce::File requestedFile;
+    Request requested;
     bool hasRequest = false;
     int request = 0; // counts up; results of older ones are dropped
     std::unique_ptr<Result> result;
