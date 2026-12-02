@@ -1,0 +1,72 @@
+name: Windows
+
+# Builds the Windows (x64) VST3 + CLAP and checks the VST3 with pluginval.
+# The zip is kept as a download on the run's page (Actions → Windows → the run → Artifacts),
+# for testing on Windows before it goes on a release. Unsigned: no code-signing certificate.
+
+on:
+  push:
+    branches: ["main", "windows-build"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLUGINVAL_VERSION: v1.0.4
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the VST3 and CLAP
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release --parallel
+          ls -R build/GranularDrums_artefacts/Release | head -40
+
+      - name: Run pluginval on the VST3
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pluginval.zip" \
+            "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/pluginval_Windows.zip"
+          unzip -q -o "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP/pluginval"
+          "$RUNNER_TEMP/pluginval/pluginval.exe" \
+            --strictness-level 5 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
+            --validate "$(cygpath -w "$PWD/build/GranularDrums_artefacts/Release/VST3/Granular Drums.vst3")"
+
+      - name: Make the zip
+        run: |
+          VERSION="$(sed -n 's/^project(GranularDrums VERSION \(.*\))/\1/p' CMakeLists.txt)"
+          NAME="Granular-Drums-$VERSION-windows-x64"
+          mkdir -p "target/zip/$NAME"
+          cp -R "build/GranularDrums_artefacts/Release/VST3/Granular Drums.vst3" "build/GranularDrums_artefacts/Release/CLAP/Granular Drums.clap" "target/zip/$NAME/"
+          cat > "target/zip/$NAME/INSTALL.txt" <<'EOF'
+          Granular Drums for Windows (64-bit) - SpaceKidLabs
+
+          Copy the plugin you want into your plug-in folder, then rescan plug-ins in your DAW:
+
+            Granular Drums.vst3  ->  C:\Program Files\Common Files\VST3\
+            Granular Drums.clap  ->  C:\Program Files\Common Files\CLAP\
+
+          The plugins are not code-signed. If Windows blocks the zip, right-click it,
+          choose Properties, tick "Unblock" and press OK before unzipping.
+          EOF
+          sed -i 's/$/\r/' "target/zip/$NAME/INSTALL.txt"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: target/zip/${{ env.NAME }}
+          if-no-files-found: error
