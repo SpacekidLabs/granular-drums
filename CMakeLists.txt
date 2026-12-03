@@ -85,6 +85,8 @@ target_sources(GranularDrums
         Source/UI/ValueSlider.h
         Source/UI/WavePeaks.h
         Source/UI/FileDragButton.h
+        Source/UI/UpdateBanner.cpp
+        Source/UI/UpdateBanner.h
 )
 
 # The factory sounds, in the order of their names; a new instance opens with the first

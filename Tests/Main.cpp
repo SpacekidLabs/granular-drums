@@ -6,6 +6,9 @@ int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI gui;
     juce::ArgumentList args (argc, argv);
+    // No update checks from the tests, unless one is asked for
+    if (juce::SystemStats::getEnvironmentVariable ("SPACEKIDLABS_UPDATE_TEST", {}).isEmpty())
+        setenv ("SPACEKIDLABS_UPDATE_OFF", "1", 1);
 
     if (args.containsOption ("--write-fixture"))
     {
@@ -120,6 +123,18 @@ int main (int argc, char* argv[])
         shoot (rig.proc, "error", 1100, false, 13, 2);
         GranularDrumsProcessor fresh;
         shoot (fresh, "empty", 1100, false, 0, 0);
+        if (juce::SystemStats::getEnvironmentVariable ("SPACEKIDLABS_UPDATE_TEST", {}).isNotEmpty())
+        {
+            // The banner, with a real answer from the site
+            GranularDrumsProcessor proc;
+            std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
+            editor->setSize (1100, 770);
+            gdtest::pumpMessages (5000);
+            const auto file = folder.getChildFile ("update.png");
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds()), out);
+        }
         return 0;
     }
 

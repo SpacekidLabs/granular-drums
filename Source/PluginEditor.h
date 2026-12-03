@@ -6,6 +6,7 @@
 #include "UI/PadGridComponent.h"
 #include "UI/PadPanel.h"
 #include "UI/SequencerGridComponent.h"
+#include "UI/UpdateBanner.h"
 
 // Laid out once at theme::width by theme::height, and scaled to the window
 class GranularDrumsEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
@@ -63,6 +64,7 @@ private:
     PadPanel padPanel;
     SequencerGridComponent sequencer;
     LockStrip lockStrip;
+    UpdateBanner updateBanner { "granular-drums", "Granular Drums", JucePlugin_VersionString };
 
     std::unique_ptr<juce::FileChooser> kitChooser;
     int selectedPad = 0;

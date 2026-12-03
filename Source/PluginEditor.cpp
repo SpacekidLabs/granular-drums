@@ -108,6 +108,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
                                                                         &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
+    content.addChildComponent (updateBanner); // shows itself when a newer version is out
 
     sendLookAndFeelChange(); // the sliders made their text boxes before they had a parent
     layout();
@@ -186,6 +187,9 @@ void GranularDrumsEditor::layout()
         padPanel.setBounds (middle);
     }
     sequencer.setBounds (area);
+
+    // "Update available", over the bottom of the sequencer
+    updateBanner.setBounds (juce::Rectangle<int> (560, 48).withCentre ({ theme::width / 2, theme::height - 38 }));
 }
 
 void GranularDrumsEditor::timerCallback()
