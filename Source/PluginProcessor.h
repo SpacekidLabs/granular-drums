@@ -42,9 +42,27 @@ public:
     void triggerPad (int padIndex);
 
     // A kit is one file with its sound, settings and pattern. Both return an error, or nothing.
-    juce::String saveKit (const juce::File& file);
+    // A factory kit names its factory sound instead of carrying it.
+    juce::String saveKit (const juce::File& file, bool referToFactorySound = false);
     juce::String loadKit (const juce::File& file);
     static constexpr auto kitExtension = ".gdkit";
+
+    // The factory kits, then the user's from getUserKitFolder(), each by name
+    struct Kit
+    {
+        juce::String name;
+        juce::File file;       // a user kit
+        int factoryIndex = -1; // a factory kit
+        juce::String source() const { return factoryIndex >= 0 ? "factory:" + name : file.getFullPathName(); }
+    };
+    static std::vector<Kit> getKits();
+    static int getNumFactoryKits();
+    static juce::File getUserKitFolder();
+    juce::String loadKit (const Kit&);
+
+    // The kit loaded or saved last; empty once another sound is loaded
+    juce::String getKitName() const;
+    juce::String getKitSource() const;
     void showError (const juce::String& error);
 
     // Copies, safe on any thread but the audio thread
@@ -58,6 +76,7 @@ public:
     void updateActiveSlices (bool isNewFileLoaded = false);
     void randomizeAllPads();
     void randomizePad (int padIndex);
+    void setPadRegion (int padIndex, const RegionMarker& region); // for making kits
     bool isPadPlaying (int padIndex) const { return padEngine.isPadPlaying (padIndex); }
 
     const PadEngine& getPadEngine() const { return padEngine; }
@@ -109,6 +128,8 @@ private:
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
     static bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination);
+    static bool _readFactorySound (const juce::String& name, SampleData& destination);
+    juce::String _loadKitData (const juce::MemoryBlock& contents, const Kit& kit);
     void _restorePadAssignments (const juce::ValueTree& sampleTree);
     std::vector<RegionMarker> _regionsInSelection() const;
 

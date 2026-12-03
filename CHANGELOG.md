@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Eight factory kits, each a factory sound with its pads, settings and a pattern: Boom Bap, Four on the Floor, Trap Glass, Junkyard, Found Objects, Perc Ritual, Tape Haze and Noise Forge.
+- A kit menu in the header, in place of Load kit: the factory kits, then yours, with < and > to step through them. It can still open a kit file from anywhere and show your kits folder.
+- Save kit saves into ~/Library/Application Support/SpaceKidLabs/Granular Drums/Kits by default, so your kits show in the menu. The header shows the kit you loaded or saved last, until you load another sound.
+
 ## 0.2.0
 
 - 32 more factory sounds, 40 in all: jams, synths, junk, noise, water, textures and processed recordings, for different timbres. A new instance still opens with the same one.

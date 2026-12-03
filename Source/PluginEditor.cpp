@@ -65,8 +65,12 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     clockLabel.setBorderSize ({});
 
     soundsButton.onClick = [this] { chooseSound(); };
-    loadKitButton.onClick = [this] { chooseKit (false); };
-    saveKitButton.onClick = [this] { chooseKit (true); };
+    kitButton.onClick = [this] { showKitMenu(); };
+    previousKitButton.onClick = [this] { stepKit (-1); };
+    nextKitButton.onClick = [this] { stepKit (1); };
+    previousKitButton.setTooltip ("Previous kit");
+    nextKitButton.setTooltip ("Next kit");
+    saveKitButton.onClick = [this] { saveKit(); };
     randomKitButton.onClick = [this] { audioProcessor.randomizeAllPads(); };
     playButton.onClick = [this] { audioProcessor.setSequencerPlaying (! audioProcessor.isSequencerPlaying()); };
 
@@ -100,7 +104,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         updatePadPanel();
     };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &loadKitButton, &saveKitButton, &randomKitButton, &playButton, &bpmLabel, &bpmSlider,
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &playButton, &bpmLabel, &bpmSlider,
                                                                         &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
@@ -150,7 +154,8 @@ void GranularDrumsEditor::layout()
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
     title.setBounds (head.removeFromLeft (200));
     for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 24 },
-                                        { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &loadKitButton, 72, 8 }, { &soundsButton, 72, 0 } })
+                                        { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 170, 3 }, { &previousKitButton, 26, 8 },
+                                        { &soundsButton, 72, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
         head.removeFromRight (space);
@@ -194,6 +199,9 @@ void GranularDrumsEditor::timerCallback()
         bpmSlider.setValue (synced ? audioProcessor.getHostBpm() : audioProcessor.getSequencerBpm(), juce::dontSendNotification);
     bpmSlider.setEnabled (! synced);
     clockLabel.setText (synced ? "Follows the DAW" : "Internal clock", juce::dontSendNotification);
+    const auto kitName = audioProcessor.getKitName();
+    kitButton.setButtonText (kitName.isEmpty() ? "Kits" : kitName);
+    kitButton.setTooltip (kitName.isEmpty() ? "Factory kits and yours" : kitName);
     const bool playing = audioProcessor.isSequencerPlaying();
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
@@ -262,23 +270,100 @@ void GranularDrumsEditor::chooseSound()
     });
 }
 
-void GranularDrumsEditor::chooseKit (bool save)
+void GranularDrumsEditor::showKitMenu()
+{
+    const auto kits = GranularDrumsProcessor::getKits();
+    const auto current = audioProcessor.getKitSource();
+    constexpr int openId = 100000, folderId = 100001;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Factory kits");
+    bool anyOfYours = false;
+    for (size_t i = 0; i < kits.size(); ++i)
+    {
+        if (kits[i].factoryIndex < 0 && ! anyOfYours)
+        {
+            menu.addSectionHeader ("Your kits");
+            anyOfYours = true;
+        }
+        menu.addItem ((int) i + 1, kits[i].name, true, kits[i].source() == current);
+    }
+    if (! anyOfYours)
+    {
+        menu.addSectionHeader ("Your kits");
+        menu.addItem (-1, "Save kit puts yours here", false, false);
+    }
+    menu.addSeparator();
+    menu.addItem (openId, "Open a kit file...");
+    menu.addItem (folderId, "Show your kits folder");
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (kitButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this), kits] (int id)
+    {
+        if (safe == nullptr || id == 0)
+            return;
+        if (id == openId)
+            safe->openKitFile();
+        else if (id == folderId)
+        {
+            const auto folder = GranularDrumsProcessor::getUserKitFolder();
+            folder.createDirectory();
+            folder.startAsProcess();
+        }
+        else if (juce::isPositiveAndBelow (id - 1, (int) kits.size()))
+            safe->loadKit (kits[(size_t) id - 1]);
+    });
+}
+
+void GranularDrumsEditor::stepKit (int delta)
+{
+    const auto kits = GranularDrumsProcessor::getKits();
+    if (kits.empty())
+        return;
+    const auto current = audioProcessor.getKitSource();
+    const auto found = std::find_if (kits.begin(), kits.end(), [&current] (const auto& kit) { return kit.source() == current; });
+    const int count = (int) kits.size();
+    // From no kit, next is the first and previous the last
+    const int index = found == kits.end() ? (delta > 0 ? 0 : count - 1) : (((int) (found - kits.begin()) + delta) % count + count) % count;
+    loadKit (kits[(size_t) index]);
+}
+
+void GranularDrumsEditor::loadKit (const GranularDrumsProcessor::Kit& kit)
+{
+    showKitError (audioProcessor.loadKit (kit));
+}
+
+void GranularDrumsEditor::openKitFile()
 {
     const juce::String extension = GranularDrumsProcessor::kitExtension;
-    const auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    kitChooser = std::make_unique<juce::FileChooser> (save ? "Save kit" : "Load kit", save ? folder.getChildFile ("Kit" + extension) : folder, "*" + extension);
+    auto folder = GranularDrumsProcessor::getUserKitFolder();
+    if (! folder.isDirectory())
+        folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    kitChooser = std::make_unique<juce::FileChooser> ("Open kit", folder, "*" + extension);
+    kitChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (const juce::FileChooser& chooser)
+    {
+        const auto file = chooser.getResult();
+        if (safe != nullptr && file != juce::File())
+            safe->showKitError (safe->audioProcessor.loadKit (file));
+    });
+}
+
+void GranularDrumsEditor::saveKit()
+{
+    const juce::String extension = GranularDrumsProcessor::kitExtension;
+    const auto folder = GranularDrumsProcessor::getUserKitFolder();
+    folder.createDirectory();
+    const auto name = audioProcessor.getKitName();
+    kitChooser = std::make_unique<juce::FileChooser> ("Save kit", folder.getChildFile ((name.isEmpty() ? "Kit" : name) + extension), "*" + extension);
 
     using Browser = juce::FileBrowserComponent;
-    const int flags = save ? Browser::saveMode | Browser::canSelectFiles | Browser::warnAboutOverwriting
-                           : Browser::openMode | Browser::canSelectFiles;
-    kitChooser->launchAsync (flags, [safe = juce::Component::SafePointer<GranularDrumsEditor> (this), save, extension] (const juce::FileChooser& chooser)
+    kitChooser->launchAsync (Browser::saveMode | Browser::canSelectFiles | Browser::warnAboutOverwriting,
+                             [safe = juce::Component::SafePointer<GranularDrumsEditor> (this), extension] (const juce::FileChooser& chooser)
     {
         const auto file = chooser.getResult();
         if (safe == nullptr || file == juce::File())
             return;
-        auto& processor = safe->audioProcessor;
-        safe->showKitError (! save ? processor.loadKit (file)
-                                   : processor.saveKit (file.hasFileExtension (extension) ? file : juce::File (file.getFullPathName() + extension)));
+        safe->showKitError (safe->audioProcessor.saveKit (file.hasFileExtension (extension) ? file : juce::File (file.getFullPathName() + extension)));
     });
 }
 

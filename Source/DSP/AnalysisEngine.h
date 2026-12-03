@@ -33,6 +33,7 @@ public:
 
     // Reads a whole file; returns an empty error on success
     juce::String readFile (const juce::File&, SampleData&, const std::function<bool (float)>& keepGoing);
+    static juce::String read (std::unique_ptr<juce::AudioFormatReader>, const juce::String& name, SampleData&, const std::function<bool (float)>& keepGoing);
 
 private:
     struct Request
@@ -43,7 +44,6 @@ private:
         juce::String name;
     };
     void start (Request);
-    juce::String read (std::unique_ptr<juce::AudioFormatReader>, const juce::String& name, SampleData&, const std::function<bool (float)>& keepGoing);
     void run() override;
 
     std::atomic<bool> analyzing { false };

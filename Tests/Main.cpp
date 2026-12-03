@@ -1,5 +1,6 @@
 #include "TestHelpers.h"
 #include "../Source/PluginEditor.h"
+#include "FactoryKitRecipes.h"
 
 int main (int argc, char* argv[])
 {
@@ -45,6 +46,12 @@ int main (int argc, char* argv[])
         rig.proc.getStateInformation (state);
         return juce::File (GD_TEST_DATA).getChildFile ("state-0836c64.bin").replaceWithData (state.getData(), state.getSize()) ? 0 : 1;
     }
+
+    if (args.containsOption ("--make-factory-kits"))
+        return makeFactoryKits (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--make-factory-kits")));
+
+    if (args.containsOption ("--render-kits"))
+        return renderFactoryKits (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--render-kits")));
 
     if (args.containsOption ("--cpu"))
     {

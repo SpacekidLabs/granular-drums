@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FactorySounds.h"
+#include "FactoryKits.h"
 #include <algorithm>
 
 namespace
@@ -59,6 +60,35 @@ constexpr int stateVersion = 2;
 
 // A kit file is this, the size and the hash of the data, and the data
 constexpr char kitMagic[8] = { 'G', 'D', 'K', 'I', 'T', '0', '0', '1' };
+
+// Kept with the session, never in a kit file
+constexpr const char* kitNameProperty = "kitName";
+constexpr const char* kitSourceProperty = "kitSource";
+constexpr const char* sessionOnlyProperties[] = { "winWidth", "winHeight", kitNameProperty, kitSourceProperty };
+
+// "03 Night Market.gdkit" is "Night Market"; the number only orders the factory kits
+juce::String kitNameFromFileName (const juce::String& fileName)
+{
+    auto name = fileName.upToLastOccurrenceOf (".", false, false).trim();
+    const auto number = name.initialSectionContainingOnly ("0123456789");
+    if (number.isNotEmpty() && name.length() > number.length() && name[number.length()] == ' ')
+        name = name.substring (number.length() + 1).trim();
+    return name;
+}
+
+// The factory kits in the order of their file names
+std::vector<int> factoryKitResources()
+{
+    std::vector<int> found;
+    for (int i = 0; i < FactoryKits::namedResourceListSize; ++i)
+        if (juce::String::fromUTF8 (FactoryKits::originalFilenames[i]).endsWithIgnoreCase (".gdkit"))
+            found.push_back (i);
+    std::sort (found.begin(), found.end(), [] (int a, int b)
+    {
+        return juce::String::fromUTF8 (FactoryKits::originalFilenames[a]).compareNatural (juce::String::fromUTF8 (FactoryKits::originalFilenames[b])) < 0;
+    });
+    return found;
+}
 
 juce::int64 hashOf (const void* data, size_t size) // FNV-1a
 {
@@ -188,6 +218,10 @@ void GranularDrumsProcessor::handleAsyncUpdate()
         if (auto* endParam = apvts.getParameter ("selectionEnd"))
             endParam->setValueNotifyingHost (1.0f);
 
+        // A new sound isn't the kit any more
+        apvts.state.removeProperty (kitNameProperty, nullptr);
+        apvts.state.removeProperty (kitSourceProperty, nullptr);
+
         updateActiveSlices (true);
     }
 
@@ -243,6 +277,18 @@ void GranularDrumsProcessor::randomizeAllPads()
 {
     for (int i = 0; i < numPads; ++i)
         randomizePad (i);
+}
+
+void GranularDrumsProcessor::setPadRegion (int padIndex, const RegionMarker& region)
+{
+    {
+        const juce::ScopedLock lock (kitLock);
+        if (sample == nullptr || ! juce::isPositiveAndBelow (padIndex, numPads))
+            return;
+        padSlots[padIndex].region = padSlots[padIndex].home = region;
+        _assignSliceToPad (padIndex);
+    }
+    ++kitVersion;
 }
 
 void GranularDrumsProcessor::randomizePad (int padIndex)
@@ -457,6 +503,22 @@ void GranularDrumsProcessor::loadFactorySound (int index)
     analysisEngine.startAnalysis (data, (size_t) size, getFactorySounds()[index]);
 }
 
+bool GranularDrumsProcessor::_readFactorySound (const juce::String& name, SampleData& destination)
+{
+    const int index = getFactorySounds().indexOf (name);
+    if (index < 0)
+        return false;
+    int size = 0;
+    const auto* data = FactorySounds::getNamedResource (FactorySounds::namedResourceList[index], size);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::make_unique<juce::MemoryInputStream> (data, (size_t) size, false)));
+    if (reader == nullptr || ! AnalysisEngine::read (std::move (reader), name, destination, [] (float) { return true; }).isEmpty())
+        return false;
+    destination.encoded = SampleCodec::encode (destination.buffer, destination.sampleRate);
+    return true;
+}
+
 void GranularDrumsProcessor::triggerPad (int padIndex)
 {
     padEngine.triggerPad (padIndex);
@@ -594,15 +656,26 @@ void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
     ++kitVersion;
 }
 
-juce::String GranularDrumsProcessor::saveKit (const juce::File& file)
+juce::String GranularDrumsProcessor::saveKit (const juce::File& file, bool referToFactorySound)
 {
     if (getSample() == nullptr)
         return "There's no sound to save yet";
 
     auto state = _createState();
-    state.removeProperty ("winWidth", nullptr);
-    state.removeProperty ("winHeight", nullptr);
+    for (auto* property : sessionOnlyProperties)
+        state.removeProperty (property, nullptr);
     state.getChildWithName ("SEQUENCER").removeProperty ("playState", nullptr);
+
+    if (referToFactorySound)
+    {
+        auto sampleTree = state.getChildWithName (juce::Identifier (sampleStateName));
+        const auto name = sampleTree.getProperty ("name").toString();
+        if (! getFactorySounds().contains (name))
+            return name + " isn't a factory sound";
+        sampleTree.removeProperty ("audio", nullptr);
+        sampleTree.removeProperty ("format", nullptr);
+        sampleTree.setProperty ("factorySound", name, nullptr);
+    }
 
     juce::MemoryBlock data;
     {
@@ -618,16 +691,77 @@ juce::String GranularDrumsProcessor::saveKit (const juce::File& file)
         out.writeInt64 (hashOf (data.getData(), data.getSize()));
         out << data;
     }
-    return file.replaceWithData (contents.getData(), contents.getSize()) ? juce::String() : "Can't write " + file.getFileName();
+    if (! file.replaceWithData (contents.getData(), contents.getSize()))
+        return "Can't write " + file.getFileName();
+
+    if (! referToFactorySound)
+    {
+        apvts.state.setProperty (kitNameProperty, file.getFileNameWithoutExtension(), nullptr);
+        apvts.state.setProperty (kitSourceProperty, file.getFullPathName(), nullptr);
+        ++kitVersion;
+    }
+    return {};
 }
 
 juce::String GranularDrumsProcessor::loadKit (const juce::File& file)
 {
-    const juce::String notAKit = file.getFileName() + " isn't a Granular Drums kit, or it's damaged";
+    return loadKit (Kit { file.getFileNameWithoutExtension(), file });
+}
 
+juce::String GranularDrumsProcessor::loadKit (const Kit& kit)
+{
     juce::MemoryBlock contents;
-    if (! file.existsAsFile() || ! file.loadFileAsData (contents))
-        return "Can't read " + file.getFileName();
+    if (kit.factoryIndex >= 0)
+    {
+        const auto resources = factoryKitResources();
+        if (! juce::isPositiveAndBelow (kit.factoryIndex, (int) resources.size()))
+            return "There's no factory kit " + kit.name;
+        int size = 0;
+        const auto* data = FactoryKits::getNamedResource (FactoryKits::namedResourceList[resources[(size_t) kit.factoryIndex]], size);
+        contents.append (data, (size_t) size);
+    }
+    else if (! kit.file.existsAsFile() || ! kit.file.loadFileAsData (contents))
+    {
+        return "Can't read " + kit.file.getFileName();
+    }
+    return _loadKitData (contents, kit);
+}
+
+int GranularDrumsProcessor::getNumFactoryKits() { return (int) factoryKitResources().size(); }
+
+juce::File GranularDrumsProcessor::getUserKitFolder()
+{
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/SpaceKidLabs/Granular Drums/Kits");
+   #else
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("SpaceKidLabs/Granular Drums/Kits");
+   #endif
+}
+
+std::vector<GranularDrumsProcessor::Kit> GranularDrumsProcessor::getKits()
+{
+    std::vector<Kit> kits;
+    const auto resources = factoryKitResources();
+    for (size_t i = 0; i < resources.size(); ++i)
+        kits.push_back ({ kitNameFromFileName (juce::String::fromUTF8 (FactoryKits::originalFilenames[resources[i]])), {}, (int) i });
+
+    auto files = getUserKitFolder().findChildFiles (juce::File::findFiles, true, juce::String ("*") + kitExtension, juce::File::FollowSymlinks::no);
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+    {
+        return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0;
+    });
+    for (const auto& file : files)
+        kits.push_back ({ file.getFileNameWithoutExtension(), file });
+    return kits;
+}
+
+juce::String GranularDrumsProcessor::getKitName() const { return apvts.state.getProperty (kitNameProperty).toString(); }
+juce::String GranularDrumsProcessor::getKitSource() const { return apvts.state.getProperty (kitSourceProperty).toString(); }
+
+juce::String GranularDrumsProcessor::_loadKitData (const juce::MemoryBlock& contents, const Kit& kit)
+{
+    const auto fileName = kit.factoryIndex >= 0 ? kit.name : kit.file.getFileName();
+    const juce::String notAKit = fileName + " isn't a Granular Drums kit, or it's damaged";
 
     juce::MemoryInputStream in (contents, false);
     char magic[sizeof (kitMagic)] = {};
@@ -643,7 +777,7 @@ juce::String GranularDrumsProcessor::loadKit (const juce::File& file)
     if (! state.hasType (apvts.state.getType()))
         return notAKit;
     if ((int) state.getProperty ("stateVersion", 1) > stateVersion)
-        return file.getFileName() + " was saved by a newer version of Granular Drums";
+        return fileName + " was saved by a newer version of Granular Drums";
 
     auto sampleTree = state.getChildWithName (juce::Identifier (sampleStateName));
     SampleData audio;
@@ -651,9 +785,21 @@ juce::String GranularDrumsProcessor::loadKit (const juce::File& file)
         return notAKit;
     sampleTree.removeProperty ("sourcePath", nullptr);
 
+    // From here on the session carries the sound, as with any other
+    if (sampleTree.hasProperty ("factorySound"))
+    {
+        sampleTree.setProperty ("format", audio.encoded.format, nullptr);
+        sampleTree.setProperty ("audio", juce::var (audio.encoded.data), nullptr);
+        sampleTree.removeProperty ("factorySound", nullptr);
+    }
+
+    for (auto* property : sessionOnlyProperties)
+        state.removeProperty (property, nullptr);
     for (auto* property : { "winWidth", "winHeight" })
         if (apvts.state.hasProperty (property))
             state.setProperty (property, apvts.state.getProperty (property), nullptr);
+    state.setProperty (kitNameProperty, kit.name, nullptr);
+    state.setProperty (kitSourceProperty, kit.source(), nullptr);
     state.getChildWithName ("SEQUENCER").setProperty ("playState", sequencerPlaying ? "1" : "0", nullptr);
 
     _rememberPattern();
@@ -750,6 +896,11 @@ bool GranularDrumsProcessor::_restoreEmbeddedAudio (const juce::ValueTree& sampl
         destination.encoded = { sampleTree.getProperty ("format").toString(), *data };
         return SampleCodec::decode (destination.encoded.format, *data, numChannels, numSamples, destination.buffer);
     }
+
+    // A factory kit's sound is inside the plug-in
+    if (sampleTree.hasProperty ("factorySound"))
+        return _readFactorySound (sampleTree.getProperty ("factorySound").toString(), destination)
+            && destination.buffer.getNumChannels() == numChannels && destination.buffer.getNumSamples() == numSamples;
 
     // Up to 0836c64: 16-bit, clipped at 0 dB
     auto audioVar = sampleTree.getProperty ("embeddedPcm16");
