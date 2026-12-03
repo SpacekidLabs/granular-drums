@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- When a newer version is out, a banner at the bottom of the window, over the sequencer says so and links to its release page. It checks spacekidlabs.com at most once a day, never while the audio runs, and shows nothing when you're offline. **Not now** hides it until the next version; **Stop checking** turns it off.
+
+The sound, the kits and the parameters are the same as 0.3.0.
+
 ## 0.3.0
 
 - Eight factory kits, each a factory sound with its pads, settings and a pattern: Boom Bap, Four on the Floor, Trap Glass, Junkyard, Found Objects, Perc Ritual, Tape Haze and Noise Forge.
