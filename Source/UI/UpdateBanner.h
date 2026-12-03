@@ -6,8 +6,8 @@
 //
 // When the editor opens, a background thread asks https://spacekidlabs.com/api/update/<slug> for the latest release,
 // at most once a day (the answer is kept in updates.json in the plugin's settings folder). If it is newer than this
-// build, the banner shows and links to the GitHub release page. Nothing runs on the audio thread, and when the site
-// can't be reached nothing is shown.
+// build, the banner shows and links to the GitHub release page (on Windows, to the Windows zip). Nothing runs on the
+// audio thread, and when the site can't be reached nothing is shown.
 //
 // SPACEKIDLABS_UPDATE_TEST=1 counts the installed version as 0.0.0 and ignores the once-a-day limit and "Not now";
 // SPACEKIDLABS_UPDATE_OFF=1 turns the check off (the tests and the showcase recorder set it).

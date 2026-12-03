@@ -19,7 +19,8 @@ namespace
         file.replaceWithText (juce::JSON::toString (v, true));
     }
 
-    // The latest version and its release page, or nothing when the site can't be reached
+    // The latest version and where to get it, or nothing when the site can't be reached. On Windows that is the
+    // Windows zip on the windows-test pre-release, when the site knows one; elsewhere the release page.
     std::pair<juce::String, juce::String> fetch (const juce::String& slug)
     {
         int status = 0;
@@ -31,7 +32,11 @@ namespace
             return {};
         const auto v = juce::JSON::parse (stream->readEntireStreamAsString());
         const auto version = v["latest"].toString();
-        const auto link = v["url"].toString();
+        auto link = v["url"].toString();
+       #if JUCE_WINDOWS
+        if (const auto zip = v["windows"].toString(); zip.isNotEmpty())
+            link = zip;
+       #endif
         // Only ever open a GitHub release page of ours
         if (version.isEmpty() || ! link.startsWith ("https://github.com/SpacekidLabs/"))
             return {};
