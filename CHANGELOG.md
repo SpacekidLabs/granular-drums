@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Eight factory kits, each a factory sound with its pads, settings and a pattern: Boom Bap, Four on the Floor, Trap Glass, Junkyard, Found Objects, Perc Ritual, Tape Haze and Noise Forge.
 - A kit menu in the header, in place of Load kit: the factory kits, then yours, with < and > to step through them. It can still open a kit file from anywhere and show your kits folder.
