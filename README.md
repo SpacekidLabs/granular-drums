@@ -2,6 +2,8 @@
 
 Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, kit files, MIDI and WAV export, and master character processing.
 
+Watch and listen: [Granular Drums turning recordings into drum kits](https://www.youtube.com/watch?v=LrACvah7EgM).
+
 ## Install
 
 You need a Mac with macOS 11 or later (Apple Silicon or Intel) and a DAW that hosts VST3 or CLAP instruments.
