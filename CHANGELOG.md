@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - AU (Audio Unit) version, so Granular Drums runs in Logic Pro and GarageBand. The installer puts it in /Library/Audio/Plug-Ins/Components next to the VST3 and CLAP (#35).
+
+The sound, the kits and the parameters are the same as 0.3.1.
 
 ## 0.3.1
 
