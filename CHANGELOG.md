@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- AU (Audio Unit) version, so Granular Drums runs in Logic Pro and GarageBand. The installer puts it in /Library/Audio/Plug-Ins/Components next to the VST3 and CLAP (#35).
+
 ## 0.3.1
 
 - When a newer version is out, a banner at the bottom of the window, over the sequencer says so and links to its release page. It checks spacekidlabs.com at most once a day, never while the audio runs, and shows nothing when you're offline. **Not now** hides it until the next version; **Stop checking** turns it off.

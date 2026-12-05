@@ -6,18 +6,19 @@ Watch and listen: [Granular Drums turning recordings into drum kits](https://www
 
 ## Install
 
-You need a Mac with macOS 11 or later (Apple Silicon or Intel) and a DAW that hosts VST3 or CLAP instruments.
+You need a Mac with macOS 11 or later (Apple Silicon or Intel) and a DAW that hosts VST3, CLAP or AU instruments (AU is for Logic Pro and GarageBand).
 
 1. Download `Granular-Drums-<version>-universal.pkg` from [Releases](https://github.com/SpacekidLabs/granular-drums/releases).
 2. Open it. The installer isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 14 or earlier you can instead right-click the file and choose **Open**.
 3. Restart your DAW or rescan its plug-ins. Granular Drums shows up as an instrument.
 
-It installs these two plug-ins and nothing else:
+It installs these three plug-ins and nothing else:
 
 - `/Library/Audio/Plug-Ins/VST3/Granular Drums.vst3`
 - `/Library/Audio/Plug-Ins/CLAP/Granular Drums.clap`
+- `/Library/Audio/Plug-Ins/Components/Granular Drums.component` (AU)
 
-**To uninstall**, delete those two files and restart your DAW.
+**To uninstall**, delete those three files and restart your DAW.
 
 ## Build
 
@@ -28,7 +29,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-The VST3 and CLAP are written under `build/GranularDrums_artefacts/Release/`.
+The VST3, CLAP and AU are written under `build/GranularDrums_artefacts/Release/`.
 
 To build the universal installer, run `scripts/make-pkg.sh`. It writes `build/pkg/Granular-Drums-<version>-universal.pkg`.
 

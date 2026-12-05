@@ -32,7 +32,7 @@ juce_add_plugin(GranularDrums
     BUNDLE_ID "com.spacekidlabs.granulardrums"
     PLUGIN_MANUFACTURER_CODE SpKL
     PLUGIN_CODE GrDr
-    FORMATS VST3
+    FORMATS VST3 AU
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
