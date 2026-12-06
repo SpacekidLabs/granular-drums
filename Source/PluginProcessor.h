@@ -5,6 +5,7 @@
 #include "DSP/PadEngine.h"
 #include "DSP/PatternTools.h"
 #include "DSP/MackityProcessor.h"
+#include <optional>
 
 class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater
 {
@@ -37,6 +38,12 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     void startAnalysis (const juce::File& file);
+
+    // The factory sounds are files, installed once for every format (#37). Looked for in
+    // the shared folder, then a "Granular Drums Sounds" folder next to the plug-in, then
+    // (dev builds) the repository's Sounds folder. Empty if none is found.
+    static juce::File getFactorySoundFolder();
+    static juce::File getSharedSoundFolder();
     static juce::StringArray getFactorySounds();
     void loadFactorySound (int index);
     void triggerPad (int padIndex);
@@ -44,7 +51,7 @@ public:
     // A kit is one file with its sound, settings and pattern. Both return an error, or nothing.
     // A factory kit names its factory sound instead of carrying it.
     juce::String saveKit (const juce::File& file, bool referToFactorySound = false);
-    juce::String loadKit (const juce::File& file);
+    juce::String loadKit (const juce::File& file, bool withPattern = false);
     static constexpr auto kitExtension = ".gdkit";
 
     // The factory kits, then the user's from getUserKitFolder(), each by name
@@ -58,7 +65,8 @@ public:
     static std::vector<Kit> getKits();
     static int getNumFactoryKits();
     static juce::File getUserKitFolder();
-    juce::String loadKit (const Kit&);
+    // A kit switch keeps the pattern playing (#38); withPattern brings the kit's own
+    juce::String loadKit (const Kit&, bool withPattern = false);
 
     // The kit loaded or saved last; empty once another sound is loaded
     juce::String getKitName() const;
@@ -76,6 +84,8 @@ public:
     void updateActiveSlices (bool isNewFileLoaded = false);
     void randomizeAllPads();
     void randomizePad (int padIndex);
+    // The header's random button: a random factory sound, then new pads (#36)
+    void randomizeKitAndSound();
     void setPadRegion (int padIndex, const RegionMarker& region); // for making kits
     bool isPadPlaying (int padIndex) const { return padEngine.isPadPlaying (padIndex); }
 
@@ -101,8 +111,19 @@ public:
     
     void clearPattern();
     void randomizePattern();
-    bool canGoBack() const { return ! patternHistory.empty(); }
-    void previousPattern(); // undoes the last clear or randomise
+    void clearRow (int pad);
+    void randomizeRow (int pad);
+
+    // Steps back through the random rolls and clears: of the kit, a pad, the pattern or a row (#39)
+    bool canUndo() const { return ! undoHistory.empty(); }
+    void undo();
+
+    // Mute and solo are host parameters (#40)
+    bool isPadMuted (int pad) const;
+    bool isPadSoloed (int pad) const;
+    void setPadMuted (int pad, bool);
+    void setPadSoloed (int pad, bool);
+    bool isPadAudible (int pad) const;
     float getPatternDensity() const { return patternDensity; }
     void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); }
 
@@ -118,7 +139,30 @@ public:
 private:
     void handleAsyncUpdate() override;
     bool untouched = true; // nothing was loaded or restored yet
+    struct PadSlot
+    {
+        RegionMarker region; // what the pad plays
+        RegionMarker home;   // what it was given by loading or randomising; the selection may keep it away for a while
+        int seed = 0;
+    };
+
+    // What an undo puts back
+    struct UndoPoint
+    {
+        std::optional<Pattern> pattern;
+        bool hasKit = false;
+        SampleData::Ptr sample;
+        std::array<PadSlot, numPads> slots;
+        std::vector<std::pair<juce::String, float>> parameters; // normalised
+        juce::var kitName, kitSource;
+    };
+    std::vector<UndoPoint> undoHistory;
+    void _remember (UndoPoint);
     void _rememberPattern();
+    void _rememberKit();
+    void _randomizeAllPads();
+    void _randomizePad (int padIndex);
+    juce::ValueTree _createSequencerState() const;
     juce::ValueTree _createState();
     void _applyState (juce::ValueTree newState);
     void _setNoSample();
@@ -129,7 +173,7 @@ private:
     void _writeSampleState (juce::ValueTree& state) const;
     static bool _restoreEmbeddedAudio (const juce::ValueTree& sampleTree, SampleData& destination);
     static bool _readFactorySound (const juce::String& name, SampleData& destination);
-    juce::String _loadKitData (const juce::MemoryBlock& contents, const Kit& kit);
+    juce::String _loadKitData (const juce::MemoryBlock& contents, const Kit& kit, bool withPattern);
     void _restorePadAssignments (const juce::ValueTree& sampleTree);
     std::vector<RegionMarker> _regionsInSelection() const;
 
@@ -148,20 +192,15 @@ private:
     // Guards what follows; never taken on the audio thread
     juce::CriticalSection kitLock;
     SampleData::Ptr sample;
-    struct PadSlot
-    {
-        RegionMarker region; // what the pad plays
-        RegionMarker home;   // what it was given by loading or randomising; the selection may keep it away for a while
-        int seed = 0;
-    };
     PadSlot padSlots[numPads];
+    bool randomPadsWhenLoaded = false; // a sound picked by the random button
     juce::String loadError;
     juce::Random random;
     std::atomic<int> kitVersion { 0 };
 
     // Sequencer state and tracking
     StepSequencer sequencer;
-    std::vector<Pattern> patternHistory;
+    std::array<std::atomic<float>*, numPads> muteParams {}, soloParams {};
     std::atomic<float> patternDensity { 0.5f };
     std::atomic<bool> sequencerPlaying { false };
     std::atomic<double> sequencerBpm { 120.0 };

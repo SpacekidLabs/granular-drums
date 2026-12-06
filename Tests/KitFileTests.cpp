@@ -48,7 +48,7 @@ public:
             Rig other (sr, 512);
             other.proc.getAPVTS().state.setProperty ("winWidth", 800, nullptr);
             other.proc.setSequencerPlaying (true);
-            expectEquals (other.proc.loadKit (file), juce::String());
+            expectEquals (other.proc.loadKit (file, true), juce::String());
             expect (other.proc.getPattern() == rig.proc.getPattern());
             expectEquals (other.proc.getSequencerBpm(), 97.0);
             expect (other.proc.isSequencerPlaying());

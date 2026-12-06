@@ -302,7 +302,9 @@ public:
 
             for (int l = 0; l < numStepLocks; ++l)
             {
-                const float values[] = { 9.0f, 80.0f, 45.0f, 20.0f, 1.0f };
+                const float values[] = { 9.0f, 80.0f, 45.0f, 20.0f, 1.0f,                  // pitch and the grains
+                                         150.0f, 300.0f, 0.04f, 1.0f, 300.0f, 5.0f, 1.0f, -30.0f, -1.0f }; // attack to pan
+                static_assert (std::size (values) == numStepLocks);
                 const auto id = stepLockParameter ((StepLock) l, 14);
                 rig.set (id, rig.get (id)); // rounded once, so that setting it back is exact
                 const float before = rig.get (id);

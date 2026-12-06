@@ -71,7 +71,16 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     previousKitButton.setTooltip ("Previous kit");
     nextKitButton.setTooltip ("Next kit");
     saveKitButton.onClick = [this] { saveKit(); };
-    randomKitButton.onClick = [this] { audioProcessor.randomizeAllPads(); };
+    randomKitButton.onClick = [this]
+    {
+        if (juce::ModifierKeys::currentModifiers.isAltDown())
+            audioProcessor.randomizeAllPads();
+        else
+            audioProcessor.randomizeKitAndSound();
+    };
+    randomKitButton.setTooltip ("A random factory sound with new pads. Option-click (Alt-click): new pads, same sound");
+    undoButton.onClick = [this] { audioProcessor.undo(); };
+    undoButton.setTooltip ("Undo the last random roll or clear (Cmd+Z)");
     playButton.onClick = [this] { audioProcessor.setSequencerPlaying (! audioProcessor.isSequencerPlaying()); };
 
     bpmSlider.setTitle ("BPM");
@@ -104,7 +113,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         updatePadPanel();
     };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &playButton, &bpmLabel, &bpmSlider,
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmLabel, &bpmSlider,
                                                                         &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
@@ -116,6 +125,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     selectPad (0);
     timerCallback();
 
+    setWantsKeyboardFocus (true);
     setResizable (true, true);
     setResizeLimits (minWidth, juce::roundToInt (minWidth / aspect), maxWidth, juce::roundToInt (maxWidth / aspect));
     getConstrainer()->setFixedAspectRatio (aspect);
@@ -154,8 +164,8 @@ void GranularDrumsEditor::layout()
     auto area = content.getLocalBounds().reduced (14);
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
     title.setBounds (head.removeFromLeft (200));
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 24 },
-                                        { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 170, 3 }, { &previousKitButton, 26, 8 },
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 16 },
+                                        { &undoButton, 52, 6 }, { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 170, 3 }, { &previousKitButton, 26, 8 },
                                         { &soundsButton, 72, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
@@ -175,7 +185,7 @@ void GranularDrumsEditor::layout()
     lockStrip.setVisible (locks);
     if (locks)
     {
-        lockStrip.setBounds (area.removeFromBottom (92));
+        lockStrip.setBounds (area.removeFromBottom (112));
         area.removeFromBottom (gap);
     }
     if (! all)
@@ -206,6 +216,7 @@ void GranularDrumsEditor::timerCallback()
     const auto kitName = audioProcessor.getKitName();
     kitButton.setButtonText (kitName.isEmpty() ? "Kits" : kitName);
     kitButton.setTooltip (kitName.isEmpty() ? "Factory kits and yours" : kitName);
+    undoButton.setEnabled (audioProcessor.canUndo());
     const bool playing = audioProcessor.isSequencerPlaying();
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
@@ -217,6 +228,16 @@ void GranularDrumsEditor::timerCallback()
         padPanel.update();
     if (lockStrip.isVisible())
         lockStrip.update();
+}
+
+bool GranularDrumsEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0))
+    {
+        audioProcessor.undo();
+        return true;
+    }
+    return false;
 }
 
 void GranularDrumsEditor::selectPad (int pad)
@@ -278,7 +299,7 @@ void GranularDrumsEditor::showKitMenu()
 {
     const auto kits = GranularDrumsProcessor::getKits();
     const auto current = audioProcessor.getKitSource();
-    constexpr int openId = 100000, folderId = 100001;
+    constexpr int openId = 100000, folderId = 100001, withPatternId = 50000;
 
     juce::PopupMenu menu;
     menu.addSectionHeader ("Factory kits");
@@ -298,6 +319,10 @@ void GranularDrumsEditor::showKitMenu()
         menu.addItem (-1, "Save kit puts yours here", false, false);
     }
     menu.addSeparator();
+    juce::PopupMenu withPattern;
+    for (size_t i = 0; i < kits.size(); ++i)
+        withPattern.addItem (withPatternId + (int) i, kits[i].name);
+    menu.addSubMenu ("Load with its pattern", withPattern);
     menu.addItem (openId, "Open a kit file...");
     menu.addItem (folderId, "Show your kits folder");
 
@@ -313,6 +338,8 @@ void GranularDrumsEditor::showKitMenu()
             folder.createDirectory();
             folder.startAsProcess();
         }
+        else if (juce::isPositiveAndBelow (id - withPatternId, (int) kits.size()))
+            safe->loadKit (kits[(size_t) (id - withPatternId)], true);
         else if (juce::isPositiveAndBelow (id - 1, (int) kits.size()))
             safe->loadKit (kits[(size_t) id - 1]);
     });
@@ -331,9 +358,9 @@ void GranularDrumsEditor::stepKit (int delta)
     loadKit (kits[(size_t) index]);
 }
 
-void GranularDrumsEditor::loadKit (const GranularDrumsProcessor::Kit& kit)
+void GranularDrumsEditor::loadKit (const GranularDrumsProcessor::Kit& kit, bool withPattern)
 {
-    showKitError (audioProcessor.loadKit (kit));
+    showKitError (audioProcessor.loadKit (kit, withPattern));
 }
 
 void GranularDrumsEditor::openKitFile()

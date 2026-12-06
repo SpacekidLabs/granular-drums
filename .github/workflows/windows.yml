@@ -34,7 +34,7 @@ jobs:
 
       - name: Build the VST3 and CLAP
         run: |
-          cmake -B build -A x64
+          cmake -B build -A x64 -DGRANULARDRUMS_DEV_SOUNDS=OFF
           cmake --build build --config Release --parallel
 
       - name: Run pluginval on the VST3
@@ -57,6 +57,8 @@ jobs:
           NAME="Granular-Drums-$VERSION-windows-x64"
           mkdir -p "target/zip/$NAME"
           cp -R "build/GranularDrums_artefacts/Release/VST3/Granular Drums.vst3" "build/GranularDrums_artefacts/Release/CLAP/Granular Drums.clap" "target/zip/$NAME/"
+          mkdir -p "target/zip/$NAME/Granular Drums Sounds"
+          cp Sounds/*.flac "target/zip/$NAME/Granular Drums Sounds/"
           cat > "target/zip/$NAME/INSTALL.txt" <<'EOF'
           Granular Drums for Windows (64-bit) - SpaceKidLabs
 
@@ -64,6 +66,13 @@ jobs:
 
             Granular Drums.vst3  ->  C:\Program Files\Common Files\VST3\
             Granular Drums.clap  ->  C:\Program Files\Common Files\CLAP\
+
+          Then copy the factory sounds, once for both plug-ins:
+
+            the files in "Granular Drums Sounds"  ->  C:\ProgramData\SpaceKidLabs\Granular Drums\Sounds\
+
+          (ProgramData is a hidden folder: type the path into the Explorer address bar.)
+          A "Granular Drums Sounds" folder right next to the plug-in works too.
 
           The plugins are not code-signed. If Windows blocks the zip, right-click it,
           choose Properties, tick "Unblock" and press OK before unzipping.

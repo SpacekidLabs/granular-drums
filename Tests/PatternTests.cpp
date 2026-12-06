@@ -50,7 +50,7 @@ public:
             expect (hits[0] + 4.0 < hits[1] && hits[1] + 4.0 < hits[2]);
         }
 
-        beginTest ("Back returns the earlier pattern exactly");
+        beginTest ("Undo returns the earlier pattern exactly");
         {
             Rig rig;
             Pattern mine;
@@ -63,18 +63,18 @@ public:
                         step.locks[StepLock::pitch] = r.nextFloat();
                 }
             rig.proc.setPattern (mine);
-            expect (! rig.proc.canGoBack());
+            expect (! rig.proc.canUndo());
             rig.proc.randomizePattern();
             const auto first = rig.proc.getPattern();
             expect (! (first == mine));
             rig.proc.randomizePattern();
             rig.proc.clearPattern();
-            rig.proc.previousPattern();
-            rig.proc.previousPattern();
+            rig.proc.undo();
+            rig.proc.undo();
             expect (rig.proc.getPattern() == first);
-            rig.proc.previousPattern();
+            rig.proc.undo();
             expect (rig.proc.getPattern() == mine);
-            expect (! rig.proc.canGoBack());
+            expect (! rig.proc.canUndo());
         }
 
         beginTest ("The MIDI plays the same, velocities included");

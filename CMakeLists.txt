@@ -2,13 +2,15 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(GranularDrums VERSION 0.3.2)
+project(GranularDrums VERSION 0.4.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(GRANULARDRUMS_BUILD_TESTS "Build the offline tests" OFF)
+# Dev builds find the factory sounds in this repository; installers turn it off (scripts/make-pkg.sh, the Windows workflow)
+option(GRANULARDRUMS_DEV_SOUNDS "Look for the factory sounds in this repository's Sounds folder too" ON)
 
 # Pinned: JUCE by archive hash, clap-juce-extensions by commit
 include(FetchContent)
@@ -89,10 +91,11 @@ target_sources(GranularDrums
         Source/UI/UpdateBanner.h
 )
 
-# The factory sounds, in the order of their names; a new instance opens with the first
-file(GLOB FACTORY_SOUNDS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Sounds/*.flac")
-list(SORT FACTORY_SOUNDS COMPARE NATURAL)
-juce_add_binary_data(GranularDrumsSounds HEADER_NAME FactorySounds.h NAMESPACE FactorySounds SOURCES ${FACTORY_SOUNDS})
+# The factory sounds (Sounds/) are not in the plug-in: the installer puts them in one shared
+# folder for every format (see GranularDrumsProcessor::getFactorySoundFolder)
+if(GRANULARDRUMS_DEV_SOUNDS)
+    target_compile_definitions(GranularDrums PRIVATE GRANULARDRUMS_DEV_SOUNDS="${CMAKE_CURRENT_SOURCE_DIR}/Sounds")
+endif()
 
 # The factory kits, made by GranularDrumsTests --make-factory-kits; each names a factory sound instead of carrying it
 file(GLOB FACTORY_KITS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Kits/*")
@@ -122,7 +125,6 @@ target_link_libraries(GranularDrums
         juce::juce_gui_basics
         juce::juce_gui_extra
         juce::juce_dsp
-        GranularDrumsSounds
         GranularDrumsKits
     PUBLIC
         juce::juce_recommended_config_flags

@@ -12,6 +12,7 @@ namespace theme
     const juce::Colour well { 0xffd3dbe4 };
     const juce::Colour stepOn { 0xfff3f5f8 };
     const juce::Colour chosen { 0xff2f6feb };
+    const juce::Colour solo { 0xfff2c94c };
 
     // Sizes are for a window 1100 wide; the whole editor is scaled
     constexpr int width = 1100;

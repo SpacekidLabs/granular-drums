@@ -26,6 +26,16 @@ public:
     // Keeps the order of events on the same sample
     void sort();
 
+    // Drops the hits of pads that are muted, or not soloed while another is
+    void keepAudible (const std::array<bool, numPads>& audible)
+    {
+        int kept = 0;
+        for (int i = 0; i < count; ++i)
+            if (! juce::isPositiveAndBelow (events[(size_t) i].pad, numPads) || audible[(size_t) events[(size_t) i].pad])
+                events[(size_t) kept++] = events[(size_t) i];
+        count = kept;
+    }
+
     const PadEvent* begin() const { return events.data(); }
     const PadEvent* end() const { return events.data() + count; }
     int size() const { return count; }

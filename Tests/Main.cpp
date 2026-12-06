@@ -97,6 +97,12 @@ int main (int argc, char* argv[])
                     step.locks[StepLock::pitch] = 5.0f;
                 rig.proc.setSequencerStep (p, s, step);
             }
+        rig.proc.setPadMuted (2, true);
+        auto locked = rig.proc.getSequencerStep (5, 4);
+        locked.on = true;
+        locked.locks[StepLock::cutoff] = 800.0f;
+        locked.locks[StepLock::level] = -12.0f;
+        rig.proc.setSequencerStep (5, 4, locked);
         const auto folder = juce::File (args.getValueForOption ("--screenshots"));
         auto shoot = [&] (GranularDrumsProcessor& proc, const juce::String& name, int width, bool allPads, int pad, int mode)
         {

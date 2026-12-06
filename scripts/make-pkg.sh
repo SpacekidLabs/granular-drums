@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds a universal (Apple Silicon + Intel) macOS installer for Granular Drums:
 #   build/pkg/Granular-Drums-<version>-universal.pkg
-# It installs only the plug-ins:
+# It installs the plug-ins:
 #   /Library/Audio/Plug-Ins/VST3/Granular Drums.vst3
 #   /Library/Audio/Plug-Ins/CLAP/Granular Drums.clap
 #   /Library/Audio/Plug-Ins/Components/Granular Drums.component (AU, for Logic Pro)
+# and, once for all three, the factory sounds:
+#   /Library/Application Support/SpaceKidLabs/Granular Drums/Sounds
 #
 # Usage: scripts/make-pkg.sh [--skip-build]
 #   JOBS=3 limits parallel compile jobs.
@@ -24,12 +26,14 @@ BUILD_DIR="build/universal"
 BUNDLES="$BUILD_DIR/${TARGET}_artefacts/Release"
 OUT_DIR="build/pkg"
 STAGE="$OUT_DIR/stage"
+SOUNDS_STAGE="$OUT_DIR/sounds-stage"
+SOUNDS_DIR="Library/Application Support/SpaceKidLabs/Granular Drums/Sounds"
 PKG_NAME="${NAME// /-}-$VERSION-universal.pkg"
 
 CMAKE="$(command -v cmake || echo /Applications/CMake.app/Contents/bin/cmake)"
 
 if [[ "${1:-}" != "--skip-build" ]]; then
-  "$CMAKE" -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+  "$CMAKE" -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DGRANULARDRUMS_DEV_SOUNDS=OFF
   "$CMAKE" --build "$BUILD_DIR" --config Release --target "${TARGET}_VST3" "${TARGET}_CLAP" "${TARGET}_AU" \
     --parallel "${JOBS:-$(sysctl -n hw.ncpu)}"
 fi
@@ -52,7 +56,14 @@ for bundle in "$STAGE/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "$STAGE/Library/Au
   xattr -cr "$bundle"
   codesign --force --deep --sign - "$bundle"
   codesign --verify --deep --strict "$bundle"
+  # The sounds are installed once, not in each bundle
+  if find "$bundle" -iname '*.flac' | grep -q .; then echo "error: $bundle carries sounds" >&2; exit 1; fi
+  if strings "$bin" | grep -q "$PWD/Sounds"; then echo "error: $bin was built with GRANULARDRUMS_DEV_SOUNDS on" >&2; exit 1; fi
 done
+
+mkdir -p "$SOUNDS_STAGE/$SOUNDS_DIR"
+cp Sounds/*.flac "$SOUNDS_STAGE/$SOUNDS_DIR/"
+xattr -cr "$SOUNDS_STAGE"
 
 # Without this, Installer may "relocate" the plug-ins to wherever an older copy
 # with the same bundle ID lives (for example ~/Library or build), and may skip
@@ -73,6 +84,13 @@ pkgbuild \
   --install-location / \
   "$OUT_DIR/plugins.pkg" >/dev/null
 
+pkgbuild \
+  --root "$SOUNDS_STAGE" \
+  --identifier "$PKG_ID.sounds" \
+  --version "$VERSION" \
+  --install-location / \
+  "$OUT_DIR/sounds.pkg" >/dev/null
+
 cat > "$OUT_DIR/distribution.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
@@ -84,11 +102,16 @@ cat > "$OUT_DIR/distribution.xml" <<EOF
   </volume-check>
   <choices-outline>
     <line choice="plugins"/>
+    <line choice="sounds"/>
   </choices-outline>
   <choice id="plugins" title="$NAME (VST3 + CLAP + AU)">
     <pkg-ref id="$PKG_ID.plugins"/>
   </choice>
+  <choice id="sounds" title="$NAME factory sounds">
+    <pkg-ref id="$PKG_ID.sounds"/>
+  </choice>
   <pkg-ref id="$PKG_ID.plugins" version="$VERSION" onConclusion="none">plugins.pkg</pkg-ref>
+  <pkg-ref id="$PKG_ID.sounds" version="$VERSION" onConclusion="none">sounds.pkg</pkg-ref>
 </installer-gui-script>
 EOF
 
@@ -99,5 +122,5 @@ productbuild \
   --version "$VERSION" \
   "$OUT_DIR/$PKG_NAME" >/dev/null
 
-rm -rf "$STAGE" "$OUT_DIR/plugins.pkg" "$OUT_DIR/components.plist" "$OUT_DIR/distribution.xml"
-echo "Created $OUT_DIR/$PKG_NAME"
+rm -rf "$STAGE" "$SOUNDS_STAGE" "$OUT_DIR/sounds.pkg" "$OUT_DIR/plugins.pkg" "$OUT_DIR/components.plist" "$OUT_DIR/distribution.xml"
+echo "Created $OUT_DIR/$PKG_NAME ($(du -h "$OUT_DIR/$PKG_NAME" | cut -f1))"

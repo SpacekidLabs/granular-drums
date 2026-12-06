@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Switching kits keeps your pattern playing: a kit brings its sound, pads and settings, not its groove. A factory kit's own pattern is still in the kit menu, under **Load with its pattern** (#38).
+- **Randomise kit** also picks a new factory sound, then new pads, while the pattern keeps playing. Option-click (Alt-click) keeps the sound and only rolls the pads, as before (#36).
+- **Undo** in the header (or Cmd+Z, Ctrl+Z on Windows) steps back through random rolls and clears: of the kit, a pad, the pattern or one row. It replaces the pattern's Back button (#39).
+- Every sequencer row has **M** (mute) and **S** (solo). They are host parameters, saved with the session, and silence the pad for MIDI too. Right-click a row's name to randomise or clear just that row (#40).
+- A step can lock every knob of its pad: attack, hold, decay, body, cutoff, resonance, drive, level and pan, as well as pitch and the grain settings. Choke and Mono stay with the pad (#41).
+- The factory sounds are installed once, in /Library/Application Support/SpaceKidLabs/Granular Drums/Sounds, instead of inside each plug-in, so the installer is much smaller (#37).
+
+Sessions and kits from 0.3.x open the same.
+
 ## 0.3.2
 
 - AU (Audio Unit) version, so Granular Drums runs in Logic Pro and GarageBand. The installer puts it in /Library/Audio/Plug-Ins/Components next to the VST3 and CLAP (#35).

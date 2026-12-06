@@ -14,6 +14,7 @@ AnalysisEngine::~AnalysisEngine()
 }
 
 void AnalysisEngine::startAnalysis (const juce::File& audioFile) { start ({ audioFile, nullptr, 0, audioFile.getFileName() }); }
+void AnalysisEngine::startAnalysis (const juce::File& audioFile, const juce::String& name) { start ({ audioFile, nullptr, 0, name }); }
 void AnalysisEngine::startAnalysis (const void* data, size_t size, const juce::String& name) { start ({ {}, data, size, name }); }
 
 void AnalysisEngine::start (Request newRequest)
@@ -131,7 +132,7 @@ void AnalysisEngine::run()
                 return stillWanted();
             };
             finished.error = wanted.data == nullptr
-                ? readFile (wanted.file, *sample, keepGoing)
+                ? read (std::unique_ptr<juce::AudioFormatReader> (formatManager.createReaderFor (wanted.file)), wanted.name, *sample, keepGoing)
                 : read (std::unique_ptr<juce::AudioFormatReader> (formatManager.createReaderFor (std::make_unique<juce::MemoryInputStream> (wanted.data, wanted.size, false))),
                         wanted.name, *sample, keepGoing);
 

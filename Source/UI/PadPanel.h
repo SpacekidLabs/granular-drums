@@ -58,6 +58,8 @@ private:
     GranularDrumsProcessor& processor;
     int pad = 0, step = 0;
     juce::OwnedArray<ValueSlider> sliders;
+    std::vector<StepLock> locks; // of each slider
+    static constexpr int columnWidth = 170;
     juce::TextButton clearButton { "Clear locks" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LockStrip)

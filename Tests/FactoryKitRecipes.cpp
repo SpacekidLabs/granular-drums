@@ -253,7 +253,7 @@ int renderFactoryKits (const juce::File& folder)
             continue;
         GranularDrumsProcessor proc;
         proc.setRandomSeed (5);
-        const auto error = proc.loadKit (kit);
+        const auto error = proc.loadKit (kit, true);
         if (error.isNotEmpty())
         {
             std::cerr << error << std::endl;

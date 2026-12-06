@@ -266,10 +266,16 @@ void PadPanel::resized()
 
 LockStrip::LockStrip (GranularDrumsProcessor& p) : processor (p)
 {
-    const char* names[] = { "Pitch", "Grain size", "Spray", "Density", "Reverse" };
-    const char* units[] = { " st", " ms", " ms", " /s", "%" };
-    for (int i = 0; i < numStepLocks; ++i)
-        addAndMakeVisible (sliders.add (new ValueSlider (processor, stepLockName ((StepLock) i), names[i], units[i], ValueSlider::Style::stacked)));
+    struct Shown { StepLock lock; const char* name; const char* unit; };
+    for (const auto& s : { Shown { StepLock::pitch, "Pitch", " st" }, { StepLock::attack, "Attack", " ms" }, { StepLock::hold, "Hold", " ms" },
+                           { StepLock::decay, "Decay", " s" }, { StepLock::body, "Body", "%" }, { StepLock::cutoff, "Cutoff", "" },
+                           { StepLock::resonance, "Resonance", "" }, { StepLock::drive, "Drive", "%" }, { StepLock::grainSize, "Size", " ms" },
+                           { StepLock::grainSpray, "Spray", " ms" }, { StepLock::grainDensity, "Density", " /s" }, { StepLock::grainReverse, "Reverse", "%" },
+                           { StepLock::level, "Level", " dB" }, { StepLock::pan, "Pan", "" } })
+    {
+        locks.push_back (s.lock);
+        addAndMakeVisible (sliders.add (new ValueSlider (processor, stepLockName (s.lock), s.name, s.unit, ValueSlider::Style::stacked)));
+    }
     clearButton.onClick = [this] { clearLocks (processor, pad, step); };
     addAndMakeVisible (clearButton);
     showStep (0, 0);
@@ -280,7 +286,7 @@ void LockStrip::showStep (int newPad, int newStep)
     pad = newPad;
     step = newStep;
     for (int i = 0; i < sliders.size(); ++i)
-        sliders[i]->showLock ((StepLock) i, pad, step);
+        sliders[i]->showLock (locks[(size_t) i], pad, step);
     repaint();
 }
 
@@ -291,25 +297,26 @@ void LockStrip::update()
     clearButton.setEnabled (processor.getSequencerStep (pad, step).locks.any());
 }
 
+// The step on the left; its locks in two rows of seven
 void LockStrip::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, getLocalBounds());
-    auto head = getLocalBounds().reduced (12, 8).removeFromTop (28);
-    drawName (g, head.removeFromLeft (170), pad, padName (pad) + ", step " + juce::String (step + 1));
+    auto column = getLocalBounds().reduced (12, 8).removeFromLeft (columnWidth);
+    drawName (g, column.removeFromTop (28), pad, padName (pad) + ", step " + juce::String (step + 1));
+    column.removeFromTop (4);
     g.setColour (theme::mute);
     g.setFont (theme::font (13.0f));
-    g.drawText ("A value you move is locked for this step", head.withTrimmedLeft (10), juce::Justification::centredLeft, false);
+    g.drawFittedText ("A value you move is locked for this step", column.removeFromTop (34), juce::Justification::centredLeft, 2);
 }
 
 void LockStrip::resized()
 {
     auto area = getLocalBounds().reduced (12, 8);
-    clearButton.setBounds (area.removeFromTop (28).removeFromRight (92));
-    area.removeFromTop (6);
-    const int w = (area.getWidth() - 4 * 16) / 5;
-    for (auto* s : sliders)
-    {
-        s->setBounds (area.removeFromLeft (w));
-        area.removeFromLeft (16);
-    }
+    auto column = area.removeFromLeft (columnWidth);
+    clearButton.setBounds (column.removeFromBottom (26).removeFromLeft (100));
+    area.removeFromLeft (20);
+    constexpr int gap = 14, perRow = 7;
+    const int w = (area.getWidth() - (perRow - 1) * gap) / perRow, h = (area.getHeight() - 4) / 2;
+    for (int i = 0; i < sliders.size(); ++i)
+        sliders[i]->setBounds (area.getX() + (i % perRow) * (w + gap), area.getY() + (i / perRow) * (h + 4), w, h);
 }

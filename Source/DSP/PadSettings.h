@@ -15,7 +15,8 @@ struct PadSettings
     float pitchMacro = 0.0f; // added to it
     float attackMs = 1.0f;
     float holdMs = 10.0f;
-    float decay = 0.3f;
+    float decay = 0.3f;      // seconds, with the decay macro in it
+    float decayMacro = 1.0f; // already in decay; a locked decay is multiplied by it
     bool mono = false;
     float body = 0.0f;
     float level = 1.0f; // gain
@@ -34,15 +35,17 @@ struct PadSettings
     float pitchSweepDepth = 18.0f;
 };
 
-// What one sequencer step can set for its hit, in place of the pad's own setting
-enum class StepLock { pitch, grainSize, grainSpray, grainDensity, grainReverse };
-constexpr int numStepLocks = 5;
+// What one sequencer step can set for its hit, in place of the pad's own setting.
+// Saved by name, so new ones go at the end. Choke and Mono stay with the pad.
+enum class StepLock { pitch, grainSize, grainSpray, grainDensity, grainReverse,
+                      attack, hold, decay, body, cutoff, resonance, drive, level, pan };
+constexpr int numStepLocks = 14;
 
 struct StepLocks
 {
-    std::array<float, numStepLocks> values { unlocked, unlocked, unlocked, unlocked, unlocked };
-
     static constexpr float unlocked = -1.0e9f;
+
+    std::array<float, numStepLocks> values = [] { std::array<float, numStepLocks> v {}; v.fill (unlocked); return v; }();
 
     float& operator[] (StepLock lock) { return values[(size_t) lock]; }
     float operator[] (StepLock lock) const { return values[(size_t) lock]; }
@@ -62,20 +65,34 @@ struct StepLocks
         return true;
     }
 
+    // A lock holds the parameter's own value: the level in dB, the decay before the macro
     void apply (PadSettings& s) const
     {
+        if (! any())
+            return;
         if (isLocked (StepLock::pitch))        s.pitch = (*this)[StepLock::pitch];
         if (isLocked (StepLock::grainSize))    s.grainSizeMs = (*this)[StepLock::grainSize];
         if (isLocked (StepLock::grainSpray))   s.grainSprayMs = (*this)[StepLock::grainSpray];
         if (isLocked (StepLock::grainDensity)) s.grainDensity = (*this)[StepLock::grainDensity];
         if (isLocked (StepLock::grainReverse)) s.reverse = (*this)[StepLock::grainReverse];
+        if (isLocked (StepLock::attack))       s.attackMs = (*this)[StepLock::attack];
+        if (isLocked (StepLock::hold))         s.holdMs = (*this)[StepLock::hold];
+        if (isLocked (StepLock::decay))        s.decay = (*this)[StepLock::decay] * s.decayMacro;
+        if (isLocked (StepLock::body))         s.body = (*this)[StepLock::body];
+        if (isLocked (StepLock::cutoff))       s.cutoff = (*this)[StepLock::cutoff];
+        if (isLocked (StepLock::resonance))    s.resonance = (*this)[StepLock::resonance];
+        if (isLocked (StepLock::drive))        s.drive = (*this)[StepLock::drive];
+        if (isLocked (StepLock::level))        s.level = juce::Decibels::decibelsToGain ((*this)[StepLock::level], silentLevelDb);
+        if (isLocked (StepLock::pan))          s.pan = (*this)[StepLock::pan];
     }
 };
 
 // The parameter behind a lock
 inline juce::String stepLockName (StepLock lock)
 {
-    const char* ids[] = { "pitch", "grainSize", "grainSpray", "grainDensity", "grainReverse" };
+    const char* ids[] = { "pitch", "grainSize", "grainSpray", "grainDensity", "grainReverse",
+                          "attack", "hold", "decay", "body", "cutoff", "resonance", "drive", "level", "pan" };
+    static_assert (std::size (ids) == numStepLocks);
     return ids[(int) lock];
 }
 

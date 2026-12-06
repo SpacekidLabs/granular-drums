@@ -20,6 +20,7 @@ public:
     static constexpr double maxSeconds = 600.0;
 
     void startAnalysis (const juce::File& audioFile);
+    void startAnalysis (const juce::File& audioFile, const juce::String& name);
     void startAnalysis (const void* audioFile, size_t size, const juce::String& name); // the data must outlive the engine
     void cancel();
 

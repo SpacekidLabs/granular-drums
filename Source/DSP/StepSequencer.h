@@ -59,7 +59,8 @@ private:
     {
         std::atomic<bool> on { false };
         std::atomic<int> velocity { 127 }, chance { 100 }, ratchet { 1 };
-        std::atomic<float> locks[numStepLocks] { StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked, StepLocks::unlocked };
+        std::atomic<float> locks[numStepLocks];
+        AtomicStep() { for (auto& l : locks) l.store (StepLocks::unlocked, std::memory_order_relaxed); }
     };
     AtomicStep steps[numPads][numSteps];
     bool stepPlays (int pad, juce::int64 step, int chance);

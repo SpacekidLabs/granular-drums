@@ -41,18 +41,20 @@ private:
     int padOfRow (int row) const { return allPads ? row : selectedPad; }
     juce::Rectangle<int> rowBounds (int row) const;
     juce::Rectangle<int> nameBounds (int row) const { return rowBounds (row).removeFromLeft (nameWidth); }
+    juce::Rectangle<int> toggleBounds (int row, bool solo) const; // the row's M or S
+    void showRowMenu (int pad);
     int stepAt (int x) const; // -1: left of the first
     int rowAt (int y) const;
     bool findCell (juce::Point<int> position, int& pad, int& step) const;
     void dragValue (const juce::MouseEvent&);
     void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
 
-    static constexpr int nameWidth = 112, gap = 3;
+    static constexpr int nameWidth = 150, gap = 3;
 
     GranularDrumsProcessor& processor;
 
     juce::OwnedArray<juce::TextButton> modeButtons;
-    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Randomise pattern" }, backButton { "Back" }, clearButton { "Clear" };
+    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Randomise pattern" }, clearButton { "Clear" };
     juce::Label densityLabel;
     juce::Slider densitySlider;
     FileDragButton dragMidiButton { "Drag MIDI" }, dragWavsButton { "Drag WAVs" };

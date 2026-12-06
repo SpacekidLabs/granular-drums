@@ -17,6 +17,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     void selectPad (int pad);
     SequencerGridComponent& getSequencer() { return sequencer; }
@@ -45,7 +46,7 @@ private:
     void chooseSound();
     void showKitMenu();
     void stepKit (int delta);
-    void loadKit (const GranularDrumsProcessor::Kit&);
+    void loadKit (const GranularDrumsProcessor::Kit&, bool withPattern = false);
     void openKitFile();
     void saveKit();
     void showKitError (const juce::String& error);
@@ -56,7 +57,7 @@ private:
 
     juce::Component content;
     juce::Label title, clockLabel, bpmLabel;
-    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, playButton { "Play" };
+    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, undoButton { "Undo" }, playButton { "Play" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;

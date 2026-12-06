@@ -109,7 +109,7 @@ public:
             expectWithinAbsoluteError (rig.proc.getSequencerStep (6, 2).locks[StepLock::grainSize], 77.0f, 0.1f);
             expectEquals (rig.get ("grainSize6"), before);
             expect (! rig.proc.getSequencerStep (6, 2).locks.isLocked (StepLock::pitch), "showing a step locks nothing");
-            expect (! inner (*sliderFor (panel, "cutoff")).isEnabled());
+            expect (inner (*sliderFor (panel, "cutoff")).isEnabled(), "every knob can be locked (#41)");
             expect (inner (*sliderFor (panel, "pitch")).isEnabled());
 
             // Back to the pad: its own value is shown and edited again

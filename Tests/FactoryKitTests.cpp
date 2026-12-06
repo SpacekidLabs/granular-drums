@@ -33,7 +33,7 @@ public:
             Rig rig (48000.0, 512);
             rig.proc.getAPVTS().state.setProperty ("winWidth", 1300, nullptr);
             const auto start = juce::Time::getMillisecondCounterHiRes();
-            expectEquals (rig.proc.loadKit (kit), juce::String(), kit.name);
+            expectEquals (rig.proc.loadKit (kit, true), juce::String(), kit.name);
             expect (juce::Time::getMillisecondCounterHiRes() - start < 2000.0, kit.name + " loads quickly");
             const auto sample = rig.proc.getSample();
             expect (sample != nullptr && sounds.contains (sample->name), kit.name);
@@ -66,7 +66,7 @@ public:
         beginTest ("A session with a factory kit carries its sound and its name");
         {
             Rig rig (48000.0, 512);
-            expect (rig.proc.loadKit (kits[2]).isEmpty());
+            expect (rig.proc.loadKit (kits[2], true).isEmpty());
             juce::MemoryBlock state;
             rig.proc.getStateInformation (state);
             expect (state.getSize() > 100000);
@@ -96,7 +96,7 @@ public:
             expect (file.getSize() > 100000, "a user kit carries its sound");
 
             Rig other (48000.0, 512);
-            expectEquals (other.proc.loadKit (file), juce::String());
+            expectEquals (other.proc.loadKit (file, true), juce::String());
             expectEquals (other.proc.getKitName(), juce::String ("My Kit"));
             expect (other.proc.getPattern() == rig.proc.getPattern());
 

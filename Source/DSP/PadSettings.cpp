@@ -49,7 +49,8 @@ KitSettings KitSettingsReader::read() const
         s.pitchMacro = globalPitch->load();
         s.attackMs = pads[i].attack->load();
         s.holdMs = pads[i].hold->load();
-        s.decay = pads[i].decay->load() * globalDecay->load();
+        s.decayMacro = globalDecay->load();
+        s.decay = pads[i].decay->load() * s.decayMacro;
         s.mono = pads[i].mono->load() > 0.5f;
         s.body = pads[i].body->load();
         s.level = juce::Decibels::decibelsToGain (pads[i].level->load(), silentLevelDb);
