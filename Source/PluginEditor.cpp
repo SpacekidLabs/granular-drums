@@ -221,6 +221,7 @@ void GranularDrumsEditor::timerCallback()
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
 
+    updateHitPictures();
     sequencer.update();
     if (padGrid.isVisible())
         padGrid.update();
@@ -240,6 +241,48 @@ bool GranularDrumsEditor::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
+void GranularDrumsEditor::updateHitPictures()
+{
+    static const char* const padIds[] = { "pitch", "attack", "hold", "decay", "body", "grainSize", "grainSpray", "grainDensity",
+                                          "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono" };
+    static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth" };
+    auto& state = audioProcessor.getAPVTS();
+
+    int rendered = 0;
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        std::vector<float> now;
+        for (auto* id : padIds)
+            now.push_back (state.getRawParameterValue (id + juce::String (pad))->load());
+        for (auto* id : globalIds)
+            now.push_back (state.getRawParameterValue (id)->load());
+        if (now == drawnSettings[(size_t) pad] || audioProcessor.getPadRegion (pad).lengthInSamples <= 0)
+            continue;
+        drawnSettings[(size_t) pad] = now;
+        hits[(size_t) pad] = audioProcessor.renderPad (pad);
+        ++rendered;
+    }
+    if (rendered == 0)
+        return;
+
+    // One span of time for every pad, the longest hit's, so that their lengths compare
+    const double rate = audioProcessor.getSampleRate() > 0.0 ? audioProcessor.getSampleRate() : 44100.0;
+    int longest = 0;
+    for (const auto& hit : hits)
+        longest = juce::jmax (longest, hit.getNumSamples());
+    const int span = juce::jlimit (juce::roundToInt (rate * 0.25), juce::roundToInt (rate * 2.0), longest);
+    hitSpan = span;
+
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        WavePeaks big, small;
+        big.findHit (hits[(size_t) pad], span, 90);
+        small.findHit (hits[(size_t) pad], span, 40);
+        padGrid.setPadPeaks (pad, big);
+        sequencer.setPadPeaks (pad, small);
+    }
+}
+
 void GranularDrumsEditor::selectPad (int pad)
 {
     selectedPad = pad;
@@ -252,8 +295,8 @@ void GranularDrumsEditor::selectPad (int pad)
 void GranularDrumsEditor::updatePadPanel()
 {
     const bool locks = sequencer.getEditMode() == SequencerGridComponent::EditMode::locks;
-    padPanel.showPad (selectedPad, locks ? sequencer.getLockStep() : -1);
-    lockStrip.showStep (selectedPad, sequencer.getLockStep());
+    padPanel.showPad (selectedPad, locks ? sequencer.getLockStep() : -1, sequencer.getLockHit());
+    lockStrip.showStep (selectedPad, sequencer.getLockStep(), sequencer.getLockHit());
 }
 
 void GranularDrumsEditor::updateSound()
@@ -270,9 +313,15 @@ void GranularDrumsEditor::updateSound()
         const auto region = audioProcessor.getPadRegion (pad);
         const auto sound = region.lengthInSamples > 0 ? sample : nullptr;
         waveform.setPadRegion (pad, region);
-        padGrid.setPadWaveformData (pad, sound, region.sampleIndex, region.lengthInSamples);
-        sequencer.setPadWaveformData (pad, sound, region.sampleIndex, region.lengthInSamples);
+        if (sound == nullptr)
+        {
+            padGrid.setPadWaveformData (pad, nullptr, 0, 0);
+            sequencer.setPadWaveformData (pad, nullptr, 0, 0);
+            hits[(size_t) pad] = {};
+        }
+        drawnSettings[(size_t) pad].clear(); // drawn again from the new sound
     }
+    updateHitPictures();
 }
 
 void GranularDrumsEditor::showKitError (const juce::String& error)

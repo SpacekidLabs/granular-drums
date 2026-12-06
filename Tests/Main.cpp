@@ -95,6 +95,11 @@ int main (int argc, char* argv[])
                 step.ratchet = r.nextInt (5) == 0 ? 3 : 1;
                 if (r.nextInt (6) == 0)
                     step.locks[StepLock::pitch] = 5.0f;
+                if (step.ratchet > 1)
+                {
+                    step.later[0].velocity = 25;
+                    step.later[1].chance = 40;
+                }
                 rig.proc.setSequencerStep (p, s, step);
             }
         rig.proc.setPadMuted (2, true);

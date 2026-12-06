@@ -54,6 +54,12 @@ public:
         repaint();
     }
 
+    void setPeaks (const WavePeaks& p)
+    {
+        peaks = p;
+        repaint();
+    }
+
     void setSelected (bool s)
     {
         if (std::exchange (selected, s) != s)
@@ -93,6 +99,7 @@ PadGridComponent::PadGridComponent (GranularDrumsProcessor& processor)
 PadGridComponent::~PadGridComponent() = default;
 
 void PadGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample, int start, int length) { pads[pad]->setSound (sample, start, length); }
+void PadGridComponent::setPadPeaks (int pad, const WavePeaks& p) { pads[pad]->setPeaks (p); }
 
 void PadGridComponent::setSelectedPad (int pad)
 {

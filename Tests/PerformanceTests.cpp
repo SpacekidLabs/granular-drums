@@ -205,7 +205,98 @@ public:
             const int late = 6000;
             expect (clipped.getMagnitude (0, late, 4000) < full.getMagnitude (0, late, 4000) * 0.5f, "a short decay lock is shorter");
         }
+
+        beginTest ("Each hit of a ratchet has its own velocity, chance and locks");
+        {
+            Rig rig (48000.0, 512);
+            rig.set ("variation", 0.0f);
+            expect (rig.load (hitLoop (16, 0.25, 48000.0), 48000.0));
+            rig.set ("decay0", 0.02f); // each hit has rung out before the next
+            rig.proc.setSequencerBpm (60.0); // a step is 12000 samples, a hit of four 3000
+
+            auto play = [&rig] (const Step& step)
+            {
+                Pattern p;
+                p[0][0] = step;
+                rig.proc.setPattern (p);
+                rig.proc.setSequencerPlaying (true);
+                const auto out = rig.render (12000);
+                rig.proc.setSequencerPlaying (false);
+                rig.render (48000);
+                std::array<float, maxRatchet> peaks {};
+                for (int h = 0; h < maxRatchet; ++h)
+                    peaks[(size_t) h] = out.getMagnitude (0, h * 3000, 2000);
+                return peaks;
+            };
+
+            Step step { true };
+            step.ratchet = 4;
+            const auto plain = play (step);
+            for (auto peak : plain)
+                expect (peak > 0.01f, "every hit plays, following the first");
+
+            step.later[0].velocity = 20;  // hit 2 soft
+            step.later[1].chance = 0;     // hit 3 never
+            step.later[2].locks[StepLock::level] = silentLevelDb; // hit 4 silent by its lock
+            const auto own = play (step);
+            expectWithinAbsoluteError (own[0], plain[0], plain[0] * 0.01f);
+            expect (own[1] < plain[1] * 0.6f, "hit 2 is softer");
+            expect (own[2] < 1.0e-6f, "hit 3 never plays");
+            expect (own[3] < plain[3] * 0.01f, "hit 4 is locked silent");
+
+            // The first hit's chance still decides the hits that follow it
+            step = { true };
+            step.ratchet = 4;
+            step.chance = 0;
+            step.later[1].chance = 100;
+            const auto gated = play (step);
+            expect (gated[0] < 1.0e-6f && gated[1] < 1.0e-6f && gated[2] > 0.01f && gated[3] < 1.0e-6f);
+
+            // Saved with the session, and in the MIDI
+            step = { true };
+            step.ratchet = 4;
+            step.velocity = 100;
+            step.later[0].velocity = 30;
+            step.later[1].chance = 10;
+            step.later[2].locks[StepLock::cutoff] = 500.0f;
+            Pattern p;
+            p[3][5] = step;
+            rig.proc.setPattern (p);
+            juce::MemoryBlock state;
+            rig.proc.getStateInformation (state);
+            Rig other (48000.0, 512);
+            other.proc.setStateInformation (state.getData(), (int) state.getSize());
+            expect (other.proc.getPattern() == p);
+
+            const auto midi = PatternTools::toMidi (p, 120.0);
+            juce::Array<int> velocities;
+            for (const auto* e : *midi.getTrack (0))
+                if (e->message.isNoteOn())
+                    velocities.add (e->message.getVelocity());
+            expect (velocities == juce::Array<int> { 100, 30, 100 }, "hit 3 plays 10% of the time, so it is left out");
+        }
     }
 };
 
 static PerformanceTests performanceTests;
+
+// How long drawing a pad as it sounds takes
+class HitPictureTiming : public juce::UnitTest
+{
+public:
+    HitPictureTiming() : UnitTest ("Hit picture timing") {}
+    void runTest() override
+    {
+        beginTest ("Rendering all 16 pads is quick enough to follow a knob");
+        gdtest::Rig rig (48000.0, 512);
+        expect (rig.proc.loadKit (GranularDrumsProcessor::getKits()[0]).isEmpty());
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        for (int pad = 0; pad < numPads; ++pad)
+            rig.proc.renderPad (pad);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - start;
+        logMessage ("16 pads: " + juce::String (ms, 1) + " ms");
+        expect (ms < 400.0);
+    }
+};
+
+static HitPictureTiming hitPictureTiming;

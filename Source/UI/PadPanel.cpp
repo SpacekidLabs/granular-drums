@@ -12,11 +12,19 @@ namespace
         g.drawText (text, area, juce::Justification::centred, false);
     }
 
-    void clearLocks (GranularDrumsProcessor& p, int pad, int index)
+    void clearLocks (GranularDrumsProcessor& p, int pad, int index, int hit)
     {
         auto step = p.getSequencerStep (pad, index);
-        step.locks = {};
+        step.ownLocks (hit) = {};
         p.setSequencerStep (pad, index, step);
+    }
+
+    juce::String stepName (const GranularDrumsProcessor& p, int pad, int step, int hit)
+    {
+        auto name = "Step " + juce::String (step + 1);
+        if (p.getSequencerStep (pad, step).ratchet > 1)
+            name << ", hit " << (hit + 1);
+        return name;
     }
 
     // The lock behind a pad parameter, or -1
@@ -54,7 +62,7 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     addAndMakeVisible (monoButton);
     randomButton.onClick = [this] { processor.randomizePad (pad); };
     addAndMakeVisible (randomButton);
-    clearLocksButton.onClick = [this] { clearLocks (processor, pad, step); };
+    clearLocksButton.onClick = [this] { clearLocks (processor, pad, step, hit); };
     addChildComponent (clearLocksButton);
 
     chokeLabel.setText ("Choke", juce::dontSendNotification);
@@ -71,17 +79,18 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     showPad (0);
 }
 
-void PadPanel::showPad (int newPad, int lockStep)
+void PadPanel::showPad (int newPad, int lockStep, int lockHit)
 {
     pad = newPad;
     step = lockStep;
+    hit = lockHit;
     const bool locking = step >= 0;
 
     auto show = [&] (ValueSlider& s)
     {
         const int lock = lockOf (s.getParameter());
         if (locking && lock >= 0)
-            s.showLock ((StepLock) lock, pad, step);
+            s.showLock ((StepLock) lock, pad, step, hit);
         else
             s.showParameter (pad);
         s.setUsable (! locking || lock >= 0);
@@ -116,7 +125,7 @@ float PadPanel::norm (const char* id) const
     auto* p = processor.getAPVTS().getParameter (id + juce::String (pad));
     if (step >= 0)
         if (const int lock = lockOf (id); lock >= 0)
-            if (const auto locks = processor.getSequencerStep (pad, step).locks; locks.isLocked ((StepLock) lock))
+            if (const auto locks = processor.getSequencerStep (pad, step).locksOf (hit); locks.isLocked ((StepLock) lock))
                 return p->convertTo0to1 (locks[(StepLock) lock]);
     return p->getValue();
 }
@@ -130,7 +139,7 @@ void PadPanel::update()
                 s->refreshLock();
         for (auto* s : outputs)
             s->refreshLock();
-        clearLocksButton.setEnabled (processor.getSequencerStep (pad, step).locks.any());
+        clearLocksButton.setEnabled (processor.getSequencerStep (pad, step).ownLocks (hit).any());
     }
 
     std::array<float, 10> now {};
@@ -201,7 +210,7 @@ void PadPanel::paint (juce::Graphics& g)
     {
         g.setColour (theme::mute);
         g.setFont (theme::font (13.0f));
-        g.drawText ("Step " + juce::String (step + 1) + ": a value you move is locked for this step", note, juce::Justification::centredLeft, true);
+        g.drawText (stepName (processor, pad, step, hit) + ": a value you move is locked for it", note, juce::Justification::centredLeft, true);
     }
 
     for (auto* group : groups)
@@ -276,17 +285,18 @@ LockStrip::LockStrip (GranularDrumsProcessor& p) : processor (p)
         locks.push_back (s.lock);
         addAndMakeVisible (sliders.add (new ValueSlider (processor, stepLockName (s.lock), s.name, s.unit, ValueSlider::Style::stacked)));
     }
-    clearButton.onClick = [this] { clearLocks (processor, pad, step); };
+    clearButton.onClick = [this] { clearLocks (processor, pad, step, hit); };
     addAndMakeVisible (clearButton);
     showStep (0, 0);
 }
 
-void LockStrip::showStep (int newPad, int newStep)
+void LockStrip::showStep (int newPad, int newStep, int newHit)
 {
     pad = newPad;
     step = newStep;
+    hit = newHit;
     for (int i = 0; i < sliders.size(); ++i)
-        sliders[i]->showLock (locks[(size_t) i], pad, step);
+        sliders[i]->showLock (locks[(size_t) i], pad, step, hit);
     repaint();
 }
 
@@ -294,7 +304,7 @@ void LockStrip::update()
 {
     for (auto* s : sliders)
         s->refreshLock();
-    clearButton.setEnabled (processor.getSequencerStep (pad, step).locks.any());
+    clearButton.setEnabled (processor.getSequencerStep (pad, step).ownLocks (hit).any());
 }
 
 // The step on the left; its locks in two rows of seven
@@ -302,11 +312,11 @@ void LockStrip::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, getLocalBounds());
     auto column = getLocalBounds().reduced (12, 8).removeFromLeft (columnWidth);
-    drawName (g, column.removeFromTop (28), pad, padName (pad) + ", step " + juce::String (step + 1));
+    drawName (g, column.removeFromTop (28), pad, padName (pad));
     column.removeFromTop (4);
     g.setColour (theme::mute);
     g.setFont (theme::font (13.0f));
-    g.drawFittedText ("A value you move is locked for this step", column.removeFromTop (34), juce::Justification::centredLeft, 2);
+    g.drawFittedText (stepName (processor, pad, step, hit) + ": a value you move is locked for it", column.removeFromTop (34), juce::Justification::centredLeft, 2);
 }
 
 void LockStrip::resized()

@@ -99,14 +99,16 @@ juce::MidiFile toMidi (const Pattern& pattern, double bpm)
         for (int i = 0; i < numSteps; ++i)
         {
             const auto& step = pattern[(size_t) pad][(size_t) i];
-            if (! step.on || step.chance < 50)
+            if (! step.on)
                 continue;
 
             for (int k = 0; k < step.ratchet; ++k)
             {
+                if (step.chanceOf (k) < 50)
+                    continue;
                 const double start = (i + (double) k / step.ratchet) * ticksPerStep;
                 const double end = start + ticksPerStep * 0.5 / step.ratchet;
-                track.addEvent (juce::MidiMessage::noteOn (1, firstPadNote + pad, (juce::uint8) step.velocity), start);
+                track.addEvent (juce::MidiMessage::noteOn (1, firstPadNote + pad, (juce::uint8) step.velocityOf (k)), start);
                 track.addEvent (juce::MidiMessage::noteOff (1, firstPadNote + pad), end);
             }
         }

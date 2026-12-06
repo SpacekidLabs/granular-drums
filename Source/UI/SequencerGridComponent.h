@@ -22,7 +22,9 @@ public:
     bool isShowingAllPads() const { return allPads; }
     void setSelectedPad (int pad);
     void setPadWaveformData (int pad, SampleData::Ptr sample, int startSample, int numSamples);
+    void setPadPeaks (int pad, const WavePeaks& p) { peaks[(size_t) pad] = p; repaint(); } // the hit as it sounds
     int getLockStep() const { return lockStep; }
+    int getLockHit() const { return lockHit; } // within a ratchet; 0 is the first
 
     std::function<void()> onViewChanged;             // the edit mode, or which pads show
     std::function<void (int pad)> onPadClicked;      // a row's name
@@ -46,6 +48,7 @@ private:
     int stepAt (int x) const; // -1: left of the first
     int rowAt (int y) const;
     bool findCell (juce::Point<int> position, int& pad, int& step) const;
+    int hitAt (juce::Point<int> position, int row, int step, int ratchet) const;
     void dragValue (const juce::MouseEvent&);
     void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
 
@@ -62,12 +65,13 @@ private:
     EditMode editMode = EditMode::steps;
     bool allPads = false;
     int selectedPad = 0;
-    int lockStep = 0;
+    int lockStep = 0, lockHit = 0;
     juce::Rectangle<int> gridArea;
     std::array<WavePeaks, numPads> peaks;
 
     int pressedPad = -1;
     int pressedStep = -1;
+    int pressedHit = 0;
     bool paintOn = false;
     Pattern patternAtPress;
 

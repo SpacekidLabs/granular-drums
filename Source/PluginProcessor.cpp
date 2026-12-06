@@ -692,6 +692,27 @@ juce::ValueTree GranularDrumsProcessor::_createSequencerState() const
                     lockTree.setProperty (stepLockName ((StepLock) l), locks[(StepLock) l], nullptr);
             seqTree.addChild (lockTree, -1, nullptr);
         }
+
+        // A ratchet's later hits, where they don't follow the first
+        for (int i = 0; i < numSteps; ++i)
+            for (int h = 1; h < maxRatchet; ++h)
+            {
+                const auto& later = pattern[(size_t) pad][(size_t) i].later[(size_t) h - 1];
+                if (later.isDefault())
+                    continue;
+                juce::ValueTree hitTree ("HIT");
+                hitTree.setProperty ("pad", pad, nullptr);
+                hitTree.setProperty ("step", i, nullptr);
+                hitTree.setProperty ("hit", h, nullptr);
+                if (later.velocity != LaterHit::follows)
+                    hitTree.setProperty ("velocity", later.velocity, nullptr);
+                if (later.chance != LaterHit::follows)
+                    hitTree.setProperty ("chance", later.chance, nullptr);
+                for (int l = 0; l < numStepLocks; ++l)
+                    if (later.locks.isLocked ((StepLock) l))
+                        hitTree.setProperty (stepLockName ((StepLock) l), later.locks[(StepLock) l], nullptr);
+                seqTree.addChild (hitTree, -1, nullptr);
+            }
     }
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
@@ -745,6 +766,19 @@ void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
             for (int l = 0; l < numStepLocks; ++l)
                 if (lockTree.hasProperty (stepLockName ((StepLock) l)))
                     pattern[(size_t) pad][(size_t) stepIndex].locks[(StepLock) l] = (float) (double) lockTree.getProperty (stepLockName ((StepLock) l));
+        }
+        for (const auto& hitTree : seqTree)
+        {
+            const int pad = hitTree.getProperty ("pad", -1), stepIndex = hitTree.getProperty ("step", -1), hit = hitTree.getProperty ("hit", -1);
+            if (! hitTree.hasType ("HIT") || ! juce::isPositiveAndBelow (pad, numPads) || ! juce::isPositiveAndBelow (stepIndex, numSteps)
+                || hit < 1 || hit >= maxRatchet)
+                continue;
+            auto& later = pattern[(size_t) pad][(size_t) stepIndex].later[(size_t) hit - 1];
+            later.velocity = hitTree.getProperty ("velocity", LaterHit::follows);
+            later.chance = hitTree.getProperty ("chance", LaterHit::follows);
+            for (int l = 0; l < numStepLocks; ++l)
+                if (hitTree.hasProperty (stepLockName ((StepLock) l)))
+                    later.locks[(StepLock) l] = (float) (double) hitTree.getProperty (stepLockName ((StepLock) l));
         }
         sequencer.setPattern (pattern);
         sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");

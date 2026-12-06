@@ -43,6 +43,7 @@ private:
     void layout();
     void updateSound();
     void updatePadPanel();
+    void updateHitPictures();
     void chooseSound();
     void showKitMenu();
     void stepKit (int delta);
@@ -70,6 +71,11 @@ private:
     std::unique_ptr<juce::FileChooser> kitChooser;
     int selectedPad = 0;
     int shownKitVersion = -1;
+
+    // The pads are drawn as they sound: each is rendered again when what shapes it changes
+    std::array<std::vector<float>, numPads> drawnSettings;
+    std::array<juce::AudioBuffer<float>, numPads> hits;
+    int hitSpan = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GranularDrumsEditor)
 };

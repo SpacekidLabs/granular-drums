@@ -7,6 +7,8 @@
 - **Undo** in the header (or Cmd+Z, Ctrl+Z on Windows) steps back through random rolls and clears: of the kit, a pad, the pattern or one row. It replaces the pattern's Back button (#39).
 - Every sequencer row has **M** (mute) and **S** (solo). They are host parameters, saved with the session, and silence the pad for MIDI too. Right-click a row's name to randomise or clear just that row (#40).
 - A step can lock every knob of its pad: attack, hold, decay, body, cutoff, resonance, drive, level and pan, as well as pitch and the grain settings. Choke and Mono stay with the pad (#41).
+- Each hit of a ratchet has its own velocity, chance and locks: drag inside one slice of a ratcheted step to change that hit, or click it in Locks mode. Alt-drag changes the whole step again. Hits you haven't changed follow the first (#42).
+- The pads and sequencer rows show each hit as it sounds, with its envelope, filter and grains, on one time scale, and follow the knobs as you turn them (#43).
 - The factory sounds are installed once, in /Library/Application Support/SpaceKidLabs/Granular Drums/Sounds, instead of inside each plug-in, so the installer is much smaller (#37).
 
 Sessions and kits from 0.3.x open the same.

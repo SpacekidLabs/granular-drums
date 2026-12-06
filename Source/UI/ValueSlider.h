@@ -35,8 +35,10 @@ public:
         label.setText (name, juce::dontSendNotification);
     }
 
-    void showLock (StepLock lockToShow, int pad, int step)
+    // hit: which hit of a ratchet; 0 is the first, and the whole step without one
+    void showLock (StepLock lockToShow, int pad, int step, int hit = 0)
     {
+        lockHit = hit;
         bind (pad);
         attachment.reset(); // the range and the text stay
         lock = lockToShow;
@@ -56,8 +58,9 @@ public:
             return;
         const auto step = processor.getSequencerStep (lockPad, lockStep);
         auto* p = processor.getAPVTS().getParameter (stepLockParameter (lock, lockPad));
-        const bool held = step.locks.isLocked (lock);
-        slider.setValue (held ? step.locks[lock] : p->convertFrom0to1 (p->getValue()), juce::dontSendNotification);
+        const bool held = step.ownLocks (lockHit).isLocked (lock);
+        const auto inForce = step.locksOf (lockHit); // a later hit follows the first's lock
+        slider.setValue (inForce.isLocked (lock) ? inForce[lock] : p->convertFrom0to1 (p->getValue()), juce::dontSendNotification);
         label.setText (held ? name + " *" : name, juce::dontSendNotification);
     }
 
@@ -117,9 +120,9 @@ private:
     void write (float value)
     {
         auto step = processor.getSequencerStep (lockPad, lockStep);
-        step.locks[lock] = value;
+        step.ownLocks (lockHit)[lock] = value;
         processor.setSequencerStep (lockPad, lockStep, step);
-        label.setText (step.locks.isLocked (lock) ? name + " *" : name, juce::dontSendNotification);
+        label.setText (step.ownLocks (lockHit).isLocked (lock) ? name + " *" : name, juce::dontSendNotification);
     }
 
     GranularDrumsProcessor& processor;
@@ -131,5 +134,5 @@ private:
 
     bool locked = false;
     StepLock lock = StepLock::pitch;
-    int lockPad = 0, lockStep = 0;
+    int lockPad = 0, lockStep = 0, lockHit = 0;
 };

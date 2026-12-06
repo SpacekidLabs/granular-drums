@@ -14,6 +14,7 @@ public:
     std::function<void (int)> onPadClicked;
 
     void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples);
+    void setPadPeaks (int padIndex, const WavePeaks&); // the hit as it sounds
     void setSelectedPad (int padIndex);
     void update(); // what plays, and the patterns
 

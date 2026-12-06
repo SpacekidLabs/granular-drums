@@ -57,6 +57,13 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
 
 void SequencerGridComponent::update()
 {
+    // A ratchet made shorter takes the chosen hit with it
+    if (const int ratchet = processor.getSequencerStep (selectedPad, lockStep).ratchet; lockHit >= ratchet)
+    {
+        lockHit = 0;
+        if (onViewChanged)
+            onViewChanged();
+    }
     if (! densitySlider.isMouseButtonDown())
         densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
     repaint (gridArea);
@@ -180,8 +187,12 @@ void SequencerGridComponent::paint (juce::Graphics& g)
             }
             if (editMode == EditMode::locks && pad == selectedPad && step == lockStep)
             {
+                const int ratchet = processor.getSequencerStep (pad, step).ratchet;
+                auto chosen = cell;
+                if (ratchet > 1)
+                    chosen = cell.withWidth (cell.getWidth() / (float) ratchet).withX (cell.getX() + cell.getWidth() * (float) lockHit / (float) ratchet);
                 g.setColour (theme::chosen);
-                g.drawRoundedRectangle (cell.reduced (1.5f), 5.0f, 3.0f);
+                g.drawRoundedRectangle (chosen.reduced (1.5f), 5.0f, 3.0f);
             }
         }
     }
@@ -219,22 +230,32 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
         return;
     }
 
-    float amount = (float) step.velocity / 127.0f;
-    juce::String text;
-    if (editMode == EditMode::velocity)
+    // Each hit of a ratchet has its own bar, and its own number where there is room
+    auto amountOf = [&] (int hit)
     {
-        text = juce::String (step.velocity);
-    }
-    else if (editMode == EditMode::chance)
+        if (editMode == EditMode::chance)
+            return (float) step.chanceOf (hit) / 100.0f;
+        if (editMode == EditMode::ratchet)
+            return (float) step.ratchet / (float) maxRatchet;
+        return (float) step.velocityOf (hit) / 127.0f;
+    };
+    auto textOf = [&] (int hit)
     {
-        amount = (float) step.chance / 100.0f;
-        text = juce::String (step.chance) + "%";
-    }
-    else if (editMode == EditMode::ratchet)
-    {
-        amount = (float) step.ratchet / (float) maxRatchet;
-        text = juce::String::fromUTF8 ("\xc3\x97") + juce::String (step.ratchet);
-    }
+        if (editMode == EditMode::velocity)
+            return juce::String (step.velocityOf (hit));
+        if (editMode == EditMode::chance)
+            return juce::String (step.chanceOf (hit)) + "%";
+        if (editMode == EditMode::ratchet)
+            return juce::String::fromUTF8 ("\xc3\x97") + juce::String (step.ratchet);
+        return juce::String();
+    };
+    const bool perHit = step.ratchet > 1 && step.hitsDiffer() && (editMode == EditMode::velocity || editMode == EditMode::chance);
+    const float sliceW = cell.getWidth() / (float) step.ratchet;
+    auto slice = [&] (int hit) { return cell.withX (cell.getX() + sliceW * (float) hit).withWidth (sliceW); };
+    const juce::String text = perHit ? juce::String() : textOf (0);
+    bool anyChance = false;
+    for (int hit = 0; hit < step.ratchet; ++hit)
+        anyChance = anyChance || step.chanceOf (hit) < 100;
 
     {
         juce::Graphics::ScopedSaveState saved (g);
@@ -243,13 +264,17 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
         g.reduceClipRegion (clip);
         g.fillAll (now ? theme::panel : theme::stepOn);
         g.setColour (colour);
-        g.fillRect (cell.withTop (cell.getBottom() - cell.getHeight() * amount));
+        for (int hit = 0; hit < step.ratchet; ++hit)
+        {
+            const auto s = step.ratchet > 1 ? slice (hit) : cell;
+            g.fillRect (s.withTop (s.getBottom() - s.getHeight() * amountOf (hit)));
+        }
 
         // Ratchets as divisions, a chance as an open corner
         g.setColour (theme::ink);
         for (int i = 1; i < step.ratchet; ++i)
             g.fillRect (cell.getX() + cell.getWidth() * (float) i / (float) step.ratchet - 0.75f, cell.getY(), 1.5f, cell.getHeight());
-        if (step.chance < 100 && editMode == EditMode::steps)
+        if (anyChance && editMode == EditMode::steps)
         {
             const float size = juce::jmin (14.0f, cell.getHeight() * 0.5f);
             juce::Path open;
@@ -260,8 +285,24 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
     g.setColour (theme::ink);
     g.drawRoundedRectangle (cell.reduced (1.0f), corner, now ? 4.0f : 2.0f);
 
-    if (step.locks.any())
-        g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withPosition (cell.getX() + 5.0f, cell.getY() + 5.0f));
+    // A dot for each hit with locks of its own
+    for (int hit = 0; hit < step.ratchet; ++hit)
+        if (step.ownLocks (hit).any())
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withPosition ((step.ratchet > 1 ? slice (hit) : cell).getX() + 4.0f, cell.getY() + 4.0f));
+
+    if (perHit && sliceW >= 22.0f)
+    {
+        g.setFont (theme::font (juce::jmin (11.0f, cell.getHeight() * 0.5f), theme::Weight::bold));
+        for (int hit = 0; hit < step.ratchet; ++hit)
+        {
+            const auto s = slice (hit);
+            const auto t = textOf (hit);
+            g.setColour (theme::stepOn);
+            g.fillRoundedRectangle (s.withSizeKeepingCentre (juce::jmin (s.getWidth() - 4.0f, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 4.0f), juce::jmin (13.0f, cell.getHeight() - 4.0f)), 3.0f);
+            g.setColour (theme::ink);
+            g.drawText (t, s, juce::Justification::centred, false);
+        }
+    }
 
     if (text.isNotEmpty())
     {
@@ -275,6 +316,14 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
         g.setFont (font);
         g.drawText (text, cell, juce::Justification::centred, false);
     }
+}
+
+int SequencerGridComponent::hitAt (juce::Point<int> pos, int row, int step, int ratchet) const
+{
+    if (ratchet <= 1)
+        return 0;
+    const auto cell = getCellBounds (row, step);
+    return juce::jlimit (0, ratchet - 1, (pos.x - cell.getX()) * ratchet / juce::jmax (1, cell.getWidth()));
 }
 
 bool SequencerGridComponent::findCell (juce::Point<int> pos, int& pad, int& step) const
@@ -311,13 +360,17 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
         }
         return;
     }
+    auto step = processor.getSequencerStep (pressedPad, pressedStep);
+    pressedHit = hitAt (e.getPosition(), rowAt (e.y), pressedStep, step.on ? step.ratchet : 1);
     if (editMode == EditMode::locks)
+    {
         lockStep = pressedStep;
+        lockHit = pressedHit;
+    }
     if (onStepPressed)
         onStepPressed (pressedPad);
 
     patternAtPress = processor.getPattern();
-    auto step = processor.getSequencerStep (pressedPad, pressedStep);
 
     if (editMode == EditMode::locks)
     {
@@ -386,6 +439,24 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
 
     const float change = (float) -e.getDistanceFromDragStartY() / 100.0f;
     const auto row = (size_t) pressedPad;
+
+    // One hit of a ratchet on its own; with Alt the whole step, its hits together again
+    const auto& pressed = patternAtPress[row][(size_t) pressedStep];
+    if (pressed.ratchet > 1 && editMode != EditMode::ratchet && ! e.mods.isShiftDown())
+    {
+        auto step = pressed;
+        const int hit = e.mods.isAltDown() ? 0 : pressedHit;
+        if (editMode == EditMode::velocity)
+            step.setVelocityOf (hit, juce::jlimit (1, 127, juce::roundToInt ((float) pressed.velocityOf (hit) + change * 127.0f)));
+        else
+            step.setChanceOf (hit, juce::jlimit (0, 100, juce::roundToInt ((float) pressed.chanceOf (hit) + change * 100.0f)));
+        if (e.mods.isAltDown())
+            for (auto& later : step.later)
+                (editMode == EditMode::velocity ? later.velocity : later.chance) = LaterHit::follows;
+        processor.setSequencerStep (pressedPad, pressedStep, step);
+        repaint();
+        return;
+    }
     int first = pressedStep, last = pressedStep;
     if (e.mods.isShiftDown())
     {

@@ -35,6 +35,35 @@ struct WavePeaks
             c = { c.getStart() / peak, c.getEnd() / peak };
     }
 
+    // A rendered hit over a fixed span of time, so that longer hits look longer; silent after it ends
+    void findHit (const juce::AudioBuffer<float>& hit, int spanInSamples, int numColumns)
+    {
+        columns.clear();
+        if (hit.getNumChannels() == 0 || hit.getNumSamples() < 2 || spanInSamples <= 0)
+            return;
+        float peak = 0.0001f;
+        for (int c = 0; c < numColumns; ++c)
+        {
+            const int from = (int) ((juce::int64) c * spanInSamples / numColumns);
+            const int to = juce::jmin (hit.getNumSamples(), juce::jmax (from + 1, (int) ((juce::int64) (c + 1) * spanInSamples / numColumns)));
+            float low = 0.0f, high = 0.0f;
+            for (int ch = 0; ch < hit.getNumChannels(); ++ch)
+            {
+                const float* data = hit.getReadPointer (ch);
+                for (int i = from; i < to; ++i)
+                    if (std::isfinite (data[i]))
+                    {
+                        low = juce::jmin (low, data[i]);
+                        high = juce::jmax (high, data[i]);
+                    }
+            }
+            columns.push_back ({ low, high });
+            peak = juce::jmax (peak, -low, high);
+        }
+        for (auto& c : columns)
+            c = { c.getStart() / peak, c.getEnd() / peak };
+    }
+
     void draw (juce::Graphics& g, juce::Rectangle<float> area) const
     {
         if (columns.size() < 2)

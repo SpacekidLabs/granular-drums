@@ -12,7 +12,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    void showPad (int pad, int lockStep = -1); // lockStep -1: the pad itself
+    void showPad (int pad, int lockStep = -1, int lockHit = 0); // lockStep -1: the pad itself
     void update();
 
 private:
@@ -28,7 +28,7 @@ private:
     juce::Path makeGraph (Graph, juce::Rectangle<float>) const;
 
     GranularDrumsProcessor& processor;
-    int pad = 0, step = -1;
+    int pad = 0, step = -1, hit = 0;
     juce::OwnedArray<Group> groups;
     juce::OwnedArray<ValueSlider> outputs;
     juce::TextButton monoButton { "Mono" }, randomButton { "Randomise" }, clearLocksButton { "Clear locks" };
@@ -51,12 +51,12 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    void showStep (int pad, int step);
+    void showStep (int pad, int step, int hit = 0);
     void update();
 
 private:
     GranularDrumsProcessor& processor;
-    int pad = 0, step = 0;
+    int pad = 0, step = 0, hit = 0;
     juce::OwnedArray<ValueSlider> sliders;
     std::vector<StepLock> locks; // of each slider
     static constexpr int columnWidth = 170;
