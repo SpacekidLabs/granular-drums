@@ -119,9 +119,8 @@ private:
 
     void write (float value)
     {
-        auto step = processor.getSequencerStep (lockPad, lockStep);
-        step.ownLocks (lockHit)[lock] = value;
-        processor.setSequencerStep (lockPad, lockStep, step);
+        processor.changeLockedSteps (lockPad, lockStep, lockHit, [&] (StepLocks& locks) { locks[lock] = value; });
+        const auto step = processor.getSequencerStep (lockPad, lockStep);
         label.setText (step.ownLocks (lockHit).isLocked (lock) ? name + " *" : name, juce::dontSendNotification);
     }
 

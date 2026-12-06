@@ -108,6 +108,12 @@ int main (int argc, char* argv[])
         locked.locks[StepLock::cutoff] = 800.0f;
         locked.locks[StepLock::level] = -12.0f;
         rig.proc.setSequencerStep (5, 4, locked);
+        // An off step holding a lock (#44), and steps picked with Shift-click (#46)
+        auto offLocked = rig.proc.getSequencerStep (5, 9);
+        offLocked.on = false;
+        offLocked.locks[StepLock::decay] = 0.2f;
+        rig.proc.setSequencerStep (5, 9, offLocked);
+        rig.proc.stepSelection = { { 5, 4 }, { 5, 9 }, { 5, 12 } };
         const auto folder = juce::File (args.getValueForOption ("--screenshots"));
         auto shoot = [&] (GranularDrumsProcessor& proc, const juce::String& name, int width, bool allPads, int pad, int mode)
         {

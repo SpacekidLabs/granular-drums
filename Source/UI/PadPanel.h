@@ -31,7 +31,8 @@ private:
     int pad = 0, step = -1, hit = 0;
     juce::OwnedArray<Group> groups;
     juce::OwnedArray<ValueSlider> outputs;
-    juce::TextButton monoButton { "Mono" }, randomButton { "Randomise" }, clearLocksButton { "Clear locks" };
+    juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" },
+                     randomRowButton { "Random pattern" }, clearRowButton { "Clear" };
     juce::OwnedArray<juce::TextButton> chokeButtons;
     juce::Label chokeLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttachment;

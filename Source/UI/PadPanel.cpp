@@ -14,15 +14,13 @@ namespace
 
     void clearLocks (GranularDrumsProcessor& p, int pad, int index, int hit)
     {
-        auto step = p.getSequencerStep (pad, index);
-        step.ownLocks (hit) = {};
-        p.setSequencerStep (pad, index, step);
+        p.changeLockedSteps (pad, index, hit, [] (StepLocks& locks) { locks = {}; });
     }
 
     juce::String stepName (const GranularDrumsProcessor& p, int pad, int step, int hit)
     {
         auto name = "Step " + juce::String (step + 1);
-        if (p.getSequencerStep (pad, step).ratchet > 1)
+        if (const auto s = p.getSequencerStep (pad, step); s.on && s.ratchet > 1)
             name << ", hit " << (hit + 1);
         return name;
     }
@@ -62,6 +60,13 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     addAndMakeVisible (monoButton);
     randomButton.onClick = [this] { processor.randomizePad (pad); };
     addAndMakeVisible (randomButton);
+    // This pad's steps only (#45)
+    randomRowButton.setTooltip ("A random pattern for this pad only");
+    randomRowButton.onClick = [this] { processor.randomizeRow (pad); };
+    addAndMakeVisible (randomRowButton);
+    clearRowButton.setTooltip ("Clear this pad's steps");
+    clearRowButton.onClick = [this] { processor.clearRow (pad); };
+    addAndMakeVisible (clearRowButton);
     clearLocksButton.onClick = [this] { clearLocks (processor, pad, step, hit); };
     addChildComponent (clearLocksButton);
 
@@ -113,6 +118,8 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
 
     monoButton.setVisible (! locking);
     randomButton.setVisible (! locking);
+    randomRowButton.setVisible (! locking);
+    clearRowButton.setVisible (! locking);
     clearLocksButton.setVisible (locking);
     for (auto* b : chokeButtons)
         b->setEnabled (! locking);
@@ -242,10 +249,14 @@ void PadPanel::resized()
     auto area = getLocalBounds().reduced (12, 10);
     auto head = area.removeFromTop (28);
     nameBox = head.removeFromLeft (110);
-    randomButton.setBounds (head.removeFromRight (86));
+    randomButton.setBounds (head.removeFromRight (100));
     clearLocksButton.setBounds (randomButton.getBounds());
     head.removeFromRight (8);
     monoButton.setBounds (head.removeFromRight (56));
+    head.removeFromRight (16);
+    clearRowButton.setBounds (head.removeFromRight (52));
+    head.removeFromRight (4);
+    randomRowButton.setBounds (head.removeFromRight (116));
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
     auto foot = area.removeFromBottom (84);

@@ -58,7 +58,7 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
 void SequencerGridComponent::update()
 {
     // A ratchet made shorter takes the chosen hit with it
-    if (const int ratchet = processor.getSequencerStep (selectedPad, lockStep).ratchet; lockHit >= ratchet)
+    if (const auto s = processor.getSequencerStep (selectedPad, lockStep); lockHit >= (s.on ? s.ratchet : 1))
     {
         lockHit = 0;
         if (onViewChanged)
@@ -185,9 +185,15 @@ void SequencerGridComponent::paint (juce::Graphics& g)
                 if (! audible)
                     g.endTransparencyLayer();
             }
+            if (processor.isStepSelected (pad, step))
+            {
+                g.setColour (theme::chosen.withAlpha (0.75f));
+                g.drawRoundedRectangle (cell.reduced (3.5f), 4.0f, 2.0f);
+            }
             if (editMode == EditMode::locks && pad == selectedPad && step == lockStep)
             {
-                const int ratchet = processor.getSequencerStep (pad, step).ratchet;
+                const auto picked = processor.getSequencerStep (pad, step);
+                const int ratchet = picked.on ? picked.ratchet : 1; // an off step is locked whole
                 auto chosen = cell;
                 if (ratchet > 1)
                     chosen = cell.withWidth (cell.getWidth() / (float) ratchet).withX (cell.getX() + cell.getWidth() * (float) lockHit / (float) ratchet);
@@ -227,6 +233,12 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
     if (! step.on)
     {
         theme::drawBox (g, cell, now ? theme::mute : theme::well, corner, stepIndex % 4 == 0 ? 2.0f : 1.0f, now ? theme::ink : theme::mute);
+        // An off step can hold locks for when it is turned on (#44)
+        if (editMode == EditMode::locks && step.ownLocks (0).any())
+        {
+            g.setColour (theme::ink);
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withPosition (cell.getX() + 4.0f, cell.getY() + 4.0f));
+        }
         return;
     }
 
@@ -237,6 +249,8 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
             return (float) step.chanceOf (hit) / 100.0f;
         if (editMode == EditMode::ratchet)
             return (float) step.ratchet / (float) maxRatchet;
+        if (editMode == EditMode::locks) // on and off as plain as can be (#44)
+            return 1.0f;
         return (float) step.velocityOf (hit) / 127.0f;
     };
     auto textOf = [&] (int hit)
@@ -362,6 +376,26 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
     }
     auto step = processor.getSequencerStep (pressedPad, pressedStep);
     pressedHit = hitAt (e.getPosition(), rowAt (e.y), pressedStep, step.on ? step.ratchet : 1);
+    patternAtPress = processor.getPattern();
+
+    // Shift-click picks steps to edit together, and turns nothing on or off (#46)
+    selecting = e.mods.isShiftDown();
+    if (selecting)
+    {
+        if (! shiftClick (pressedPad, pressedStep))
+        {
+            pressedPad = -1;
+            repaint();
+            return;
+        }
+    }
+    else if (editMode == EditMode::steps || ! processor.isStepSelected (pressedPad, pressedStep))
+    {
+        processor.stepSelection.clear();
+    }
+    lastPad = pressedPad;
+    lastStep = pressedStep;
+
     if (editMode == EditMode::locks)
     {
         lockStep = pressedStep;
@@ -370,12 +404,9 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
     if (onStepPressed)
         onStepPressed (pressedPad);
 
-    patternAtPress = processor.getPattern();
-
-    if (editMode == EditMode::locks)
+    // In Locks a click only picks the step: an off one can hold locks too (#44)
+    if (editMode == EditMode::locks || selecting)
     {
-        step.on = true;
-        processor.setSequencerStep (pressedPad, pressedStep, step);
         repaint();
         return;
     }
@@ -388,13 +419,41 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
         processor.setSequencerStep (pressedPad, pressedStep, step);
         patternAtPress = processor.getPattern();
     }
-    else if (editMode == EditMode::ratchet && ! e.mods.isShiftDown())
+    else if (editMode == EditMode::ratchet && ! e.mods.isCommandDown() && processor.stepSelection.empty())
     {
         step.ratchet = step.ratchet % maxRatchet + 1;
         processor.setSequencerStep (pressedPad, pressedStep, step);
         patternAtPress = processor.getPattern();
     }
     repaint();
+}
+
+// Adds the step to the selection, or takes it out. The first Shift-click takes the step
+// pressed before it along.
+bool SequencerGridComponent::shiftClick (int pad, int step)
+{
+    auto& selection = processor.stepSelection;
+    if (selection.empty() && lastPad >= 0 && ! (lastPad == pad && lastStep == step))
+        selection.push_back ({ lastPad, lastStep });
+
+    const GranularDrumsProcessor::StepRef ref { pad, step };
+    if (const auto found = std::find (selection.begin(), selection.end(), ref); found != selection.end())
+    {
+        selection.erase (found);
+        // What is being locked moves to a step still picked
+        if (! selection.empty() && editMode == EditMode::locks && pad == selectedPad && step == lockStep)
+        {
+            lastPad = selection.back().pad;
+            lastStep = selection.back().step;
+            lockStep = lastStep;
+            lockHit = 0;
+            if (onStepPressed)
+                onStepPressed (lastPad);
+        }
+        return false;
+    }
+    selection.push_back (ref);
+    return true;
 }
 
 void SequencerGridComponent::showRowMenu (int pad)
@@ -411,7 +470,7 @@ void SequencerGridComponent::showRowMenu (int pad)
 
 void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
 {
-    if (pressedPad < 0 || editMode == EditMode::locks)
+    if (pressedPad < 0 || editMode == EditMode::locks || (selecting && editMode == EditMode::steps))
         return;
 
     if (editMode != EditMode::steps)
@@ -431,7 +490,7 @@ void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
 }
 
 // Up and down changes the value, and sideways takes the other steps along; with
-// Shift the whole row moves
+// Cmd the whole row moves
 void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
 {
     if (! e.mouseWasDraggedSinceMouseDown())
@@ -440,12 +499,27 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
     const float change = (float) -e.getDistanceFromDragStartY() / 100.0f;
     const auto row = (size_t) pressedPad;
 
+    if (processor.isStepSelected (pressedPad, pressedStep))
+    {
+        dragSelection (change);
+        return;
+    }
+
     // One hit of a ratchet on its own; with Alt the whole step, its hits together again
     const auto& pressed = patternAtPress[row][(size_t) pressedStep];
-    if (pressed.ratchet > 1 && editMode != EditMode::ratchet && ! e.mods.isShiftDown())
+    if (pressed.ratchet > 1 && editMode != EditMode::ratchet && ! e.mods.isCommandDown())
     {
         auto step = pressed;
         const int hit = e.mods.isAltDown() ? 0 : pressedHit;
+        // Every hit keeps its own value, so only the one under the mouse moves (#47)
+        if (! e.mods.isAltDown())
+            for (int h = 1; h < step.ratchet; ++h)
+            {
+                if (editMode == EditMode::velocity)
+                    step.setVelocityOf (h, pressed.velocityOf (h));
+                else
+                    step.setChanceOf (h, pressed.chanceOf (h));
+            }
         if (editMode == EditMode::velocity)
             step.setVelocityOf (hit, juce::jlimit (1, 127, juce::roundToInt ((float) pressed.velocityOf (hit) + change * 127.0f)));
         else
@@ -454,11 +528,11 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
             for (auto& later : step.later)
                 (editMode == EditMode::velocity ? later.velocity : later.chance) = LaterHit::follows;
         processor.setSequencerStep (pressedPad, pressedStep, step);
-        repaint();
+        repaint (gridArea);
         return;
     }
     int first = pressedStep, last = pressedStep;
-    if (e.mods.isShiftDown())
+    if (e.mods.isCommandDown())
     {
         first = 0;
         last = numSteps - 1;
@@ -476,7 +550,7 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
         if (! step.on)
             continue;
         // Steps swept over take the value of the one that was pressed
-        const auto& from = e.mods.isShiftDown() ? step : patternAtPress[row][(size_t) pressedStep];
+        const auto& from = e.mods.isCommandDown() ? step : patternAtPress[row][(size_t) pressedStep];
         if (editMode == EditMode::velocity)
             step.velocity = juce::jlimit (1, 127, juce::roundToInt ((float) from.velocity + change * 127.0f));
         else if (editMode == EditMode::chance)
@@ -485,5 +559,37 @@ void SequencerGridComponent::dragValue (const juce::MouseEvent& e)
             step.ratchet = juce::jlimit (1, maxRatchet, juce::roundToInt ((float) from.ratchet + change * 4.0f));
         processor.setSequencerStep (pressedPad, i, step);
     }
-    repaint();
+    repaint (gridArea);
+}
+
+// Every picked step that is on moves by the same amount, each hit of a ratchet with it
+void SequencerGridComponent::dragSelection (float change)
+{
+    const int by = juce::roundToInt (change * (editMode == EditMode::velocity ? 127.0f : editMode == EditMode::chance ? 100.0f : 4.0f));
+    for (const auto& ref : processor.stepSelection)
+    {
+        auto step = patternAtPress[(size_t) ref.pad][(size_t) ref.step];
+        if (! step.on)
+            continue;
+        if (editMode == EditMode::velocity)
+        {
+            step.velocity = juce::jlimit (1, 127, step.velocity + by);
+            for (auto& later : step.later)
+                if (later.velocity != LaterHit::follows)
+                    later.velocity = juce::jlimit (1, 127, later.velocity + by);
+        }
+        else if (editMode == EditMode::chance)
+        {
+            step.chance = juce::jlimit (0, 100, step.chance + by);
+            for (auto& later : step.later)
+                if (later.chance != LaterHit::follows)
+                    later.chance = juce::jlimit (0, 100, later.chance + by);
+        }
+        else if (editMode == EditMode::ratchet)
+        {
+            step.ratchet = juce::jlimit (1, maxRatchet, step.ratchet + by);
+        }
+        processor.setSequencerStep (ref.pad, ref.step, step);
+    }
+    repaint (gridArea);
 }

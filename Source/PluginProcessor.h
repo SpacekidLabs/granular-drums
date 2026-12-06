@@ -114,6 +114,33 @@ public:
     void clearRow (int pad);
     void randomizeRow (int pad);
 
+    // Steps picked with Shift-click, edited together (#46). Interface only, not saved.
+    struct StepRef
+    {
+        int pad = 0, step = 0;
+        bool operator== (const StepRef& o) const { return pad == o.pad && step == o.step; }
+    };
+    std::vector<StepRef> stepSelection;
+    bool isStepSelected (int pad, int step) const { return std::find (stepSelection.begin(), stepSelection.end(), StepRef { pad, step }) != stepSelection.end(); }
+
+    // Changes the step being locked, and every other picked step with it. The others
+    // take the same hit of a ratchet where they have it, or their first.
+    template <typename Change>
+    void changeLockedSteps (int pad, int step, int hit, Change&& change)
+    {
+        auto one = [&] (int p, int s, int h)
+        {
+            auto value = getSequencerStep (p, s);
+            change (value.ownLocks (h < value.ratchet ? h : 0));
+            setSequencerStep (p, s, value);
+        };
+        one (pad, step, hit);
+        if (isStepSelected (pad, step))
+            for (const auto& ref : stepSelection)
+                if (! (ref == StepRef { pad, step }))
+                    one (ref.pad, ref.step, hit);
+    }
+
     // Steps back through the random rolls and clears: of the kit, a pad, the pattern or a row (#39)
     bool canUndo() const { return ! undoHistory.empty(); }
     void undo();

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- The Locks page shows which steps are on: on steps are solid, off steps empty. Clicking a step there only picks it, and an off step can hold locks too: they play once you turn the step on. A dot marks every step with locks (#44).
+- Next to a pad's **Random sound** (it was called Randomise), **Random pattern** rolls just that pad's steps and **Clear** empties them. Both go into Undo (#45).
+- **Shift-click** steps to pick several, across rows in All pads. Drag one of them on Velocity, Chance or Ratchet and they all move by the same amount; on Locks, a knob locks them all, and Clear locks clears them all. A plain click elsewhere drops the pick. Dragging a whole row is now **Cmd-drag** (Ctrl on Windows) (#46).
+- Dragging one hit of a ratchet no longer moves the other hits with it (#47).
+
 ## 0.4.0
 
 - Switching kits keeps your pattern playing: a kit brings its sound, pads and settings, not its groove. A factory kit's own pattern is still in the kit menu, under **Load with its pattern** (#38).
