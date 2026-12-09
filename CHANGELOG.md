@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Changes to the pattern, the sound and the pads now mark the project as changed in your DAW, so saving keeps them. Some DAWs (Ableton Live among them) saved the old state before (#48).
+- **Undo** now also takes back edits by hand: steps (a whole drag at once), velocity, chance and ratchet drags, locks, every knob and button, mute and solo, and a new selection on the waveform. Opening a project starts Undo afresh (#48).
+- Projects open and save faster and are about a quarter smaller: the sound inside them is now stored in binary instead of as text. Projects from older versions still open. Projects saved with this version won't open in 0.5.0 (#48).
+
 ## 0.5.0
 
 - The Locks page shows which steps are on: on steps are solid, off steps empty. Clicking a step there only picks it, and an off step can hold locks too: they play once you turn the step on. A dot marks every step with locks (#44).

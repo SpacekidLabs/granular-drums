@@ -9,6 +9,7 @@ class SequencerGridComponent : public juce::Component
 {
 public:
     explicit SequencerGridComponent (GranularDrumsProcessor&);
+    ~SequencerGridComponent() override { if (editOpen) processor.endEdit(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -16,6 +17,7 @@ public:
 
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     // One row for the selected pad, or a row for each
     void setAllPads (bool);
@@ -78,6 +80,7 @@ private:
     bool selecting = false; // the press was a Shift-click
     int lastPad = -1, lastStep = -1; // the step pressed before, which a first Shift-click takes along
     Pattern patternAtPress;
+    bool editOpen = false; // an undo step, from mouse down to mouse up
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SequencerGridComponent)
 };

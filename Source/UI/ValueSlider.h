@@ -48,6 +48,9 @@ public:
         slider.setDoubleClickReturnValue (false, 0.0);
         slider.onValueChange = [this] { write ((float) slider.getValue()); };
         slider.onDoubleClick = [this] { write (StepLocks::unlocked); };
+        // A drag is one undo step (#48)
+        slider.onDragStart = [this] { processor.beginEdit(); };
+        slider.onDragEnd = [this] { processor.endEdit(); };
         refreshLock();
     }
 
@@ -102,6 +105,8 @@ private:
     {
         slider.onValueChange = nullptr;
         slider.onDoubleClick = nullptr;
+        slider.onDragStart = nullptr;
+        slider.onDragEnd = nullptr;
         attachment.reset();
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             processor.getAPVTS(), pad < 0 ? parameter : parameter + juce::String (pad), slider);
@@ -119,7 +124,13 @@ private:
 
     void write (float value)
     {
+        // Typed or double-clicked, it is an undo step of its own
+        const bool alone = ! slider.isMouseButtonDown();
+        if (alone)
+            processor.beginEdit();
         processor.changeLockedSteps (lockPad, lockStep, lockHit, [&] (StepLocks& locks) { locks[lock] = value; });
+        if (alone)
+            processor.endEdit();
         const auto step = processor.getSequencerStep (lockPad, lockStep);
         label.setText (step.ownLocks (lockHit).isLocked (lock) ? name + " *" : name, juce::dontSendNotification);
     }

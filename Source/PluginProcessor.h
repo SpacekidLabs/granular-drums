@@ -7,7 +7,7 @@
 #include "DSP/MackityProcessor.h"
 #include <optional>
 
-class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater
+class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorParameter::Listener
 {
 public:
     GranularDrumsProcessor();
@@ -97,13 +97,13 @@ public:
 
     // Sequencer API
     Step getSequencerStep (int pad, int step) const { return sequencer.getStep (pad, step); }
-    void setSequencerStep (int pad, int step, const Step& s) { sequencer.setStep (pad, step, s); }
+    void setSequencerStep (int pad, int step, const Step& s) { sequencer.setStep (pad, step, s); _stateChanged(); }
     Pattern getPattern() const { return sequencer.getPattern(); }
-    void setPattern (const Pattern& p) { sequencer.setPattern (p); }
+    void setPattern (const Pattern& p) { sequencer.setPattern (p); _stateChanged(); }
     bool isSequencerPlaying() const { return sequencerPlaying; }
-    void setSequencerPlaying (bool play) { sequencerPlaying = play; }
+    void setSequencerPlaying (bool play) { sequencerPlaying = play; _stateChanged(); }
     double getSequencerBpm() const { return sequencerBpm; }
-    void setSequencerBpm (double bpm) { sequencerBpm = bpm; }
+    void setSequencerBpm (double bpm) { sequencerBpm = bpm; _stateChanged(); }
     int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
     bool isSyncedToHost() const { return isSyncedToHostCached.load(); }
     bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
@@ -141,9 +141,20 @@ public:
                     one (ref.pad, ref.step, hit);
     }
 
-    // Steps back through the random rolls and clears: of the kit, a pad, the pattern or a row (#39)
+    // Steps back through the random rolls and clears: of the kit, a pad, the pattern or a row (#39),
+    // and every edit by hand: steps, locks, knobs, mute and solo, the selection (#48)
     bool canUndo() const { return ! undoHistory.empty(); }
+    int getUndoSteps() const { return (int) undoHistory.size(); }
     void undo();
+
+    // An edit by hand, from mouse down to mouse up, is one undo step. They nest; the
+    // last endEdit keeps what changed, if anything did. Knob gestures open one by themselves.
+    void beginEdit();
+    void endEdit();
+
+    // How often the host was asked to mark the session changed, so that it saves it (#48).
+    // Restoring a session doesn't count.
+    int getStateChangeCount() const { return stateChangeCount.load(); }
 
     // Mute and solo are host parameters (#40)
     bool isPadMuted (int pad) const;
@@ -152,7 +163,7 @@ public:
     void setPadSoloed (int pad, bool);
     bool isPadAudible (int pad) const;
     float getPatternDensity() const { return patternDensity; }
-    void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); }
+    void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); _stateChanged(); }
 
     // One pad's hit at full velocity with its whole tail, as it plays before the master section
     juce::AudioBuffer<float> renderPad (int padIndex) const;
@@ -184,6 +195,35 @@ private:
         juce::var kitName, kitSource;
     };
     std::vector<UndoPoint> undoHistory;
+
+    // What an edit by hand started from
+    struct Snapshot
+    {
+        Pattern pattern;
+        std::vector<float> parameters; // normalised, in getParameters() order
+        SampleData::Ptr sample;
+        std::array<PadSlot, numPads> slots;
+        juce::var kitName, kitSource;
+    };
+    Snapshot _snapshot() const;
+    Snapshot editStart;
+    int editDepth = 0;
+    void parameterValueChanged (int, float) override {}
+    void parameterGestureChanged (int, bool gestureIsStarting) override;
+
+    // The host hears of changes it can't see, such as the pattern and the sound, on the message thread
+    struct HostNotifier : juce::AsyncUpdater
+    {
+        explicit HostNotifier (GranularDrumsProcessor& p) : owner (p) {}
+        void handleAsyncUpdate() override { owner.updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
+        GranularDrumsProcessor& owner;
+    };
+    HostNotifier hostNotifier { *this };
+    std::atomic<int> stateChangeCount { 0 };
+    bool restoringSession = false;
+    void _stateChanged();
+    void _kitChanged() { ++kitVersion; _stateChanged(); }
+
     void _remember (UndoPoint);
     void _rememberPattern();
     void _rememberKit();

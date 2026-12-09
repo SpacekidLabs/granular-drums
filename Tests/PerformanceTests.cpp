@@ -44,13 +44,14 @@ public:
             rig.proc.setPadMuted (3, true);
             rig.proc.setPadSoloed (9, true);
             rig.proc.setSequencerBpm (133.0);
+            const int undoSteps = rig.proc.getUndoSteps(); // the mute and the solo, since #48
 
             expect (rig.proc.loadKit (kits[1]).isEmpty());
             expectEquals (rig.proc.getKitName(), kits[1].name);
             expect (rig.proc.getPattern() == groove, "the groove stays");
             expectEquals (rig.proc.getSequencerBpm(), 133.0);
             expect (rig.proc.isPadMuted (3) && rig.proc.isPadSoloed (9));
-            expect (! rig.proc.canUndo(), "a kit switch is not a roll");
+            expectEquals (rig.proc.getUndoSteps(), undoSteps, "a kit switch is not a roll");
 
             expect (rig.proc.loadKit (kits[1], true).isEmpty());
             expect (! (rig.proc.getPattern() == groove), "with its pattern, the kit's own");

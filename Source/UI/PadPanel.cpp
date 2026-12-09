@@ -14,7 +14,9 @@ namespace
 
     void clearLocks (GranularDrumsProcessor& p, int pad, int index, int hit)
     {
+        p.beginEdit();
         p.changeLockedSteps (pad, index, hit, [] (StepLocks& locks) { locks = {}; });
+        p.endEdit();
     }
 
     juce::String stepName (const GranularDrumsProcessor& p, int pad, int step, int hit)

@@ -80,7 +80,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     };
     randomKitButton.setTooltip ("A random factory sound with new pads. Option-click (Alt-click): new pads, same sound");
     undoButton.onClick = [this] { audioProcessor.undo(); };
-    undoButton.setTooltip ("Undo the last random roll or clear (Cmd+Z)");
+    undoButton.setTooltip ("Undo the last change (Cmd+Z)");
     playButton.onClick = [this] { audioProcessor.setSequencerPlaying (! audioProcessor.isSequencerPlaying()); };
 
     bpmSlider.setTitle ("BPM");
@@ -92,9 +92,11 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     waveform.onSelectionFinished = [this] (float start, float end)
     {
         auto& state = audioProcessor.getAPVTS();
+        audioProcessor.beginEdit();
         state.getParameter ("selectionStart")->setValueNotifyingHost (start);
         state.getParameter ("selectionEnd")->setValueNotifyingHost (end);
         audioProcessor.updateActiveSlices();
+        audioProcessor.endEdit();
         updateSound();
     };
     waveform.onPadFlagClicked = [this] (int pad) { selectPad (pad); };

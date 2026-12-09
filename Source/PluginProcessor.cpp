@@ -57,6 +57,9 @@ void setParam (juce::ValueTree& state, const juce::String& id, float value)
 // Sessions without a version are from 0836c64 or earlier
 constexpr int stateVersion = 2;
 
+// A session is this and the state as a binary ValueTree
+constexpr char sessionMagic[8] = { 'G', 'D', 'S', 'E', 'S', 'S', '0', '1' };
+
 // A kit file is this, the size and the hash of the data, and the data
 constexpr char kitMagic[8] = { 'G', 'D', 'K', 'I', 'T', '0', '0', '1' };
 
@@ -192,10 +195,15 @@ GranularDrumsProcessor::GranularDrumsProcessor()
         muteParams[(size_t) i] = apvts.getRawParameterValue ("mute" + juce::String (i));
         soloParams[(size_t) i] = apvts.getRawParameterValue ("solo" + juce::String (i));
     }
+    for (auto* parameter : getParameters())
+        parameter->addListener (this);
 }
 
 GranularDrumsProcessor::~GranularDrumsProcessor()
 {
+    for (auto* parameter : getParameters())
+        parameter->removeListener (this);
+    hostNotifier.cancelPendingUpdate();
     analysisEngine.cancel();
     analysisEngine.onResultReady = nullptr;
     cancelPendingUpdate();
@@ -239,7 +247,7 @@ void GranularDrumsProcessor::handleAsyncUpdate()
         randomPadsWhenLoaded = false;
     }
 
-    ++kitVersion;
+    _kitChanged();
 }
 
 SampleData::Ptr GranularDrumsProcessor::getSample() const
@@ -332,7 +340,7 @@ void GranularDrumsProcessor::setPadRegion (int padIndex, const RegionMarker& reg
         padSlots[padIndex].region = padSlots[padIndex].home = region;
         _assignSliceToPad (padIndex);
     }
-    ++kitVersion;
+    _kitChanged();
 }
 
 void GranularDrumsProcessor::randomizePad (int padIndex)
@@ -363,7 +371,7 @@ void GranularDrumsProcessor::_randomizePad (int padIndex)
         param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (randomPitch));
     }
 
-    ++kitVersion;
+    _kitChanged();
 }
 
 const juce::String GranularDrumsProcessor::getName() const
@@ -635,10 +643,14 @@ juce::AudioProcessorEditor* GranularDrumsProcessor::createEditor()
     return new GranularDrumsEditor (*this);
 }
 
+// Sessions are binary since 0.5.1 (#48): the sound inside them was text before, a third
+// bigger and slow to read and write. Older ones are XML, and still open.
 void GranularDrumsProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    std::unique_ptr<juce::XmlElement> xml (_createState().createXml());
-    copyXmlToBinary (*xml, destData);
+    destData.reset();
+    juce::MemoryOutputStream out (destData, false);
+    out.write (sessionMagic, sizeof (sessionMagic));
+    _createState().writeToStream (out);
 }
 
 juce::ValueTree GranularDrumsProcessor::_createState()
@@ -722,9 +734,23 @@ juce::ValueTree GranularDrumsProcessor::_createSequencerState() const
 
 void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
-    if (xmlState != nullptr && xmlState->hasTagName (apvts.state.getType()))
-        _applyState (juce::ValueTree::fromXml (*xmlState));
+    juce::ValueTree state;
+    if (sizeInBytes > (int) sizeof (sessionMagic) && std::memcmp (data, sessionMagic, sizeof (sessionMagic)) == 0)
+    {
+        state = juce::ValueTree::readFromData (static_cast<const char*> (data) + sizeof (sessionMagic), (size_t) sizeInBytes - sizeof (sessionMagic));
+    }
+    else if (std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes)); xmlState != nullptr)
+    {
+        state = juce::ValueTree::fromXml (*xmlState);
+    }
+    if (! state.hasType (apvts.state.getType()))
+        return;
+
+    // A session that is opened is no change to it, and what came before can't be undone into it
+    const juce::ScopedValueSetter<bool> restoring (restoringSession, true);
+    undoHistory.clear();
+    editDepth = 0;
+    _applyState (state);
 }
 
 void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
@@ -789,7 +815,7 @@ void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
     // A file still loading belongs to the session that is being replaced
     analysisEngine.cancel();
     _restoreSampleState (newState);
-    ++kitVersion;
+    _kitChanged();
 }
 
 juce::String GranularDrumsProcessor::saveKit (const juce::File& file, bool referToFactorySound)
@@ -834,7 +860,7 @@ juce::String GranularDrumsProcessor::saveKit (const juce::File& file, bool refer
     {
         apvts.state.setProperty (kitNameProperty, file.getFileNameWithoutExtension(), nullptr);
         apvts.state.setProperty (kitSourceProperty, file.getFullPathName(), nullptr);
-        ++kitVersion;
+        _kitChanged();
     }
     return {};
 }
@@ -965,7 +991,7 @@ void GranularDrumsProcessor::showError (const juce::String& error)
 {
     const juce::ScopedLock lock (kitLock);
     loadError = error;
-    ++kitVersion;
+    _kitChanged();
 }
 
 void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
@@ -1350,7 +1376,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
             if (auto* param = apvts.getParameter ("decay" + juce::String (i)))
                 param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (roleShape (i).decay));
 
-    ++kitVersion;
+    _kitChanged();
 }
 
 void GranularDrumsProcessor::_remember (UndoPoint point)
@@ -1404,6 +1430,10 @@ void GranularDrumsProcessor::undo()
     if (point.pattern.has_value())
         sequencer.setPattern (*point.pattern);
 
+    for (const auto& [id, value] : point.parameters)
+        if (auto* p = apvts.getParameter (id); p != nullptr && p->getValue() != value)
+            p->setValueNotifyingHost (value);
+
     if (point.hasKit)
     {
         // A random sound that is still loading is dropped
@@ -1412,9 +1442,6 @@ void GranularDrumsProcessor::undo()
             analysisEngine.cancel();
             randomPadsWhenLoaded = false;
         }
-        for (const auto& [id, value] : point.parameters)
-            if (auto* p = apvts.getParameter (id))
-                p->setValueNotifyingHost (value);
         {
             const juce::ScopedLock lock (kitLock);
             const bool newSound = sample != point.sample;
@@ -1435,14 +1462,93 @@ void GranularDrumsProcessor::undo()
         };
         restore (kitNameProperty, point.kitName);
         restore (kitSourceProperty, point.kitSource);
-        ++kitVersion;
+        _kitChanged();
     }
+    _stateChanged();
+}
+
+void GranularDrumsProcessor::_stateChanged()
+{
+    if (restoringSession)
+        return;
+    ++stateChangeCount;
+    hostNotifier.triggerAsyncUpdate();
+}
+
+GranularDrumsProcessor::Snapshot GranularDrumsProcessor::_snapshot() const
+{
+    Snapshot snapshot;
+    snapshot.pattern = sequencer.getPattern();
+    for (auto* parameter : getParameters())
+        snapshot.parameters.push_back (parameter->getValue());
+    {
+        const juce::ScopedLock lock (kitLock);
+        snapshot.sample = sample;
+        std::copy (std::begin (padSlots), std::end (padSlots), snapshot.slots.begin());
+    }
+    snapshot.kitName = apvts.state.getProperty (kitNameProperty);
+    snapshot.kitSource = apvts.state.getProperty (kitSourceProperty);
+    return snapshot;
+}
+
+void GranularDrumsProcessor::beginEdit()
+{
+    if (editDepth++ == 0)
+        editStart = _snapshot();
+}
+
+// Keeps what the edit changed, as it was before
+void GranularDrumsProcessor::endEdit()
+{
+    if (editDepth == 0 || --editDepth > 0)
+        return;
+
+    const auto now = _snapshot();
+    UndoPoint point;
+    if (! (now.pattern == editStart.pattern))
+        point.pattern = editStart.pattern;
+
+    const auto& parameters = getParameters();
+    for (int i = 0; i < parameters.size(); ++i)
+        if (now.parameters[(size_t) i] != editStart.parameters[(size_t) i])
+            if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameters[i]))
+                point.parameters.emplace_back (withId->paramID, editStart.parameters[(size_t) i]);
+
+    auto sameSlot = [] (const PadSlot& a, const PadSlot& b)
+    {
+        auto same = [] (const RegionMarker& x, const RegionMarker& y) { return x.sampleIndex == y.sampleIndex && x.lengthInSamples == y.lengthInSamples; };
+        return a.seed == b.seed && same (a.region, b.region) && same (a.home, b.home);
+    };
+    if (now.sample != editStart.sample || ! std::equal (now.slots.begin(), now.slots.end(), editStart.slots.begin(), sameSlot))
+    {
+        point.hasKit = true;
+        point.sample = editStart.sample;
+        point.slots = editStart.slots;
+        point.kitName = editStart.kitName;
+        point.kitSource = editStart.kitSource;
+    }
+
+    if (point.pattern.has_value() || point.hasKit || ! point.parameters.empty())
+        _remember (std::move (point));
+    editStart = {};
+}
+
+// A knob, a button or a slider of the plug-in's own, turned by hand
+void GranularDrumsProcessor::parameterGestureChanged (int, bool gestureIsStarting)
+{
+    if (! juce::MessageManager::existsAndIsCurrentThread())
+        return;
+    if (gestureIsStarting)
+        beginEdit();
+    else
+        endEdit();
 }
 
 void GranularDrumsProcessor::clearPattern()
 {
     _rememberPattern();
     sequencer.setPattern ({});
+    _stateChanged();
 }
 
 void GranularDrumsProcessor::randomizePattern()
@@ -1450,6 +1556,7 @@ void GranularDrumsProcessor::randomizePattern()
     _rememberPattern();
     const juce::ScopedLock lock (kitLock);
     sequencer.setPattern (PatternTools::randomPattern (patternDensity, random));
+    _stateChanged();
 }
 
 void GranularDrumsProcessor::clearRow (int pad)
@@ -1459,6 +1566,7 @@ void GranularDrumsProcessor::clearRow (int pad)
     _rememberPattern();
     for (int step = 0; step < numSteps; ++step)
         sequencer.setStep (pad, step, {});
+    _stateChanged();
 }
 
 // The row as a whole random pattern would have it, with the same density
@@ -1471,6 +1579,7 @@ void GranularDrumsProcessor::randomizeRow (int pad)
     const auto rolled = PatternTools::randomPattern (patternDensity, random);
     for (int step = 0; step < numSteps; ++step)
         sequencer.setStep (pad, step, rolled[(size_t) pad][(size_t) step]);
+    _stateChanged();
 }
 
 bool GranularDrumsProcessor::isPadMuted (int pad) const { return muteParams[(size_t) pad]->load() > 0.5f; }

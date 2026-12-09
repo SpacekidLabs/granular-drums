@@ -351,8 +351,17 @@ bool SequencerGridComponent::findCell (juce::Point<int> pos, int& pad, int& step
     return true;
 }
 
+// From mouse down to mouse up is one undo step (#48)
+void SequencerGridComponent::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (editOpen, false))
+        processor.endEdit();
+}
+
 void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
 {
+    if (! std::exchange (editOpen, true))
+        processor.beginEdit();
     pressedPad = -1;
     if (! findCell (e.getPosition(), pressedPad, pressedStep))
     {
