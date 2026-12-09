@@ -21,7 +21,7 @@ bool fitsIntegers (const juce::AudioBuffer<float>& buffer, int bits)
     return true;
 }
 
-juce::MemoryBlock encodeFlac (const juce::AudioBuffer<float>& buffer, double sampleRate, int bits)
+juce::MemoryBlock encodeFlac (const juce::AudioBuffer<float>& buffer, double sampleRate, int bits, float gain = 1.0f)
 {
     juce::MemoryBlock block;
     juce::FlacAudioFormat flac;
@@ -47,7 +47,7 @@ juce::MemoryBlock encodeFlac (const juce::AudioBuffer<float>& buffer, double sam
         const int n = juce::jmin (chunk, buffer.getNumSamples() - pos);
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
             for (int i = 0; i < n; ++i)
-                ints[(size_t) ch][(size_t) i] = (int) (buffer.getSample (ch, pos + i) * scale) * (1 << (32 - bits));
+                ints[(size_t) ch][(size_t) i] = juce::jlimit ((int) -scale, (int) scale - 1, juce::roundToInt (buffer.getSample (ch, pos + i) / gain * scale)) * (1 << (32 - bits));
         if (! writer->write (pointers.data(), n))
             return {};
     }
@@ -79,13 +79,13 @@ Encoded encode (const juce::AudioBuffer<float>& buffer, double sampleRate)
             return encoded;
     }
 
-    Encoded encoded { "float32", {} };
-    juce::MemoryOutputStream out (encoded.data, false);
-    for (int i = 0; i < buffer.getNumSamples(); ++i)
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-            out.writeFloat (buffer.getSample (ch, i));
-    out.flush();
-    return encoded;
+    // Float audio as 24-bit FLAC, about five times smaller than raw floats (#48). It differs from
+    // the file by at most one 24-bit step (-144 dB). Peaks above 0 dB are first brought under it
+    // by a power of two, which the format names and decoding undoes.
+    const float peak = buffer.getMagnitude (0, buffer.getNumSamples());
+    const int shift = peak >= 1.0f ? (int) std::floor (std::log2 (peak)) + 1 : 0;
+    const float gain = std::ldexp (1.0f, shift);
+    return { shift == 0 ? juce::String ("flac24") : "flac24shift" + juce::String (shift), encodeFlac (buffer, sampleRate, 24, gain) };
 }
 
 bool decode (const juce::String& format, const juce::MemoryBlock& data, int numChannels, int numSamples, juce::AudioBuffer<float>& destination)
@@ -100,9 +100,14 @@ bool decode (const juce::String& format, const juce::MemoryBlock& data, int numC
         if (reader == nullptr || (int) reader->numChannels != numChannels || reader->lengthInSamples != numSamples)
             return false;
         destination.setSize (numChannels, numSamples);
-        return reader->read (&destination, 0, numSamples, 0, true, true);
+        if (! reader->read (&destination, 0, numSamples, 0, true, true))
+            return false;
+        if (format.startsWith ("flac24shift"))
+            destination.applyGain (std::ldexp (1.0f, format.fromFirstOccurrenceOf ("shift", false, false).getIntValue()));
+        return true;
     }
 
+    // Sessions up to 0.5.0 kept float audio raw
     if (format != "float32" || data.getSize() < (size_t) numChannels * (size_t) numSamples * sizeof (float))
         return false;
 

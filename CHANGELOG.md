@@ -5,6 +5,7 @@
 - Changes to the pattern, the sound and the pads now mark the project as changed in your DAW, so saving keeps them. Some DAWs (Ableton Live among them) saved the old state before (#48).
 - **Undo** now also takes back edits by hand: steps (a whole drag at once), velocity, chance and ratchet drags, locks, every knob and button, mute and solo, and a new selection on the waveform. Opening a project starts Undo afresh (#48).
 - Projects open and save faster and are about a quarter smaller: the sound inside them is now stored in binary instead of as text. Projects from older versions still open. Projects saved with this version won't open in 0.5.0 (#48).
+- A 32-bit float sample is now kept in the project as 24-bit FLAC instead of raw floats: about five times smaller (a 3-minute stereo sample went from 92 MB to 14 MB per instance). It differs from the file by at most one 24-bit step, far below hearing. Samples louder than 0 dB keep their level (#48).
 
 ## 0.5.0
 

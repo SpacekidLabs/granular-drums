@@ -48,7 +48,7 @@ public:
             }
         }
 
-        beginTest ("The session's copy of the sample is exact");
+        beginTest ("The session's copy of the sample is exact, and of a float file within one 24-bit step (#48)");
         {
             auto roundTrip = [] (Rig& from)
             {
@@ -58,13 +58,16 @@ public:
                 other.setStateInformation (state.getData(), (int) state.getSize());
                 return std::make_pair (other.getSample(), state.getSize());
             };
-            auto same = [] (const Buffer& a, const Buffer& b)
+            // Off by at most half a 24-bit step at the peak's scale
+            auto same = [] (const Buffer& a, const Buffer& b, float step = 0.0f)
             {
                 bool equal = a.getNumChannels() == b.getNumChannels() && a.getNumSamples() == b.getNumSamples();
                 for (int ch = 0; equal && ch < a.getNumChannels(); ++ch)
-                    equal = std::memcmp (a.getReadPointer (ch), b.getReadPointer (ch), sizeof (float) * (size_t) a.getNumSamples()) == 0;
+                    for (int i = 0; equal && i < a.getNumSamples(); ++i)
+                        equal = std::abs (a.getSample (ch, i) - b.getSample (ch, i)) <= step * 0.5f;
                 return equal;
             };
+            const float step24 = 1.0f / (float) (1 << 23);
 
             const auto loop = hitLoop (20, 0.5, 44100.0, 0.05, 2);
             for (int bits : { 16, 24, 32 })
@@ -72,8 +75,8 @@ public:
                 Rig rig;
                 expect (rig.load (writeWav ("exact.wav", loop, 44100.0, bits)));
                 const auto [restored, size] = roundTrip (rig);
-                expect (restored != nullptr && same (restored->buffer, rig.proc.getSample()->buffer));
-                expectEquals (rig.proc.getSample()->encoded.format, bits == 32 ? juce::String ("float32") : "flac" + juce::String (bits));
+                expect (restored != nullptr && same (restored->buffer, rig.proc.getSample()->buffer, bits == 32 ? step24 : 0.0f));
+                expectEquals (rig.proc.getSample()->encoded.format, bits == 32 ? juce::String ("flac24") : "flac" + juce::String (bits));
                 logMessage ("10 s stereo at 44.1 kHz, " + juce::String (bits) + " bit: session " + juce::String ((double) size / 1.0e6, 2)
                             + " MB, file " + juce::String (tempDir().getChildFile ("exact.wav").getSize() / 1.0e6, 2) + " MB");
             }
@@ -82,7 +85,25 @@ public:
             Rig rig;
             expect (rig.load (writeWav ("loud.wav", loud, 48000.0, 32)));
             expect (rig.proc.getSample()->buffer.getMagnitude (0, 48000) > 1.7f);
-            expect (same (roundTrip (rig).first->buffer, rig.proc.getSample()->buffer), "peaks above 0 dB");
+            expectEquals (rig.proc.getSample()->encoded.format, juce::String ("flac24shift1"));
+            const auto loudBack = roundTrip (rig).first;
+            expect (loudBack->buffer.getMagnitude (0, 48000) > 1.7f, "peaks above 0 dB stay");
+            expect (same (loudBack->buffer, rig.proc.getSample()->buffer, 2.0f * step24), "within a step of their scale");
+
+            // A float session saved by 0.5.0 still opens
+            Buffer raw (2, 1000);
+            for (int i = 0; i < 1000; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    raw.setSample (ch, i, 1.3f * std::sin (0.01f * (float) (i + ch)));
+            juce::MemoryBlock rawData;
+            {
+                juce::MemoryOutputStream out (rawData, false);
+                for (int i = 0; i < 1000; ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                        out.writeFloat (raw.getSample (ch, i));
+            }
+            Buffer decoded;
+            expect (SampleCodec::decode ("float32", rawData, 2, 1000, decoded) && same (decoded, raw), "float32 from 0.5.0");
         }
 
         beginTest ("A session sounds the same after its file is changed, moved or deleted");
