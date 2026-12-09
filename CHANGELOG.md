@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - Changes to the pattern, the sound and the pads now mark the project as changed in your DAW, so saving keeps them. Some DAWs (Ableton Live among them) saved the old state before (#48).
 - **Undo** now also takes back edits by hand: steps (a whole drag at once), velocity, chance and ratchet drags, locks, every knob and button, mute and solo, and a new selection on the waveform. Opening a project starts Undo afresh (#48).
