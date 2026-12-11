@@ -35,7 +35,7 @@ private:
     juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" },
                      randomRowButton { "Random pattern" }, clearRowButton { "Clear" };
     juce::OwnedArray<juce::TextButton> chokeButtons;
-    juce::Label chokeLabel;
+    juce::Label chokeLabel, chokeValue;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttachment;
     std::unique_ptr<juce::ParameterAttachment> chokeAttachment;
     std::array<float, 10> drawn {};

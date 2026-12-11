@@ -79,6 +79,11 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     chokeLabel.setFont (theme::font (12.0f));
     chokeLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (chokeLabel);
+    chokeValue.setBorderSize ({});
+    chokeValue.setFont (theme::font (13.0f, theme::Weight::demi));
+    chokeValue.setJustificationType (juce::Justification::centred);
+    chokeValue.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (chokeValue);
     for (int i = 0; i <= numChokeGroups; ++i)
     {
         auto* b = chokeButtons.add (new juce::TextButton (i == 0 ? "Off" : juce::String (i)));
@@ -117,8 +122,10 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     monoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "mono" + juce::String (pad), monoButton);
     chokeAttachment = std::make_unique<juce::ParameterAttachment> (*state.getParameter ("choke" + juce::String (pad)), [this] (float v)
     {
+        const int group = juce::roundToInt (v);
         for (int i = 0; i < chokeButtons.size(); ++i)
-            chokeButtons[i]->setToggleState (i == juce::roundToInt (v), juce::dontSendNotification);
+            chokeButtons[i]->setToggleState (i == group, juce::dontSendNotification);
+        chokeValue.setText (group == 0 ? juce::String ("Off") : "Group " + juce::String (group), juce::dontSendNotification);
     });
     chokeAttachment->sendInitialUpdate();
 
@@ -130,6 +137,7 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     for (auto* b : chokeButtons)
         b->setEnabled (! locking);
     chokeLabel.setAlpha (locking ? 0.4f : 1.0f);
+    chokeValue.setAlpha (locking ? 0.4f : 1.0f);
     repaint();
 }
 
@@ -316,20 +324,21 @@ void PadPanel::resized()
         outputs[i]->setBounds (foot.withX (envelope[i]->getX()).withWidth (envelope[i]->getWidth()));
     outputs[3]->setBounds (foot.withX (groups[1]->sliders[0]->getX()).withWidth (groups[1]->sliders[0]->getWidth()));
 
-    // Choke: one joined control where a knob would be, its name on the knobs' name line
-    const int chokeX = outputs[3]->getRight() + 18;
-    const int segment = 34, firstSegment = 42;
-    const int chokeW = firstSegment + (chokeButtons.size() - 1) * (segment - 2);
-    auto row = juce::Rectangle<int> (chokeX, foot.getY(), chokeW, 28).withCentre ({ chokeX + chokeW / 2, foot.getY() + (foot.getHeight() - 34) / 2 });
-    chokeLabel.setBounds (row.getX(), foot.getBottom() - 34, chokeW, 16);
-    for (int i = 0; i < chokeButtons.size(); ++i)
+    // Choke: one joined control across the Grains column, its edges on the graph's,
+    // with a name and a value on the knobs' lines
+    const auto grains = groups[2]->picture;
+    const auto face = foot.withX (grains.getX()).withWidth (grains.getWidth()).withTrimmedBottom (34);
+    const int n = chokeButtons.size(), overlap = 2;
+    const int segment = (grains.getWidth() + overlap * (n - 1)) / n;
+    const int controlW = segment * n - overlap * (n - 1);
+    const int left = grains.getCentreX() - controlW / 2, top = face.getCentreY() - 14;
+    for (int i = 0; i < n; ++i)
     {
-        auto* b = chokeButtons[i];
-        const int w = i == 0 ? firstSegment : segment;
-        b->setBounds (row.removeFromLeft (w));
-        row.setX (row.getX() - 2);
-        b->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i + 1 < chokeButtons.size() ? juce::Button::ConnectedOnRight : 0));
+        chokeButtons[i]->setBounds (left + i * (segment - overlap), top, segment, 28);
+        chokeButtons[i]->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i + 1 < n ? juce::Button::ConnectedOnRight : 0));
     }
+    chokeLabel.setBounds (left, foot.getBottom() - 34, controlW, 16);
+    chokeValue.setBounds (left, foot.getBottom() - 16, controlW, 16);
 }
 
 LockStrip::LockStrip (GranularDrumsProcessor& p) : processor (p)
