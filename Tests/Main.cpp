@@ -72,6 +72,22 @@ int main (int argc, char* argv[])
         }
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
         gdtest::pumpMessages (1000);
+        if (args.containsOption ("--allpads"))
+        {
+            // Press "All pads", as a user would
+            std::function<juce::Button* (juce::Component&)> find = [&] (juce::Component& c) -> juce::Button*
+            {
+                if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getButtonText() == "All pads")
+                    return b;
+                for (auto* child : c.getChildren())
+                    if (auto* found = find (*child))
+                        return found;
+                return nullptr;
+            };
+            if (auto* button = find (*editor))
+                button->triggerClick();
+            gdtest::pumpMessages (500);
+        }
         const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot"));
         file.deleteFile();

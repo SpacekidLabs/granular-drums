@@ -5,7 +5,7 @@
 #include "FileDragButton.h"
 #include "WavePeaks.h"
 
-class SequencerGridComponent : public juce::Component
+class SequencerGridComponent : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit SequencerGridComponent (GranularDrumsProcessor&);
@@ -39,13 +39,15 @@ public:
     EditMode getEditMode() const { return editMode; }
 
     juce::Rectangle<int> getCellBounds (int row, int step) const;
+    juce::String getTooltip() override;
 
 private:
     int numRows() const { return allPads ? numPads : 1; }
     int padOfRow (int row) const { return allPads ? row : selectedPad; }
     juce::Rectangle<int> rowBounds (int row) const;
     juce::Rectangle<int> nameBounds (int row) const { return rowBounds (row).removeFromLeft (nameWidth); }
-    juce::Rectangle<int> toggleBounds (int row, bool solo) const; // the row's M or S
+    enum class Toggle { random, mute, solo };
+    juce::Rectangle<int> toggleBounds (int row, Toggle) const; // the row's dice, M or S
     void showRowMenu (int pad);
     int stepAt (int x) const; // -1: left of the first
     int rowAt (int y) const;

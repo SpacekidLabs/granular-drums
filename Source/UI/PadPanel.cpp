@@ -63,11 +63,7 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     randomButton.onClick = [this] { processor.randomizePad (pad); };
     addAndMakeVisible (randomButton);
     // This pad's steps only (#45)
-    randomRowButton.setTooltip ("A random pattern for this pad only");
-    randomRowButton.onClick = [this] { processor.randomizeRow (pad); };
-    randomRowButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    clearRowButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    addAndMakeVisible (randomRowButton);
+    // This pad's random pattern is the dice by its M and S, beside the steps (2026-12-11)
     clearRowButton.setTooltip ("Clear this pad's steps");
     clearRowButton.onClick = [this] { processor.clearRow (pad); };
     addAndMakeVisible (clearRowButton);
@@ -131,7 +127,6 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
 
     monoButton.setVisible (! locking);
     randomButton.setVisible (! locking);
-    randomRowButton.setVisible (! locking);
     clearRowButton.setVisible (! locking);
     clearLocksButton.setVisible (locking);
     for (auto* b : chokeButtons)
@@ -282,17 +277,14 @@ void PadPanel::resized()
     auto head = area.removeFromTop (28);
     nameBox = head.removeFromLeft (110);
 
-    // Tidy (2026-12-11): this pad's steps (Random pattern | Clear, joined), then
-    // Mono, then Random sound, the same gap between each
+    // Tidy (2026-12-11): Clear steps, Mono, Random sound, the same gap between each
     constexpr int headGap = 10;
     randomButton.setBounds (head.removeFromRight (104));
     clearLocksButton.setBounds (randomButton.getBounds());
     head.removeFromRight (headGap);
     monoButton.setBounds (head.removeFromRight (58));
     head.removeFromRight (headGap);
-    clearRowButton.setBounds (head.removeFromRight (56));
-    head.setRight (head.getRight() + 2);
-    randomRowButton.setBounds (head.removeFromRight (118));
+    clearRowButton.setBounds (head.removeFromRight (96));
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
     // Mockup 2 "Knobs" (2026-12-11): a row of knobs under each graph, the pad's

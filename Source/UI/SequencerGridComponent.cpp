@@ -123,14 +123,25 @@ juce::Rectangle<int> SequencerGridComponent::rowBounds (int row) const
     return { gridArea.getX(), top, gridArea.getWidth(), (row + 1) * h / n - row * h / n - gap };
 }
 
-juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, bool solo) const
+// The row's dice (a random pattern for this pad only), M and S, side by side
+juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, Toggle which) const
 {
     auto area = nameBounds (row).reduced (5, 3);
     const int size = juce::jmin (20, area.getHeight());
-    if (! allPads) // the one-pad view: at the top right, over the waveform strip
-        area = area.withTrimmedTop (3).removeFromTop (size).withTrimmedRight (3);
-    auto both = area.removeFromRight (2 * size + 3);
-    return (solo ? both.removeFromRight (size) : both.removeFromLeft (size)).withSizeKeepingCentre (size, size);
+    if (! allPads) // the one-pad view: at the top right, before the divider
+        area = nameBounds (row).withTrimmedRight (12).removeFromTop (size + 2).withTrimmedTop (1);
+    auto all = area.removeFromRight (3 * size + 6);
+    const int index = which == Toggle::random ? 0 : which == Toggle::mute ? 1 : 2;
+    return all.withX (all.getX() + index * (size + 3)).withWidth (size).withSizeKeepingCentre (size, size);
+}
+
+juce::String SequencerGridComponent::getTooltip()
+{
+    const auto mouse = getMouseXYRelative();
+    for (int row = 0; row < numRows(); ++row)
+        if (toggleBounds (row, Toggle::random).expanded (1).contains (mouse))
+            return "A random pattern for this pad only";
+    return {};
 }
 
 juce::Rectangle<int> SequencerGridComponent::getCellBounds (int row, int step) const
@@ -180,29 +191,42 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         const int pad = padOfRow (row);
         const bool lit = processor.isPadPlaying (pad);
         const auto name = nameBounds (row);
-        theme::drawBox (g, name.toFloat(), lit ? theme::ink : roleColour (pad), 5.0f, allPads && pad == selectedPad ? 4.0f : 2.0f);
-        const auto colour = lit ? theme::panel : theme::ink;
-        const auto muteBox = toggleBounds (row, false), soloBox = toggleBounds (row, true);
+        const auto diceBox = toggleBounds (row, Toggle::random), muteBox = toggleBounds (row, Toggle::mute), soloBox = toggleBounds (row, Toggle::solo);
         if (allPads)
         {
+            theme::drawBox (g, name.toFloat(), lit ? theme::ink : roleColour (pad), 5.0f, pad == selectedPad ? 4.0f : 2.0f);
+            const auto colour = lit ? theme::panel : theme::ink;
             g.setColour (colour.withAlpha (0.7f));
-            peaks[(size_t) pad].draw (g, name.reduced (5, 4).withRight (muteBox.getX() - 4).removeFromRight (40).toFloat());
+            peaks[(size_t) pad].draw (g, name.reduced (5, 4).withRight (diceBox.getX() - 4).removeFromRight (24).toFloat());
             g.setColour (colour);
             g.setFont (theme::font (13.0f, theme::Weight::bold));
             g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
         }
         else
         {
-            // The name and M S on top, the pad's sound in a strip under them
-            g.setColour (colour);
-            g.setFont (theme::font (14.0f, theme::Weight::bold));
-            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (9, 0).withY (muteBox.getY()).withHeight (muteBox.getHeight()),
-                        juce::Justification::centredLeft, false);
-            const auto strip = name.reduced (7, 0).withTop (muteBox.getBottom() + 6).withTrimmedBottom (7).toFloat();
-            g.setColour ((lit ? theme::panel : juce::Colours::white).withAlpha (lit ? 0.15f : 0.45f));
-            g.fillRoundedRectangle (strip, 4.0f);
-            g.setColour (colour.withAlpha (0.85f));
-            peaks[(size_t) pad].draw (g, strip.reduced (4.0f, 3.0f));
+            // Pad box P2 "Open label" (2026-12-11): no box, so it doesn't read as a step.
+            // A dot in the pad's colour (ink while it plays), the name, the dice, M and S,
+            // the sound in ink under them, and a line before the steps
+            const auto dot = juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ (float) name.getX() + 8.0f, (float) muteBox.getCentreY() });
+            g.setColour (lit ? theme::ink : roleColour (pad));
+            g.fillEllipse (dot);
+            g.setColour (theme::ink);
+            g.drawEllipse (dot.reduced (1.0f), 2.0f);
+            g.setFont (theme::font (15.0f, theme::Weight::bold));
+            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.withLeft ((int) dot.getRight() + 6).withRight (diceBox.getX() - 4).withY (muteBox.getY()).withHeight (muteBox.getHeight()),
+                        juce::Justification::centredLeft, true);
+            peaks[(size_t) pad].draw (g, name.withTrimmedRight (14).withTop (muteBox.getBottom() + 6).toFloat());
+            g.fillRect (name.getRight() - 4, name.getY() - 2, 2, name.getHeight() + 4);
+        }
+
+        // The dice: three pips across it
+        theme::drawBox (g, diceBox.toFloat(), theme::panel, 4.0f, 1.5f);
+        g.setColour (theme::ink);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float t = 0.28f + 0.22f * (float) i;
+            const auto c = diceBox.toFloat().getRelativePoint (t, t);
+            g.fillEllipse (juce::Rectangle<float> (3.4f, 3.4f).withCentre (c));
         }
 
         // Mute and solo
@@ -424,9 +448,11 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
             if (! nameBounds (row).contains (e.getPosition()))
                 continue;
             const int pad = padOfRow (row);
-            if (toggleBounds (row, false).expanded (1).contains (e.getPosition()))
+            if (toggleBounds (row, Toggle::random).expanded (1).contains (e.getPosition()))
+                processor.randomizeRow (pad);
+            else if (toggleBounds (row, Toggle::mute).expanded (1).contains (e.getPosition()))
                 processor.setPadMuted (pad, ! processor.isPadMuted (pad));
-            else if (toggleBounds (row, true).expanded (1).contains (e.getPosition()))
+            else if (toggleBounds (row, Toggle::solo).expanded (1).contains (e.getPosition()))
                 processor.setPadSoloed (pad, ! processor.isPadSoloed (pad));
             else if (e.mods.isPopupMenu())
                 showRowMenu (pad);
