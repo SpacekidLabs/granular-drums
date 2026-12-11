@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Fonts.h"
 
 namespace
 {
@@ -129,7 +130,9 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     setLookAndFeel (&lookAndFeel);
     addAndMakeVisible (content);
 
-    title.setFont (theme::font (21.0f, theme::Weight::bold));
+    // Font round F2 (2026-12-11): the title in Space Grotesk Bold, built in
+    static const auto titleFace = juce::Typeface::createSystemTypefaceFor (Fonts::spacegrotesklatin700normal_ttf, Fonts::spacegrotesklatin700normal_ttfSize);
+    title.setFont (juce::Font (juce::FontOptions (titleFace).withPointHeight (19.0f)));
     title.setText ("Granular Drums", juce::dontSendNotification);
     title.setBorderSize ({});
     soundLabel.setFont (theme::font (11.0f, theme::Weight::demi));
@@ -257,7 +260,7 @@ void GranularDrumsEditor::layout()
     constexpr int gap = 10;
     auto area = content.getLocalBounds().reduced (14);
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
-    title.setBounds (head.removeFromLeft (150));
+    title.setBounds (head.removeFromLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (title.getFont(), title.getText())) + 14));
     logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
     // Right to left; a space of -2 joins two segments (their outlines overlap)
     for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 18 }, { &clockButton, 42, -2 }, { &bpmSlider, 80, -2 }, { &playButton, 72, 22 },
