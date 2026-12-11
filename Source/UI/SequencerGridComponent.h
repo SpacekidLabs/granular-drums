@@ -56,15 +56,17 @@ private:
     bool shiftClick (int pad, int step); // false: nothing left to edit
     void dragSelection (float change);
 
-    static constexpr int nameWidth = 150, gap = 3;
+    static constexpr int nameWidth = 150, gap = 3, beatGap = 10;
 
     GranularDrumsProcessor& processor;
 
     juce::OwnedArray<juce::TextButton> modeButtons;
-    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Randomise pattern" }, clearButton { "Clear" };
-    juce::Label densityLabel;
+    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear" };
+    juce::Label densityLabel, dragLabel;
     juce::Slider densitySlider;
-    FileDragButton dragMidiButton { "Drag MIDI" }, dragWavsButton { "Drag WAVs" };
+    FileDragButton dragMidiButton { "MIDI" }, dragWavsButton { "WAVs" };
+    int dragDivider = 0;
+    juce::Rectangle<int> numbersArea; // the step numbers over the grid
 
     EditMode editMode = EditMode::steps;
     bool allPads = false;

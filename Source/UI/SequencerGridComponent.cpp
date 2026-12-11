@@ -9,6 +9,8 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     {
         auto* button = modeButtons.add (new juce::TextButton (modes[i]));
         button->onClick = [this, i] { setEditMode ((EditMode) i); };
+        // One joined control (steps area round 1, 2026-12-11)
+        button->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 4 ? juce::Button::ConnectedOnRight : 0));
         addAndMakeVisible (button);
     }
     allPadsButton.onClick = [this] { setAllPads (! allPads); };
@@ -49,8 +51,16 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
             paths.add (file.getFullPathName());
         return paths;
     };
+    dragMidiButton.setTooltip ("Drag the pattern out as a MIDI file");
+    dragWavsButton.setTooltip ("Drag each pad's sound out as a WAV");
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
+    dragLabel.setText ("DRAG OUT", juce::dontSendNotification);
+    dragLabel.setBorderSize ({});
+    dragLabel.setFont (theme::font (11.0f, theme::Weight::demi));
+    dragLabel.setColour (juce::Label::textColourId, theme::mute);
+    dragLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (dragLabel);
 
     setEditMode (EditMode::steps);
 }
@@ -120,9 +130,11 @@ juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, bool solo) c
 
 juce::Rectangle<int> SequencerGridComponent::getCellBounds (int row, int step) const
 {
+    // Four beats, a wider gap between them
     const auto area = rowBounds (row).withTrimmedLeft (nameWidth + gap);
-    const int w = area.getWidth() + gap;
-    return { area.getX() + step * w / numSteps, area.getY(), (step + 1) * w / numSteps - step * w / numSteps - gap, area.getHeight() };
+    const int beats = numSteps / 4, w = area.getWidth() - (beats - 1) * beatGap + gap;
+    const int x = area.getX() + step * w / numSteps + (step / 4) * beatGap;
+    return { x, area.getY(), (step + 1) * w / numSteps - step * w / numSteps - gap, area.getHeight() };
 }
 
 // The gap after a step belongs to it
@@ -146,6 +158,17 @@ void SequencerGridComponent::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, getLocalBounds());
     const int now = processor.isSequencerRunning() ? processor.getCurrentActiveStep() : -1;
+
+    // Step numbers, the first of each beat in ink
+    g.setFont (theme::font (11.0f, theme::Weight::demi));
+    for (int step = 0; step < numSteps; ++step)
+    {
+        const auto cell = getCellBounds (0, step);
+        g.setColour (step % 4 == 0 ? theme::ink : theme::mute);
+        g.drawText (juce::String (step + 1), cell.getX(), numbersArea.getY(), cell.getWidth(), numbersArea.getHeight(), juce::Justification::centred, false);
+    }
+    g.setColour (theme::ink);
+    g.fillRect (dragDivider, 12, 2, 24);
 
     for (int row = 0; row < numRows(); ++row)
     {
@@ -208,22 +231,25 @@ void SequencerGridComponent::resized()
 {
     auto area = getLocalBounds().reduced (10, 8);
     auto bar = area.removeFromTop (28);
-    area.removeFromTop (8);
+    area.removeFromTop (4);
+    numbersArea = area.removeFromTop (14);
+    area.removeFromTop (2);
     gridArea = area;
 
     for (auto* button : modeButtons)
-    {
-        button->setBounds (bar.removeFromLeft (66));
-        bar.removeFromLeft (4);
-    }
-    bar.removeFromLeft (12);
+        button->setBounds (bar.removeFromLeft (66).withTrimmedRight (-2)); // the outlines overlap
+    bar.removeFromLeft (20);
     allPadsButton.setBounds (bar.removeFromLeft (72));
 
-    for (auto [component, w] : { std::pair<juce::Component*, int> { &dragWavsButton, 84 }, { &dragMidiButton, 82 }, { &clearButton, 56 },
-                                 { &densitySlider, 90 }, { &densityLabel, 48 }, { &randomizeButton, 130 } })
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &dragWavsButton, 54, 4 }, { &dragMidiButton, 50, 6 }, { &dragLabel, 60, 12 },
+                                        { nullptr, 2, 12 }, { &clearButton, 56, 10 }, { &densitySlider, 90, 8 }, { &densityLabel, 48, 8 }, { &randomizeButton, 116, 0 } })
     {
-        component->setBounds (bar.removeFromRight (w));
-        bar.removeFromRight (component == &densityLabel ? 8 : 4);
+        auto r = bar.removeFromRight (w);
+        if (component != nullptr)
+            component->setBounds (r);
+        else
+            dragDivider = r.getX();
+        bar.removeFromRight (space);
     }
 }
 

@@ -27,6 +27,19 @@ void GranularDrumsLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Bu
 
     if (dynamic_cast<FileDragButton*> (&button) == nullptr)
     {
+        if (button.getConnectedEdgeFlags() != 0)
+        {
+            // One segment of a joined control: square where it meets its neighbours
+            const auto box = area.reduced (theme::outline * 0.5f);
+            juce::Path p;
+            p.addRoundedRectangle (box.getX(), box.getY(), box.getWidth(), box.getHeight(), 6.0f, 6.0f,
+                                   ! button.isConnectedOnLeft(), ! button.isConnectedOnRight(), ! button.isConnectedOnLeft(), ! button.isConnectedOnRight());
+            g.setColour (fill.withMultipliedAlpha (alpha));
+            g.fillPath (p);
+            g.setColour (theme::ink.withAlpha (alpha));
+            g.strokePath (p, juce::PathStrokeType (theme::outline));
+            return;
+        }
         theme::drawBox (g, area, fill.withMultipliedAlpha (alpha), 6.0f, theme::outline, theme::ink.withAlpha (alpha));
         return;
     }

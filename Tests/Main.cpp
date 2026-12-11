@@ -54,6 +54,22 @@ int main (int argc, char* argv[])
     {
         // The editor as a PNG at 2x, for mockup rounds without a DAW
         gdtest::Rig rig (48000.0, 512);
+        if (args.containsOption ("--demo"))
+        {
+            // The kick's pattern from the steps area mockups: velocities, a x3 ratchet, a 60% chance
+            const std::pair<int, int> hits[] = { { 0, 127 }, { 3, 89 }, { 6, 108 }, { 8, 127 }, { 10, 102 }, { 13, 76 } };
+            for (auto [index, velocity] : hits)
+            {
+                Step s;
+                s.on = true;
+                s.velocity = velocity;
+                if (index == 10)
+                    s.ratchet = 3;
+                if (index == 13)
+                    s.chance = 60;
+                rig.proc.setSequencerStep (0, index, s);
+            }
+        }
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
         gdtest::pumpMessages (1000);
         const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
