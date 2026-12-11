@@ -1583,7 +1583,28 @@ void GranularDrumsProcessor::randomizeRow (int pad)
         return;
     _rememberPattern();
     const juce::ScopedLock lock (kitLock);
-    const auto rolled = PatternTools::randomPattern (patternDensity, random);
+    // A kit's pattern often leaves a pad out (it plays one of the two kicks, one of the
+    // hats...), so roll until this pad plays, and plays something new
+    auto playsIn = [pad] (const Pattern& p)
+    {
+        int hits = 0;
+        for (const auto& step : p[(size_t) pad])
+            hits += step.on ? 1 : 0;
+        return hits;
+    };
+    const auto current = sequencer.getPattern();
+    Pattern rolled;
+    for (int attempt = 0; attempt < 1000; ++attempt)
+    {
+        // Some pads only play when it is busier (percussion at Density 0): go up bit by bit
+        const float density = juce::jmin (1.0f, patternDensity + 0.1f * (float) (attempt / 100));
+        rolled = PatternTools::randomPattern (density, random);
+        bool same = true;
+        for (int step = 0; step < numSteps; ++step)
+            same = same && rolled[(size_t) pad][(size_t) step].on == current[(size_t) pad][(size_t) step].on;
+        if (playsIn (rolled) > 0 && ! same)
+            break;
+    }
     for (int step = 0; step < numSteps; ++step)
         sequencer.setStep (pad, step, rolled[(size_t) pad][(size_t) step]);
     _stateChanged();

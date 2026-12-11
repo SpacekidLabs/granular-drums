@@ -280,6 +280,31 @@ public:
             expect (hits > 0);
             expect (loop.getMagnitude (0, loop.getNumSamples()) > 0.05f, "the loop is silent");
         }
+
+        beginTest ("A row's dice always gives that pad hits, and new ones");
+        {
+            Rig rig (48000.0, 512);
+            for (float density : { 0.0f, 0.5f, 1.0f })
+            {
+                rig.proc.setPatternDensity (density);
+                int empty = 0, unchanged = 0;
+                for (int pad = 0; pad < numPads; ++pad)
+                    for (int roll = 0; roll < 20; ++roll)
+                    {
+                        juce::String before, after;
+                        for (int step = 0; step < numSteps; ++step)
+                            before << (rig.proc.getSequencerStep (pad, step).on ? "x" : ".");
+                        rig.proc.randomizeRow (pad);
+                        for (int step = 0; step < numSteps; ++step)
+                            after << (rig.proc.getSequencerStep (pad, step).on ? "x" : ".");
+                        empty += after.containsChar ('x') ? 0 : 1;
+                        unchanged += before == after ? 1 : 0;
+                    }
+                logMessage ("density " + juce::String (density, 1) + ": " + juce::String (empty) + " empty, " + juce::String (unchanged) + " unchanged of 320");
+                expectEquals (empty, 0);
+                expectEquals (unchanged, 0);
+            }
+        }
     }
 };
 
