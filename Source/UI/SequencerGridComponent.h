@@ -53,9 +53,6 @@ private:
     int hitAt (juce::Point<int> position, int row, int step, int ratchet) const;
     void dragValue (const juce::MouseEvent&);
     void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
-    // One pad's row: the mode's value as bars above a step button (steps area round 5)
-    void paintStepButton (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, bool now) const;
-    float amountOf (const Step&, int hit) const;
     bool shiftClick (int pad, int step); // false: nothing left to edit
     void dragSelection (float change);
 
