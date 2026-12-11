@@ -161,6 +161,30 @@ public:
             expectWithinAbsoluteError (rig.get ("pitch0"), 0.0f, 0.01f);
             file.deleteFile();
         }
+
+        beginTest ("A new window opens at the size you last used; a session at its own");
+        {
+            const auto file = GranularDrumsEditor::windowSizeFile();
+            const bool had = file.existsAsFile();
+            const auto before = file.loadFileAsString();
+            file.getParentDirectory().createDirectory();
+            file.replaceWithText ("1320");
+            {
+                Rig rig (48000.0, 512);
+                std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
+                expectEquals (editor->getWidth(), 1320);
+            }
+            {
+                Rig rig (48000.0, 512);
+                rig.proc.getAPVTS().state.setProperty ("winWidth", 990, nullptr);
+                std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
+                expectEquals (editor->getWidth(), 990);
+            }
+            if (had)
+                file.replaceWithText (before);
+            else
+                file.deleteFile();
+        }
     }
 };
 

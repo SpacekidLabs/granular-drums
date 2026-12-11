@@ -227,7 +227,9 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     setResizeLimits (minWidth, juce::roundToInt (minWidth / aspect), maxWidth, juce::roundToInt (maxWidth / aspect));
     getConstrainer()->setFixedAspectRatio (aspect);
 
-    const int width = juce::jlimit (minWidth, maxWidth, (int) audioProcessor.getAPVTS().state.getProperty ("winWidth", theme::width));
+    // A session opens at its own size; a new one at the size you last used anywhere
+    const int lastUsed = windowSizeFile().loadFileAsString().getIntValue();
+    const int width = juce::jlimit (minWidth, maxWidth, (int) audioProcessor.getAPVTS().state.getProperty ("winWidth", lastUsed > 0 ? lastUsed : theme::width));
     setSize (width, juce::roundToInt (width / aspect));
     startTimerHz (30);
 }
@@ -251,7 +253,21 @@ void GranularDrumsEditor::resized()
     {
         state.setProperty ("winWidth", getWidth(), nullptr);
         state.setProperty ("winHeight", getHeight(), nullptr);
+        const auto file = windowSizeFile();
+        if (file.loadFileAsString().getIntValue() != getWidth() && file.getParentDirectory().createDirectory())
+            file.replaceWithText (juce::String (getWidth()));
     }
+}
+
+// The window width you last set, for every new Granular Drums
+juce::File GranularDrumsEditor::windowSizeFile()
+{
+    const auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    return base.getChildFile ("Application Support/SpaceKidLabs/Granular Drums/window width.txt");
+   #else
+    return base.getChildFile ("SpaceKidLabs/Granular Drums/window width.txt");
+   #endif
 }
 
 void GranularDrumsEditor::layout()
