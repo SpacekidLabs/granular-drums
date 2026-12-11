@@ -65,9 +65,9 @@ private:
     GranularDrumsLookAndFeel lookAndFeel;
 
     juce::Component content;
-    juce::Label title, clockLabel, bpmLabel;
+    juce::Label title, soundLabel;
     SpaceKidLabsLogo logo;
-    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, undoButton { "Undo" }, playButton { "Play" };
+    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, clockButton { "INT" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;

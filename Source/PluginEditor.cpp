@@ -129,15 +129,31 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     setLookAndFeel (&lookAndFeel);
     addAndMakeVisible (content);
 
-    for (auto* label : { &title, &clockLabel, &bpmLabel })
-        label->setFont (theme::font (13.0f));
     title.setFont (theme::font (21.0f, theme::Weight::bold));
     title.setText ("Granular Drums", juce::dontSendNotification);
     title.setBorderSize ({});
-    bpmLabel.setText ("BPM", juce::dontSendNotification);
-    bpmLabel.setBorderSize ({});
-    clockLabel.setColour (juce::Label::textColourId, theme::mute);
-    clockLabel.setBorderSize ({});
+    soundLabel.setFont (theme::font (11.0f, theme::Weight::demi));
+    soundLabel.setText ("SOUND", juce::dontSendNotification);
+    soundLabel.setJustificationType (juce::Justification::centredRight);
+    soundLabel.setColour (juce::Label::textColourId, theme::mute);
+    soundLabel.setBorderSize ({});
+
+    // Mockup T2 "Family browser" (2026-12-11): ‹ kit › and Play | BPM | clock are
+    // joined controls, the Sound menu names the sound, Undo is an arrow
+    previousKitButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    kitButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    nextKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    previousKitButton.setButtonText (juce::String::fromUTF8 ("\xe2\x80\xb9"));
+    nextKitButton.setButtonText (juce::String::fromUTF8 ("\xe2\x80\xba"));
+    playButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    playButton.getProperties().set ("icon", "play");
+    bpmSlider.getProperties().set ("joined", true);
+    clockButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    clockButton.getProperties().set ("small", true);
+    clockButton.setTooltip ("INT: the plugin's own clock. DAW: follows the DAW's tempo and transport while it plays");
+    undoButton.getProperties().set ("icon", "undo");
+    soundsButton.getProperties().set ("icon", "menu");
+    soundsButton.setTooltip ("Factory sounds. Drop a WAV on the plugin for your own");
 
     soundsButton.onClick = [this] { chooseSound(); };
     kitButton.onClick = [this] { showKitMenu(); };
@@ -161,6 +177,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     bpmSlider.setTitle ("BPM");
     bpmSlider.setSliderStyle (juce::Slider::LinearBar);
     bpmSlider.setRange (60.0, 240.0, 1.0);
+    bpmSlider.setTextValueSuffix (" BPM");
     bpmSlider.setValue (audioProcessor.getSequencerBpm(), juce::dontSendNotification);
     bpmSlider.onValueChange = [this] { audioProcessor.setSequencerBpm (bpmSlider.getValue()); };
 
@@ -190,8 +207,8 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         updatePadPanel();
     };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmLabel, &bpmSlider,
-                                                                        &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &soundLabel, &bpmSlider,
+                                                                        &clockButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
     content.addChildComponent (updateBanner); // shows itself when a newer version is out
@@ -242,12 +259,16 @@ void GranularDrumsEditor::layout()
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
     title.setBounds (head.removeFromLeft (150));
     logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 16 },
-                                        { &undoButton, 52, 6 }, { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 128, 3 }, { &previousKitButton, 26, 8 },
-                                        { &soundsButton, 72, 0 } })
+    // Right to left; a space of -2 joins two segments (their outlines overlap)
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 18 }, { &clockButton, 42, -2 }, { &bpmSlider, 80, -2 }, { &playButton, 72, 22 },
+                                        { &soundsButton, 124, 6 }, { &soundLabel, 44, 16 }, { &randomKitButton, 74, 6 }, { &saveKitButton, 56, 14 },
+                                        { &nextKitButton, 26, -2 }, { &kitButton, 140, -2 }, { &previousKitButton, 26, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
-        head.removeFromRight (space);
+        if (space < 0)
+            head.setRight (head.getRight() - space);
+        else
+            head.removeFromRight (space);
     }
 
     area.removeFromTop (gap);
@@ -291,7 +312,7 @@ void GranularDrumsEditor::timerCallback()
     if (! bpmSlider.isMouseButtonDown())
         bpmSlider.setValue (synced ? audioProcessor.getHostBpm() : audioProcessor.getSequencerBpm(), juce::dontSendNotification);
     bpmSlider.setEnabled (! synced);
-    clockLabel.setText (synced ? "Follows the DAW" : "Internal clock", juce::dontSendNotification);
+    clockButton.setButtonText (synced ? "DAW" : "INT");
     const auto kitName = audioProcessor.getKitName();
     kitButton.setButtonText (kitName.isEmpty() ? "Kits" : kitName);
     kitButton.setTooltip (kitName.isEmpty() ? "Factory kits and yours" : kitName);
@@ -385,6 +406,7 @@ void GranularDrumsEditor::updateSound()
     auto& state = audioProcessor.getAPVTS();
     waveform.setSelectionRatios (state.getRawParameterValue ("selectionStart")->load(), state.getRawParameterValue ("selectionEnd")->load());
     waveform.setSample (sample);
+    soundsButton.setButtonText (sample != nullptr ? sample->name : juce::String ("Sounds"));
     waveform.setMessage (audioProcessor.getLoadError());
 
     for (int pad = 0; pad < numPads; ++pad)

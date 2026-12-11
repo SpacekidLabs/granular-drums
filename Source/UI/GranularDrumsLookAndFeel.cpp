@@ -58,9 +58,60 @@ void GranularDrumsLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Bu
 void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool down)
 {
     const bool on = button.getToggleState() || (down && button.isEnabled());
-    g.setFont (theme::font (13.0f, theme::Weight::demi));
-    g.setColour ((on ? theme::panel : theme::ink).withAlpha (button.isEnabled() ? 1.0f : 0.4f));
-    g.drawText (button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, false);
+    const auto colour = (on ? theme::panel : theme::ink).withAlpha (button.isEnabled() ? 1.0f : 0.4f);
+    const auto icon = button.getProperties()["icon"].toString();
+    auto area = button.getLocalBounds().toFloat();
+    g.setColour (colour);
+
+    if (icon == "undo")
+    {
+        // A hooked arrow back
+        const auto c = area.getCentre();
+        juce::Path arrow;
+        arrow.startNewSubPath (c.x - 5.0f, c.y - 3.0f);
+        arrow.lineTo (c.x + 2.0f, c.y - 3.0f);
+        arrow.quadraticTo (c.x + 6.0f, c.y - 3.0f, c.x + 6.0f, c.y + 1.0f);
+        arrow.quadraticTo (c.x + 6.0f, c.y + 5.0f, c.x + 2.0f, c.y + 5.0f);
+        arrow.lineTo (c.x - 2.0f, c.y + 5.0f);
+        g.strokePath (arrow, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::Path head;
+        head.addTriangle (c.x - 8.0f, c.y - 3.0f, c.x - 3.5f, c.y - 7.0f, c.x - 3.5f, c.y + 1.0f);
+        g.fillPath (head);
+        return;
+    }
+
+    g.setFont (theme::font (button.getProperties()["small"] ? 11.0f : 13.0f, theme::Weight::demi));
+    const auto text = button.getButtonText();
+    const float textW = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
+
+    if (icon == "play")
+    {
+        // ▶ Play, ■ Stop
+        const float iconW = 9.0f, x = area.getCentreX() - (iconW + 6.0f + textW) * 0.5f, y = area.getCentreY();
+        juce::Path mark;
+        if (button.getToggleState())
+            mark.addRectangle (x, y - 4.0f, 8.0f, 8.0f);
+        else
+            mark.addTriangle (x, y - 5.0f, x + iconW, y, x, y + 5.0f);
+        g.fillPath (mark);
+        g.drawText (text, area.withLeft (x + iconW + 6.0f), juce::Justification::centredLeft, false);
+        return;
+    }
+
+    if (icon == "menu")
+    {
+        // The name, then a small ▾
+        auto caret = area.removeFromRight (20.0f);
+        area.removeFromLeft (8.0f);
+        juce::Path mark;
+        const auto c = caret.getCentre().translated (-3.0f, 0.0f);
+        mark.addTriangle (c.x - 4.0f, c.y - 2.0f, c.x + 4.0f, c.y - 2.0f, c.x, c.y + 3.0f);
+        g.fillPath (mark);
+        g.drawFittedText (text, area.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+        return;
+    }
+
+    g.drawText (text, area, juce::Justification::centred, false);
 }
 
 void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float, float,
@@ -68,6 +119,15 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
 {
     if (style == juce::Slider::LinearBar)
     {
+        if (slider.getProperties()["joined"])
+        {
+            // The middle of a joined control: square on both sides
+            g.setColour (theme::panel);
+            g.fillRect (slider.getLocalBounds());
+            g.setColour (theme::ink.withAlpha (slider.isEnabled() ? 1.0f : 0.4f));
+            g.drawRect (slider.getLocalBounds().toFloat().reduced (theme::outline * 0.5f), theme::outline);
+            return;
+        }
         theme::drawBox (g, slider.getLocalBounds().toFloat(), theme::panel, 6.0f);
         return;
     }

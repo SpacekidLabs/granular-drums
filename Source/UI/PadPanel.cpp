@@ -192,24 +192,37 @@ juce::Path PadPanel::makeGraph (Graph graph, juce::Rectangle<float> a) const
         p.lineTo (at (x (0.26f), 1.2f));
         p.closeSubPath();
     }
-    else
-    {
-        const int count = 4 + juce::roundToInt (14.0f * norm ("grainDensity"));
-        const float width = 0.02f + 0.1f * norm ("grainSize"), spray = 0.1f * norm ("grainSpray");
-        const int reversed = juce::roundToInt (norm ("grainReverse") * (float) count);
-        juce::Random r (pad + 1);
-        for (int i = 0; i < count; ++i)
-        {
-            const float t = (float) i / (float) count, x = 0.02f + 0.9f * t + (r.nextFloat() - 0.5f) * spray, top = 1.0f - 0.85f * (1.0f - 0.7f * t);
-            // A reversed grain peaks late
-            const bool back = (i * 7) % count < reversed;
-            p.startNewSubPath (at (x, 1.1f));
-            p.lineTo (at (x + width * (back ? 0.9f : 0.3f), top));
-            p.lineTo (at (x + width, 1.1f));
-            p.closeSubPath();
-        }
-    }
     return p;
+}
+
+// Mockup G5 "Dots" (2026-12-11): one dot per grain, dot size = grain size,
+// spray = how far they scatter off the line, reversed grains are hollow (white),
+// later grains fade
+void PadPanel::drawGrainDots (juce::Graphics& g, juce::Rectangle<float> a) const
+{
+    const float midY = a.getCentreY();
+    g.setColour (theme::ink.withAlpha (0.35f));
+    g.fillRect (a.getX(), midY - 0.5f, a.getWidth(), 1.0f);
+
+    const int count = 5 + juce::roundToInt (12.0f * norm ("grainDensity"));
+    const float radius = juce::jmin (a.getHeight() * 0.3f, 3.0f + 11.0f * norm ("grainSize"));
+    const float spread = (a.getHeight() * 0.5f - radius - 2.0f) * (0.1f + 0.9f * norm ("grainSpray"));
+    const int reversed = juce::roundToInt (norm ("grainReverse") * (float) count);
+    const auto fill = roleColour (pad);
+    juce::Random r (pad + 1);
+    for (int i = 0; i < count; ++i)
+    {
+        const float t = (float) i / (float) juce::jmax (1, count - 1);
+        const float x = a.getX() + radius + 2.0f + t * (a.getWidth() - 2.0f * radius - 4.0f);
+        const float y = midY + (r.nextFloat() * 2.0f - 1.0f) * spread;
+        const bool back = (i * 7) % count < reversed;
+        const float alpha = 1.0f - 0.55f * t;
+        auto dot = juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre ({ x, y });
+        g.setColour ((back ? juce::Colours::white : fill).withAlpha (alpha));
+        g.fillEllipse (dot);
+        g.setColour (theme::ink.withAlpha (alpha));
+        g.drawEllipse (dot, 2.0f);
+    }
 }
 
 void PadPanel::paint (juce::Graphics& g)
@@ -236,6 +249,11 @@ void PadPanel::paint (juce::Graphics& g)
         clip.addRoundedRectangle (group->picture, 6.0f);
         g.reduceClipRegion (clip);
         g.fillAll (theme::well);
+        if (group->graph == Graph::grains)
+        {
+            drawGrainDots (g, group->picture.toFloat());
+            continue;
+        }
         const auto path = makeGraph (group->graph, group->picture.toFloat());
         g.setColour (roleColour (pad));
         g.fillPath (path);

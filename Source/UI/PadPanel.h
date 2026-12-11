@@ -26,6 +26,7 @@ private:
 
     float norm (const char* id) const;
     juce::Path makeGraph (Graph, juce::Rectangle<float>) const;
+    void drawGrainDots (juce::Graphics&, juce::Rectangle<float>) const;
 
     GranularDrumsProcessor& processor;
     int pad = 0, step = -1, hit = 0;
