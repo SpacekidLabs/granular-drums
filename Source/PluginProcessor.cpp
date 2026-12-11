@@ -541,6 +541,15 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     padEngine.process (buffer, blockEvents, kitSettings.read());
 
     mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), distortionEnable->load() > 0.5f);
+
+    // For the Out meter: the loudest sample since the editor last looked
+    for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
+    {
+        const float peak = buffer.getMagnitude (ch, 0, buffer.getNumSamples());
+        auto& held = outputPeaks[(size_t) ch];
+        float was = held.load();
+        while (peak > was && ! held.compare_exchange_weak (was, peak)) {}
+    }
 }
 
 void GranularDrumsProcessor::startAnalysis (const juce::File& file)

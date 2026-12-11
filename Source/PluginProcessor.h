@@ -106,6 +106,8 @@ public:
     void setSequencerBpm (double bpm) { sequencerBpm = bpm; _stateChanged(); }
     int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
     bool isSyncedToHost() const { return isSyncedToHostCached.load(); }
+    // The output's peak since the last call, 0..; channel 0 or 1
+    float takeOutputPeak (int channel) { return outputPeaks[(size_t) channel].exchange (0.0f); }
     bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
     double getHostBpm() const { return hostBPMCached.load(); }
     
@@ -252,6 +254,7 @@ private:
     PadEventList blockEvents;
     KitSettingsReader kitSettings;
     MackityProcessor mackityProcessor;
+    std::array<std::atomic<float>, 2> outputPeaks {};
     std::atomic<float>* distortionEnable;
     std::atomic<float>* distortionDrive;
     std::atomic<float>* distortionOutput;

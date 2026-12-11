@@ -59,6 +59,19 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
         return;
     }
 
+    if (style == juce::Slider::LinearVertical)
+    {
+        // A fader: a track, filled from the bottom, and a flat cap
+        const float centre = (float) x + (float) width * 0.5f;
+        const juce::Rectangle<float> track (centre - 2.0f, (float) y, 4.0f, (float) height);
+        g.setColour (theme::well);
+        g.fillRoundedRectangle (track, 2.0f);
+        g.setColour (theme::ink);
+        g.fillRoundedRectangle (track.withTop (position), 2.0f);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) width - 2.0f, 10.0f).withCentre ({ centre, position }), 3.0f);
+        return;
+    }
+
     const float middle = (float) y + (float) height * 0.5f;
     const auto left = (float) x, right = (float) (x + width);
     const juce::Rectangle<float> track (left, middle - 2.0f, right - left, 4.0f);

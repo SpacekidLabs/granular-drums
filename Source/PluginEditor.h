@@ -33,12 +33,17 @@ private:
         explicit Globals (GranularDrumsProcessor&);
         void paint (juce::Graphics&) override;
         void resized() override;
+        void updateMeter();
 
-        juce::OwnedArray<ValueSlider> sliders; // the last two are the master's
-        juce::TextButton mackity { "On" };
-        juce::Rectangle<int> kitTitle, sweepTitle, mackityTitle;
-        std::array<int, 2> dividers {};
+        GranularDrumsProcessor& processor;
+        juce::OwnedArray<ValueSlider> sliders; // the last one is Mackity's Drive
+        juce::TextButton mackity { "Mackity" };
+        juce::Slider level;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> levelAttachment;
+        juce::Rectangle<int> mainBox, outBox, kitTitle, sweepTitle, mackityTitle, meterArea, levelText;
+        int divider = 0;
+        std::array<float, 2> meter { -60.0f, -60.0f }; // dB
     };
 
     void timerCallback() override;

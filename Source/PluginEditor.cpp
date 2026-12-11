@@ -6,12 +6,12 @@ namespace
     constexpr double aspect = (double) theme::width / (double) theme::height;
 }
 
-GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p)
+GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p) : processor (p)
 {
     struct Setting { const char* id; const char* name; const char* unit; };
     for (const auto& s : { Setting { "globalPitch", "Pitch", " st" }, Setting { "globalDecay", "Decay", "x" }, Setting { "variation", "Variation", "%" },
                            Setting { "directToGrains", "Direct / grains", "%" }, Setting { "globalFilterSweepTime", "Sweep time", " s" },
-                           Setting { "globalPitchSweepDepth", "Sweep depth", " st" }, Setting { "distortionDrive", "Drive", "%" }, Setting { "distortionOutput", "Level", "%" } })
+                           Setting { "globalPitchSweepDepth", "Sweep depth", " st" }, Setting { "distortionDrive", "Drive", "%" } })
     {
         auto* slider = sliders.add (new ValueSlider (p, s.id, s.name, s.unit, ValueSlider::Style::knob));
         slider->showParameter();
@@ -21,13 +21,37 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p)
     mackity.setClickingTogglesState (true);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.getAPVTS(), "distortionEnable", mackity);
     addAndMakeVisible (mackity);
+
+    level.setTitle ("Level");
+    level.setSliderStyle (juce::Slider::LinearVertical);
+    level.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    level.onValueChange = [this] { repaint (levelText); };
+    levelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.getAPVTS(), "distortionOutput", level);
+    addAndMakeVisible (level);
 }
 
-// Kit row 1 "Grouped knobs" (2026-12-11): Kit | Sweep | Mackity, each titled
+// The meter falls back slowly, about 20 dB a second
+void GranularDrumsEditor::Globals::updateMeter()
+{
+    bool changed = false;
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float db = juce::Decibels::gainToDecibels (processor.takeOutputPeak (ch), -60.0f);
+        const float shown = juce::jmax (db, meter[(size_t) ch] - 0.7f);
+        changed = changed || std::abs (shown - meter[(size_t) ch]) > 0.05f;
+        meter[(size_t) ch] = shown;
+    }
+    if (changed)
+        repaint (meterArea);
+}
+
+// Kit row 5 "Out block" (2026-12-11): Kit | Sweep in one box, then Out: Mackity,
+// Drive, and Level as a fader beside the output meter
 void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
 {
-    theme::drawPanel (g, getLocalBounds());
-    for (const auto& [area, title] : { std::pair { kitTitle, juce::String ("Kit") }, { sweepTitle, "Sweep" }, { mackityTitle, "Mackity" } })
+    theme::drawPanel (g, mainBox);
+    theme::drawPanel (g, outBox);
+    for (const auto& [area, title] : { std::pair { kitTitle, juce::String ("Kit") }, { sweepTitle, "Sweep" }, { mackityTitle, "Out" } })
     {
         g.setColour (theme::ink);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
@@ -37,37 +61,67 @@ void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
     g.setFont (theme::font (11.0f, theme::Weight::demi));
     g.drawText ("ALL PADS", kitTitle.withTrimmedLeft (28), juce::Justification::centredLeft, false);
     g.setColour (theme::ink);
-    for (const int x : dividers)
-        g.fillRect (x, 12, 2, getHeight() - 24);
+    g.fillRect (divider, mainBox.getY() + 12, 2, mainBox.getHeight() - 24);
+
+    // Two bars, -60 to 0 dB
+    const int barW = 8;
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const auto bar = meterArea.withWidth (barW).translated (ch * (barW + 4), 0).toFloat();
+        g.setColour (theme::well);
+        g.fillRoundedRectangle (bar, 3.0f);
+        const float share = juce::jlimit (0.0f, 1.0f, (meter[(size_t) ch] + 60.0f) / 60.0f);
+        if (share > 0.0f)
+        {
+            g.setColour (meter[(size_t) ch] > -0.5f ? juce::Colour (0xffe0533d) : theme::ink);
+            g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * share), 3.0f);
+        }
+    }
+    g.setColour (theme::ink);
+    g.setFont (theme::font (12.0f));
+    const auto text = juce::String (juce::roundToInt (level.getValue() * 100.0)) + "%";
+    juce::AttributedString line;
+    line.append ("Level ", theme::font (12.0f), theme::ink);
+    line.append (text, theme::font (12.0f, theme::Weight::bold), theme::ink);
+    line.setJustification (juce::Justification::centred);
+    line.draw (g, levelText.toFloat());
 }
 
 void GranularDrumsEditor::Globals::resized()
 {
-    auto area = getLocalBounds().reduced (14, 6);
-    constexpr int divide = 32, buttonW = 64;
-    const int knobW = (area.getWidth() - 2 * divide - buttonW) / 8;
+    constexpr int outW = 242, boxGap = 10;
+    outBox = getLocalBounds().removeFromRight (outW);
+    mainBox = getLocalBounds().withTrimmedRight (outW + boxGap);
+
+    auto area = mainBox.reduced (14, 6);
+    constexpr int divide = 32;
+    const int knobW = (area.getWidth() - divide) / 6;
     auto section = [&] (int width, juce::Rectangle<int>& title)
     {
         auto s = area.removeFromLeft (width);
         title = s.removeFromTop (18);
         return s;
     };
-    auto divider = [&] (int i) { dividers[(size_t) i] = area.getX() + divide / 2 - 1; area.removeFromLeft (divide); };
-
     auto kit = section (4 * knobW, kitTitle);
     for (int i = 0; i < 4; ++i)
         sliders[i]->setBounds (kit.removeFromLeft (knobW));
-    divider (0);
+    divider = area.getX() + divide / 2 - 1;
+    area.removeFromLeft (divide);
     auto sweep = section (2 * knobW, sweepTitle);
     for (int i = 4; i < 6; ++i)
         sliders[i]->setBounds (sweep.removeFromLeft (knobW));
-    divider (1);
-    auto master = section (area.getWidth(), mackityTitle);
-    mackity.setBounds (master.removeFromLeft (buttonW).withSizeKeepingCentre (buttonW - 8, 28).translated (0, -10));
-    for (int i = 6; i < 8; ++i)
-        sliders[i]->setBounds (master.removeFromLeft (knobW));
-}
 
+    auto out = outBox.reduced (14, 6);
+    mackityTitle = out.removeFromTop (18);
+    mackity.setBounds (out.removeFromLeft (76).withSizeKeepingCentre (72, 28).translated (0, -10));
+    sliders[6]->setBounds (out.removeFromLeft (80));
+    out.removeFromLeft (6);
+    levelText = out.removeFromBottom (18);
+    out.removeFromBottom (4);
+    meterArea = out.removeFromLeft (20);
+    out.removeFromLeft (6);
+    level.setBounds (out.removeFromLeft (26));
+}
 
 GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), sequencer (p), lockStrip (p)
@@ -227,6 +281,7 @@ void GranularDrumsEditor::layout()
 
 void GranularDrumsEditor::timerCallback()
 {
+    globals.updateMeter();
     waveform.setAnalysisState (audioProcessor.isAnalyzing(), audioProcessor.getAnalysisProgress());
     if (audioProcessor.getKitVersion() != shownKitVersion)
         updateSound();
