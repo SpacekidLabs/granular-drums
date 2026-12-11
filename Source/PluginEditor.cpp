@@ -150,7 +150,8 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     bpmSlider.getProperties().set ("joined", true);
     clockButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     clockButton.getProperties().set ("small", true);
-    clockButton.setTooltip ("INT: the plugin's own clock. DAW: follows the DAW's tempo and transport while it plays");
+    clockButton.setTooltip ("Click to switch. DAW: follows the DAW's tempo and transport. INT: the plugin's own tempo, with Play");
+    clockButton.onClick = [this] { audioProcessor.setOwnClock (! audioProcessor.isOwnClock()); };
     undoButton.getProperties().set ("icon", "undo");
     soundsButton.getProperties().set ("icon", "menu");
     soundsButton.setTooltip ("Factory sounds. Drop a WAV on the plugin for your own");

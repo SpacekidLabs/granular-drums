@@ -106,6 +106,9 @@ public:
     void setSequencerBpm (double bpm) { sequencerBpm = bpm; _stateChanged(); }
     int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
     bool isSyncedToHost() const { return isSyncedToHostCached.load(); }
+    // INT: the plugin's own tempo even in a DAW. DAW (default): follow the DAW when there is one
+    bool isOwnClock() const { return ownClock.load(); }
+    void setOwnClock (bool own) { ownClock = own; _stateChanged(); }
     // The output's peak since the last call, 0..; channel 0 or 1
     float takeOutputPeak (int channel) { return outputPeaks[(size_t) channel].exchange (0.0f); }
     bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
@@ -280,6 +283,7 @@ private:
     std::atomic<float> patternDensity { 0.5f };
     std::atomic<bool> sequencerPlaying { false };
     std::atomic<double> sequencerBpm { 120.0 };
+    std::atomic<bool> ownClock { false };
 
     std::atomic<bool> isSyncedToHostCached { false };
     std::atomic<bool> hostPlayingCached { false };

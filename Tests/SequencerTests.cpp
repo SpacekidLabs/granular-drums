@@ -434,6 +434,35 @@ public:
             for (size_t k = 0; k < hits.size(); ++k)
                 expect (hits[k] == Hit { juce::roundToInt ((double) k * 0.25 * 60.0 / 133.0 * sr), (int) k % 16 });
         }
+
+        beginTest ("INT plays at the plugin's own tempo inside a DAW, and is saved");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (noise (3.0, sr), sr));
+            PlayHead head;
+            head.info.setBpm (60.0);
+            head.info.setIsPlaying (false); // the DAW is stopped
+            head.info.setPpqPosition (0.0);
+            rig.proc.setPlayHead (&head);
+            rig.proc.setSequencerStep (5, 0, { true });
+            rig.proc.setSequencerBpm (120.0);
+            rig.proc.setSequencerPlaying (true);
+            rig.render (512);
+            expect (rig.proc.isSyncedToHost(), "follows the DAW by default");
+            expect (rig.render (12000).getMagnitude (0, 0, 12000) < 1.0e-6f, "stopped DAW: no sound");
+
+            rig.proc.setOwnClock (true);
+            rig.render (512);
+            expect (! rig.proc.isSyncedToHost());
+            expect (rig.render (48000).getMagnitude (0, 0, 48000) > 0.01f, "INT plays with the DAW stopped");
+
+            juce::MemoryBlock saved;
+            rig.proc.getStateInformation (saved);
+            Rig other (sr, 512);
+            other.proc.setStateInformation (saved.getData(), (int) saved.getSize());
+            expect (other.proc.isOwnClock(), "INT is saved with the session");
+            rig.proc.setPlayHead (nullptr);
+        }
     }
 };
 

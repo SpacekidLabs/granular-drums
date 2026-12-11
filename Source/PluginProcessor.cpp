@@ -500,7 +500,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     bool hostPlaying = false;
     StepSequencer::HostPosition position;
 
-    if (auto* playHead = getPlayHead())
+    if (auto* playHead = ownClock.load() ? nullptr : getPlayHead())
     {
         if (auto positionInfo = playHead->getPosition())
         {
@@ -737,6 +737,7 @@ juce::ValueTree GranularDrumsProcessor::_createSequencerState() const
     }
     seqTree.setProperty ("playState", sequencerPlaying.load() ? "1" : "0", nullptr);
     seqTree.setProperty ("bpm", sequencerBpm.load(), nullptr);
+    seqTree.setProperty ("ownClock", ownClock.load(), nullptr);
     seqTree.setProperty ("density", patternDensity.load(), nullptr);
     return seqTree;
 }
@@ -818,6 +819,7 @@ void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
         sequencer.setPattern (pattern);
         sequencerPlaying = (seqTree.getProperty ("playState", "0") == "1");
         sequencerBpm = (double) seqTree.getProperty ("bpm", 120.0);
+        ownClock = (bool) seqTree.getProperty ("ownClock", false);
         setPatternDensity ((float) (double) seqTree.getProperty ("density", 0.5));
     }
     
@@ -986,6 +988,8 @@ juce::String GranularDrumsProcessor::_loadKitData (const juce::MemoryBlock& cont
         removeChildrenWithName (state, "SEQUENCER");
         state.addChild (_createSequencerState(), -1, nullptr);
     }
+    // Your clock choice stays when kits change
+    state.getChildWithName ("SEQUENCER").setProperty ("ownClock", ownClock.load(), nullptr);
     for (int i = 0; i < numPads; ++i)
     {
         setParam (state, "mute" + juce::String (i), isPadMuted (i) ? 1.0f : 0.0f);
