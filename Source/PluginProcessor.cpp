@@ -641,14 +641,10 @@ bool GranularDrumsProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* GranularDrumsProcessor::createEditor()
 {
-    // A new instance starts with a sound; one whose session was restored keeps what it had
-    if (untouched)
-    {
-        if (getFactorySounds().isEmpty())
-            showError ("Can't find the factory sounds. Reinstall Granular Drums, or drop a sound here");
-        else
-            loadFactorySound (0);
-    }
+    // A new instance starts empty (2026-12-11), so the first thing seen is "drop any sound
+    // here"; the Sound menu and the kits are one click away
+    if (untouched && getFactorySounds().isEmpty())
+        showError ("Can't find the factory sounds. Reinstall Granular Drums, or drop a sound here");
     return new GranularDrumsEditor (*this);
 }
 

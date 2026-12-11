@@ -70,6 +70,8 @@ int main (int argc, char* argv[])
                 rig.proc.setSequencerStep (0, index, s);
             }
         }
+        if (! args.containsOption ("--empty")) // a new instance opens empty since 2026-12-11
+            rig.proc.loadFactorySound (0);
         if (args.containsOption ("--crowded")) // a random kit and sound, pads often close together
             rig.proc.randomizeKitAndSound();
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());

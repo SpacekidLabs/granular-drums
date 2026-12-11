@@ -407,7 +407,7 @@ void GranularDrumsEditor::updateSound()
     auto& state = audioProcessor.getAPVTS();
     waveform.setSelectionRatios (state.getRawParameterValue ("selectionStart")->load(), state.getRawParameterValue ("selectionEnd")->load());
     waveform.setSample (sample);
-    soundsButton.setButtonText (sample != nullptr ? sample->name : juce::String ("Sounds"));
+    soundsButton.setButtonText (sample != nullptr ? sample->name : juce::String ("Pick a sound"));
     waveform.setMessage (audioProcessor.getLoadError());
 
     for (int pad = 0; pad < numPads; ++pad)

@@ -38,14 +38,25 @@ public:
             }
         }
 
-        beginTest ("A new instance opens with the first sound, a restored empty one stays empty");
+        beginTest ("A new instance opens empty, so you see where to drop a sound; a restored one keeps its sound");
         {
             GranularDrumsProcessor proc;
             juce::MemoryBlock empty;
             proc.getStateInformation (empty);
             std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
             wait (proc);
+            expect (proc.getSample() == nullptr);
+
+            proc.loadFactorySound (0);
+            wait (proc);
             expect (proc.getSample() != nullptr && proc.getSample()->name == names[0]);
+            juce::MemoryBlock withSound;
+            proc.getStateInformation (withSound);
+            GranularDrumsProcessor reopened;
+            reopened.setStateInformation (withSound.getData(), (int) withSound.getSize());
+            std::unique_ptr<juce::AudioProcessorEditor> third (reopened.createEditor());
+            wait (reopened);
+            expect (reopened.getSample() != nullptr && reopened.getSample()->name == names[0]);
 
             GranularDrumsProcessor restored;
             restored.setStateInformation (empty.getData(), (int) empty.getSize());

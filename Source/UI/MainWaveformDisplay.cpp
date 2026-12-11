@@ -69,8 +69,20 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
         g.setColour (theme::mute);
         g.fillPath (dashed);
         g.setColour (theme::ink);
-        g.setFont (theme::font (22.0f, theme::Weight::demi));
-        g.drawText (message.isEmpty() ? "Drop any sound here" : message, getLocalBounds().reduced (20, 0), juce::Justification::centred, true);
+        if (message.isEmpty())
+        {
+            g.setFont (theme::font (22.0f, theme::Weight::demi));
+            g.drawText ("Drop any sound here", getLocalBounds().reduced (20, 0).translated (0, -12), juce::Justification::centred, true);
+            g.setColour (theme::mute);
+            g.setFont (theme::font (14.0f, theme::Weight::demi));
+            g.drawText ("A loop, a recording, a whole song: it is cut into 16 pads. Or pick one from Sound, or a kit",
+                        getLocalBounds().reduced (20, 0).translated (0, 16), juce::Justification::centred, true);
+        }
+        else
+        {
+            g.setFont (theme::font (22.0f, theme::Weight::demi));
+            g.drawText (message, getLocalBounds().reduced (20, 0), juce::Justification::centred, true);
+        }
     }
     else if (message.isNotEmpty())
     {
