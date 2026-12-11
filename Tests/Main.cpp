@@ -70,8 +70,10 @@ int main (int argc, char* argv[])
                 rig.proc.setSequencerStep (0, index, s);
             }
         }
+        if (args.containsOption ("--crowded")) // a random kit and sound, pads often close together
+            rig.proc.randomizeKitAndSound();
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
-        gdtest::pumpMessages (1000);
+        gdtest::pumpMessages (4000);
         if (args.containsOption ("--allpads"))
         {
             // Press "All pads", as a user would
