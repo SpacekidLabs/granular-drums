@@ -1658,11 +1658,24 @@ juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& fo
     folder.createDirectory();
     juce::Array<juce::File> files;
     juce::WavAudioFormat wav;
+    const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
     for (int pad = 0; pad < numPads; ++pad)
     {
-        const auto audio = renderPad (pad);
+        auto audio = renderPad (pad);
         if (audio.getNumSamples() == 0)
             continue;
+
+        // Through the output as the plug-in plays it: Mackity's Drive and the Level,
+        // from silence, as a hit on its own sounds
+        // Room for Mackity's filters to ring out, then the silence after is cut again
+        audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * 0.25), true, true);
+        MackityProcessor output;
+        output.prepareToPlay (rate);
+        output.processBlock (audio, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+        int length = audio.getNumSamples();
+        while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
+            --length;
+        audio.setSize (2, length, true);
 
         // 32-bit float, so nothing clips
         const auto file = folder.getChildFile (juce::String (pad + 1).paddedLeft ('0', 2) + " " + roleName (pad) + ".wav");
@@ -1670,7 +1683,7 @@ juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& fo
         auto stream = std::make_unique<juce::FileOutputStream> (file);
         if (! stream->openedOk())
             continue;
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), getSampleRate() > 0.0 ? getSampleRate() : 44100.0, 2, 32, {}, 0));
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2, 32, {}, 0));
         if (writer == nullptr)
             continue;
         stream.release();

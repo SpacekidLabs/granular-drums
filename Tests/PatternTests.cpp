@@ -127,13 +127,15 @@ public:
             expectEquals (notes, 1);
         }
 
-        beginTest ("The WAVs carry each pad's sound with its whole tail, named by role");
+        beginTest ("The WAVs carry each pad's sound with its whole tail, through Drive and Level, named by role");
         {
             const double sr = 48000.0;
             Rig rig (sr, 512);
+            rig.proc.setMasterBypassForTests (false); // as the plug-in plays: Mackity is always on
             expect (rig.load (hitLoop (24, 0.4, sr, 0.05, 2), sr));
             rig.set ("decay2", 1.5f);
-            rig.set ("distortionOutput", 1.0f);
+            rig.set ("distortionDrive", 0.6f);
+            rig.set ("distortionOutput", 0.7f);
             auto folder = tempDir().getChildFile ("kit");
             folder.deleteRecursively();
             const auto files = rig.proc.exportWavs (folder);
@@ -157,8 +159,10 @@ public:
                 float worst = 0.0f;
                 for (int i = 0; i < audio.getNumSamples(); ++i)
                     worst = juce::jmax (worst, std::abs (audio.getSample (0, i) - played.getSample (0, i)));
-                expect (worst < 1.0e-6f, "pad " + juce::String (pad + 1) + ": " + juce::String (worst));
-                expect (played.getMagnitude (audio.getNumSamples(), 24000) < 1.0e-5f, "pad " + juce::String (pad + 1) + " has more tail");
+                // Mackity's loudness match lifts the voice's last whisper a little: within -80 dB
+                expect (worst < 1.0e-4f, "pad " + juce::String (pad + 1) + ": " + juce::String (worst));
+                const float rest = played.getMagnitude (audio.getNumSamples(), 24000);
+                expect (rest < 1.0e-4f, "pad " + juce::String (pad + 1) + " has more tail: " + juce::String (rest));
             }
         }
     }
