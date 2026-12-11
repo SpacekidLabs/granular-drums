@@ -166,7 +166,7 @@ public:
             }
         }
 
-        beginTest ("The Loop is one bar that loops without a seam, as the plug-in plays the pattern");
+        beginTest ("The Loop is four bars that loop without a seam, as the plug-in plays the pattern");
         {
             const double sr = 48000.0;
             Rig rig (sr, 512);
@@ -190,7 +190,7 @@ public:
             const auto started = juce::Time::getMillisecondCounterHiRes();
             const auto loop = rig.proc.renderLoop();
             logMessage ("loop render took " + juce::String (juce::Time::getMillisecondCounterHiRes() - started, 0) + " ms");
-            const int bar = 96000; // 16 steps at 120 BPM, 48 kHz
+            const int bar = 4 * 96000; // four bars of 16 steps at 120 BPM, 48 kHz
             expectEquals (loop.getNumSamples(), bar);
             expect (loop.getMagnitude (0, bar) > 0.05f);
 
@@ -202,15 +202,15 @@ public:
                     seam = juce::jmax (seam, std::abs (loop.getSample (ch, i) - again.getSample (ch, i)));
             expect (seam < 1.0e-4f, "next pass differs by " + juce::String (seam));
 
-            // And it is what the plug-in plays, bar after bar, once the tails have come round
+            // And it is what the plug-in plays, four bars after four bars, once the tails have come round
             rig.proc.prepareToPlay (sr, 512);
             rig.proc.setSequencerPlaying (true);
-            const auto played = rig.render (bar * 8);
+            const auto played = rig.render (bar * 3);
             float worst = 0.0f;
             for (int ch = 0; ch < 2; ++ch)
                 for (int i = 0; i < bar; ++i)
-                    worst = juce::jmax (worst, std::abs (loop.getSample (ch, i) - played.getSample (ch, bar * 7 + i)));
-            expect (worst < 1.0e-3f, "bar 8 differs from the loop by " + juce::String (worst));
+                    worst = juce::jmax (worst, std::abs (loop.getSample (ch, i) - played.getSample (ch, bar * 2 + i)));
+            expect (worst < 1.0e-3f, "bars 9-12 differ from the loop by " + juce::String (worst));
 
             // With Variation, each hit differs from the last, but every pass of the loop is the same
             rig.set ("variation", 0.9f);
@@ -221,11 +221,64 @@ public:
                     variedSeam = juce::jmax (variedSeam, std::abs (varied.getSample (ch, i) - variedAgain.getSample (ch, i)));
             expect (variedSeam < 1.0e-4f, "with Variation the next pass differs by " + juce::String (variedSeam));
 
+            // A step with a chance is rolled for each of the four bars, so the bars can differ;
+            // every pass of the loop still plays the same
+            rig.set ("variation", 0.0f);
+            for (int step = 0; step < numSteps; step += 2)
+            {
+                Step s;
+                s.on = true;
+                s.chance = 50;
+                rig.proc.setSequencerStep (7, step, s);
+            }
+            const auto chancy = rig.proc.renderLoop(), chancyAgain = rig.proc.renderLoop (1);
+            float chancySeam = 0.0f, barsDiffer = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < bar; ++i)
+                    chancySeam = juce::jmax (chancySeam, std::abs (chancy.getSample (ch, i) - chancyAgain.getSample (ch, i)));
+            for (int i = 0; i < bar / 4; ++i)
+                for (int b = 1; b < 4; ++b)
+                    barsDiffer = juce::jmax (barsDiffer, std::abs (chancy.getSample (0, i) - chancy.getSample (0, b * bar / 4 + i)));
+            expect (chancySeam < 1.0e-4f, "with chances the next pass differs by " + juce::String (chancySeam));
+            expect (barsDiffer > 0.01f, "the four bars roll their chances apart");
+
             const auto file = rig.proc.exportLoop (tempDir().getChildFile ("loop"));
-            expectEquals (file.getFileName(), juce::String ("Granular Drums loop 120 BPM.wav"));
+            expectEquals (file.getFileName(), juce::String ("Granular Drums loop 120 BPM 4 bars.wav"));
             juce::WavAudioFormat wav;
             std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (new juce::FileInputStream (file), true));
             expect (reader != nullptr && reader->usesFloatingPointData && reader->numChannels == 2 && reader->lengthInSamples == bar);
+        }
+
+        beginTest ("The Loop of a random kit, sound and pattern is not silent");
+        {
+            const double sr = 48000.0;
+            Rig rig (sr, 512);
+            rig.proc.setMasterBypassForTests (false);
+            rig.proc.randomizeKitAndSound();
+            pumpMessages (4000);
+            rig.proc.randomizePattern();
+            int hits = 0;
+            for (int pad = 0; pad < numPads; ++pad)
+                for (int step = 0; step < numSteps; ++step)
+                    hits += rig.proc.getSequencerStep (pad, step).on ? 1 : 0;
+            for (auto [drive, level] : { std::pair { 0.2f, 0.8f }, { 0.0f, 0.8f }, { 1.0f, 1.0f } })
+            {
+                rig.set ("distortionDrive", drive);
+                rig.set ("distortionOutput", level);
+                PlayHead head;
+                head.info.setBpm (120.0);
+                head.info.setIsPlaying (false);
+                rig.proc.setPlayHead (&head);
+                rig.proc.setSequencerPlaying (true);
+                rig.render (48000);
+                const auto l = rig.proc.renderLoop();
+                logMessage ("drive " + juce::String (drive) + " synced " + juce::String ((int) rig.proc.isSyncedToHost()) + ": peak " + juce::String (l.getMagnitude (0, l.getNumSamples())));
+                rig.proc.setPlayHead (nullptr);
+            }
+            const auto loop = rig.proc.renderLoop();
+            logMessage ("hits " + juce::String (hits) + ", loop peak " + juce::String (loop.getMagnitude (0, loop.getNumSamples())));
+            expect (hits > 0);
+            expect (loop.getMagnitude (0, loop.getNumSamples()) > 0.05f, "the loop is silent");
         }
     }
 };

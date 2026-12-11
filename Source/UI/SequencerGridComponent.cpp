@@ -54,7 +54,7 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         return file == juce::File() ? juce::StringArray() : juce::StringArray (file.getFullPathName());
     };
     dragMidiButton.setTooltip ("Drag the pattern out as a MIDI file");
-    dragWavsButton.setTooltip ("Drag the pattern out as a WAV loop, one bar, as you hear it. Drag a pad for its one-shot");
+    dragWavsButton.setTooltip ("Drag the pattern out as a 4-bar WAV loop, as you hear it. Drag a pad for its one-shot");
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
     dragLabel.setText ("DRAG OUT", juce::dontSendNotification);

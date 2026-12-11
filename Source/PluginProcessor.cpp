@@ -1713,16 +1713,17 @@ juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& fo
     return files;
 }
 
-// One bar of the pattern as it sounds, made to loop without a seam: every pass plays the
-// same hits (a step's chance is rolled once, each hit's variation restarts each pass), and
-// the passes run until every tail and Mackity's loudness match have settled. The last pass
+// Four bars of the pattern as it sounds, made to loop without a seam: each bar rolls its
+// steps' chances (the same every pass), each hit's variation restarts each pass, and the
+// passes run until every tail and Mackity's loudness match have settled. The last pass
 // is kept: its start holds the tails of its own end, as when it loops.
 juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) const
 {
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
     const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
     const double samplesPerBeat = rate * 60.0 / juce::jlimit (20.0, 999.0, bpm);
-    const int loopLength = juce::roundToInt (numSteps * StepSequencer::beatsPerStep * samplesPerBeat);
+    constexpr int bars = 4;
+    const int loopLength = juce::roundToInt (bars * numSteps * StepSequencer::beatsPerStep * samplesPerBeat);
     const auto kit = kitSettings.read();
     const auto pattern = getPattern();
 
@@ -1735,6 +1736,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
         tail = juce::jmax (tail, 0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02);
         if (! isPadAudible (pad))
             continue;
+        for (int bar = 0; bar < bars; ++bar)
         for (int index = 0; index < numSteps; ++index)
         {
             const auto& step = pattern[(size_t) pad][(size_t) index];
@@ -1750,7 +1752,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
                     plays = step.chanceOf (hit) >= 100 || chance.nextFloat() * 100.0f < (float) step.chanceOf (hit) ? 1 : 0;
                 if (plays == 0)
                     continue;
-                const double ppq = (index + (double) hit / step.ratchet) * StepSequencer::beatsPerStep;
+                const double ppq = (bar * numSteps + index + (double) hit / step.ratchet) * StepSequencer::beatsPerStep;
                 const int at = juce::jmin (loopLength - 1, (int) std::floor (ppq * samplesPerBeat + 0.5));
                 hits.push_back ({ at, pad, (float) step.velocityOf (hit) / 127.0f, step.locksOf (hit) });
             }
@@ -1798,7 +1800,7 @@ juce::File GranularDrumsProcessor::exportLoop (const juce::File& folder) const
         return {};
     folder.createDirectory();
     const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
-    const auto file = folder.getChildFile ("Granular Drums loop " + juce::String (juce::roundToInt (bpm)) + " BPM.wav");
+    const auto file = folder.getChildFile ("Granular Drums loop " + juce::String (juce::roundToInt (bpm)) + " BPM 4 bars.wav");
     return writeWav (file, audio, getSampleRate() > 0.0 ? getSampleRate() : 44100.0) ? file : juce::File();
 }
 

@@ -178,7 +178,7 @@ public:
     juce::Array<juce::File> exportWavs (const juce::File& folder) const; // every pad's one-shot
     juce::File exportOneShot (int pad, const juce::File& folder) const;
     juce::File exportLoop (const juce::File& folder) const;
-    // The pattern as one seamless loop through the output, one bar long; more passes
+    // The pattern as one seamless loop through the output, four bars long; more passes
     // before the one kept only for the tests
     juce::AudioBuffer<float> renderLoop (int extraPasses = 0) const;
 
