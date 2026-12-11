@@ -4,7 +4,10 @@
 
 namespace
 {
-    constexpr float flagWidth = 24.0f, flagHeight = 18.0f;
+    // Mockup W2 "Slices" (2026-12-11): each pad's slice of the sound shaded in its
+    // colour behind the wave, a line and a small number where it starts, the
+    // chosen pad's slice outlined
+    constexpr float flagHeight = 18.0f, labelWidth = 18.0f;
 }
 
 void MainWaveformDisplay::paint (juce::Graphics& g)
@@ -32,7 +35,26 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
         clip.addRoundedRectangle (area.reduced (theme::outline), 9.0f);
         g.reduceClipRegion (clip);
 
-        peaks.draw (g, area.withTrimmedTop (flagHeight + 3.0f).withTrimmedBottom (4.0f));
+        // A light tint up to where the next pad starts, so tints never mix
+        for (int pad = 0; pad < numPads; ++pad)
+        {
+            auto slice = sliceOf (pad);
+            if (slice.isEmpty() || pad == selectedPad)
+                continue;
+            for (int other = 0; other < numPads; ++other)
+                if (const auto o = sliceOf (other); ! o.isEmpty() && o.getX() > slice.getX() && o.getX() < slice.getRight())
+                    slice.setRight (o.getX());
+            g.setColour (roleColour (pad).interpolatedWith (theme::panel, 0.45f));
+            g.fillRect (slice);
+        }
+        if (const auto chosen = sliceOf (selectedPad); ! chosen.isEmpty())
+        {
+            g.setColour (roleColour (selectedPad));
+            g.fillRect (chosen);
+        }
+
+        g.setColour (theme::ink);
+        peaks.draw (g, area.withTrimmedTop (flagHeight + 2.0f).withTrimmedBottom (4.0f));
 
         const float x1 = selectionStart * area.getWidth(), x2 = selectionEnd * area.getWidth();
         g.setColour (theme::ground.withAlpha (0.78f));
@@ -85,28 +107,59 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
     }
 }
 
-juce::Rectangle<float> MainWaveformDisplay::flag (int pad) const
+// Where a pad's slice of the sound is, across the view
+juce::Rectangle<float> MainWaveformDisplay::sliceOf (int pad) const
 {
     const auto& region = regions[(size_t) pad];
     if (! hasSound() || region.lengthInSamples <= 0)
         return {};
-    const float x = (float) region.sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth();
-    return { juce::jmin (x, (float) getWidth() - flagWidth), 0.0f, flagWidth, flagHeight };
+    const float total = (float) sample->buffer.getNumSamples(), w = (float) getWidth();
+    return { (float) region.sampleIndex / total * w, 0.0f, juce::jmax (2.0f, (float) region.lengthInSamples / total * w), (float) getHeight() };
+}
+
+// Each pad's number sits just after its slice starts; numbers that would touch are pushed apart
+std::array<float, numPads> MainWaveformDisplay::labelPositions() const
+{
+    std::array<float, numPads> x {};
+    std::array<int, numPads> order {};
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        x[(size_t) pad] = sliceOf (pad).getX() + 2.0f;
+        order[(size_t) pad] = pad;
+    }
+    std::sort (order.begin(), order.end(), [&] (int a, int b) { return x[(size_t) a] < x[(size_t) b]; });
+    float last = -labelWidth;
+    for (int pad : order)
+        if (! sliceOf (pad).isEmpty())
+            last = x[(size_t) pad] = juce::jmax (x[(size_t) pad], last + labelWidth);
+    float next = (float) getWidth() - 2.0f;
+    for (auto it = order.rbegin(); it != order.rend(); ++it)
+        if (! sliceOf (*it).isEmpty())
+            next = x[(size_t) *it] = juce::jmin (x[(size_t) *it], next - labelWidth);
+    return x;
+}
+
+// The pad's number, the place to click to pick it
+juce::Rectangle<float> MainWaveformDisplay::flag (int pad) const
+{
+    if (sliceOf (pad).isEmpty())
+        return {};
+    return { labelPositions()[(size_t) pad], 1.0f, labelWidth, flagHeight };
 }
 
 void MainWaveformDisplay::drawFlag (juce::Graphics& g, int pad)
 {
-    const auto f = flag (pad);
-    if (f.isEmpty())
+    const auto label = flag (pad);
+    if (label.isEmpty())
         return;
+    const auto slice = sliceOf (pad);
     const bool chosen = pad == selectedPad;
-    const float x = (float) regions[(size_t) pad].sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth();
-    g.setColour (chosen ? roleColour (pad) : theme::mute.withAlpha (0.6f));
-    g.fillRect (x - 1.0f, 0.0f, chosen ? 3.0f : 2.0f, (float) getHeight());
-    theme::drawBox (g, f, roleColour (pad), 4.0f, chosen ? 3.0f : 2.0f);
     g.setColour (theme::ink);
+    g.fillRect (slice.getX() - 1.0f, 0.0f, 2.0f, (float) getHeight());
+    if (chosen)
+        g.drawRect (slice.withTrimmedTop (1.0f).withTrimmedBottom (1.0f), 2.5f);
     g.setFont (theme::font (11.0f, theme::Weight::bold));
-    g.drawText (juce::String (pad + 1), f, juce::Justification::centred, false);
+    g.drawText (juce::String (pad + 1), label.withTrimmedLeft (2.0f), juce::Justification::centredLeft, false);
 }
 
 int MainWaveformDisplay::flagAt (juce::Point<float> p) const
