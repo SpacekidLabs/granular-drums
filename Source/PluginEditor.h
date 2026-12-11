@@ -61,6 +61,7 @@ private:
 
     GranularDrumsProcessor& audioProcessor;
     GranularDrumsLookAndFeel lookAndFeel;
+    juce::TooltipWindow tooltips { nullptr, 700 }; // inside the editor (made in the constructor), in its look
 
     juce::Component content;
     juce::Label title, soundLabel;

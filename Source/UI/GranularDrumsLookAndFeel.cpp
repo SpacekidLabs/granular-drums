@@ -16,6 +16,14 @@ GranularDrumsLookAndFeel::GranularDrumsLookAndFeel()
     setColour (juce::Slider::textBoxTextColourId, theme::ink);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::PopupMenu::backgroundColourId, theme::panel);
+    setColour (juce::PopupMenu::textColourId, theme::ink);
+    setColour (juce::PopupMenu::headerTextColourId, theme::mute);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, theme::ink);
+    setColour (juce::PopupMenu::highlightedTextColourId, theme::panel);
+    setColour (juce::TooltipWindow::backgroundColourId, theme::panel);
+    setColour (juce::TooltipWindow::textColourId, theme::ink);
+    setColour (juce::TooltipWindow::outlineColourId, theme::ink);
 }
 
 void GranularDrumsLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&, bool highlighted, bool down)
@@ -237,4 +245,115 @@ juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider
 juce::Font GranularDrumsLookAndFeel::getLabelFont (juce::Label& label)
 {
     return dynamic_cast<juce::Slider*> (label.getParentComponent()) != nullptr ? theme::font (13.0f, theme::Weight::demi) : label.getFont();
+}
+
+// ---- Menus and tooltips ----
+
+void GranularDrumsLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+{
+    g.fillAll (theme::panel);
+    g.setColour (theme::ink);
+    g.drawRect (0, 0, width, height, (int) theme::outline);
+}
+
+juce::Font GranularDrumsLookAndFeel::getPopupMenuFont() { return theme::font (16.0f, theme::Weight::demi); }
+
+void GranularDrumsLookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int, int& idealWidth, int& idealHeight)
+{
+    if (isSeparator)
+    {
+        idealWidth = 50;
+        idealHeight = 11;
+        return;
+    }
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText (getPopupMenuFont(), text, 0.0f, 0.0f);
+    idealWidth = juce::roundToInt (glyphs.getBoundingBox (0, -1, true).getWidth()) + 64;
+    idealHeight = 28;
+}
+
+void GranularDrumsLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                                                  bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                                                  const juce::String& shortcutKeyText, const juce::Drawable*, const juce::Colour*)
+{
+    if (isSeparator)
+    {
+        g.setColour (theme::ink.withAlpha (0.2f));
+        g.fillRect (area.reduced (10, 0).withSizeKeepingCentre (area.getWidth() - 20, 2));
+        return;
+    }
+
+    auto box = area.reduced (4, 1).toFloat();
+    const bool lit = isHighlighted && isActive;
+    if (lit)
+    {
+        g.setColour (theme::ink);
+        g.fillRoundedRectangle (box, 6.0f);
+    }
+    const auto colour = ! isActive ? theme::mute.withAlpha (0.7f) : lit ? theme::panel : theme::ink;
+    g.setColour (colour);
+
+    auto inside = box.reduced (10.0f, 0.0f);
+    auto tick = inside.removeFromLeft (16.0f);
+    if (isTicked)
+    {
+        // A small check mark, drawn so it is the same everywhere
+        const auto c = tick.getCentre();
+        juce::Path p;
+        p.startNewSubPath (c.x - 5.0f, c.y);
+        p.lineTo (c.x - 1.5f, c.y + 4.0f);
+        p.lineTo (c.x + 5.0f, c.y - 4.5f);
+        g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    inside.removeFromLeft (6.0f);
+
+    if (hasSubMenu)
+    {
+        const auto arrow = inside.removeFromRight (12.0f);
+        const auto c = arrow.getCentre();
+        juce::Path p;
+        p.startNewSubPath (c.x - 2.5f, c.y - 5.0f);
+        p.lineTo (c.x + 2.5f, c.y);
+        p.lineTo (c.x - 2.5f, c.y + 5.0f);
+        g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    g.setFont (getPopupMenuFont());
+    if (shortcutKeyText.isNotEmpty())
+    {
+        g.setColour (lit ? theme::panel.withAlpha (0.7f) : theme::mute);
+        g.drawText (shortcutKeyText, inside, juce::Justification::centredRight, false);
+        g.setColour (colour);
+    }
+    g.drawFittedText (text, inside.toNearestInt(), juce::Justification::centredLeft, 1);
+}
+
+void GranularDrumsLookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName)
+{
+    g.setColour (theme::mute);
+    g.setFont (theme::font (12.0f, theme::Weight::demi));
+    g.drawText (sectionName.toUpperCase(), area.withTrimmedLeft (14).withTrimmedTop (6), juce::Justification::centredLeft, false);
+}
+
+juce::Rectangle<int> GranularDrumsLookAndFeel::getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos, juce::Rectangle<int> parentArea)
+{
+    juce::AttributedString text;
+    text.append (tipText, theme::font (14.0f, theme::Weight::demi));
+    juce::TextLayout layout;
+    layout.createLayoutWithBalancedLineLengths (text, 320.0f);
+    const int w = (int) layout.getWidth() + 22, h = (int) layout.getHeight() + 14;
+    return juce::Rectangle<int> (screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 12) : screenPos.x + 24,
+                                 screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6) : screenPos.y + 6, w, h)
+        .constrainedWithin (parentArea);
+}
+
+void GranularDrumsLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& tipText, int width, int height)
+{
+    const auto area = juce::Rectangle<int> (width, height).toFloat();
+    theme::drawBox (g, area, theme::panel, 6.0f);
+    juce::AttributedString text;
+    text.append (tipText, theme::font (14.0f, theme::Weight::demi), theme::ink);
+    juce::TextLayout layout;
+    layout.createLayoutWithBalancedLineLengths (text, 320.0f);
+    layout.draw (g, area.reduced (11.0f, 7.0f));
 }

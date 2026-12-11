@@ -21,7 +21,7 @@ public:
 
     void runTest() override
     {
-        const auto kits = GranularDrumsProcessor::getKits();
+        const auto kits = kitsAfterInit();
 
         beginTest ("The factory sounds are files, found in the repository in a dev build");
         {
@@ -290,7 +290,7 @@ public:
     {
         beginTest ("Rendering all 16 pads is quick enough to follow a knob");
         gdtest::Rig rig (48000.0, 512);
-        expect (rig.proc.loadKit (GranularDrumsProcessor::getKits()[0]).isEmpty());
+        expect (rig.proc.loadKit (kitsAfterInit()[0]).isEmpty());
         const auto start = juce::Time::getMillisecondCounterHiRes();
         for (int pad = 0; pad < numPads; ++pad)
             rig.proc.renderPad (pad);

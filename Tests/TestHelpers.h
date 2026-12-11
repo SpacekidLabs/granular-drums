@@ -6,6 +6,14 @@
 
 namespace gdtest
 {
+// The kits after Init: the factory kits first, then yours
+inline std::vector<GranularDrumsProcessor::Kit> kitsAfterInit()
+{
+    auto kits = GranularDrumsProcessor::getKits();
+    kits.erase (kits.begin());
+    return kits;
+}
+
 using Buffer = juce::AudioBuffer<float>;
 
 // Lets JUCE deliver what was posted to the message thread

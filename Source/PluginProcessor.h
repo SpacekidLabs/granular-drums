@@ -59,8 +59,10 @@ public:
     {
         juce::String name;
         juce::File file;       // a user kit
-        int factoryIndex = -1; // a factory kit
-        juce::String source() const { return factoryIndex >= 0 ? "factory:" + name : file.getFullPathName(); }
+        int factoryIndex = -1; // a factory kit, or init
+        static constexpr int init = -2; // Init: empty, always first
+        bool isInit() const { return factoryIndex == init; }
+        juce::String source() const { return isInit() ? juce::String ("init") : factoryIndex >= 0 ? "factory:" + name : file.getFullPathName(); }
     };
     static std::vector<Kit> getKits();
     static int getNumFactoryKits();

@@ -14,7 +14,7 @@ public:
 
     void runTest() override
     {
-        const auto kits = GranularDrumsProcessor::getKits();
+        const auto kits = kitsAfterInit();
         const auto sounds = GranularDrumsProcessor::getFactorySounds();
         const juce::StringArray names { "Boom Bap", "Four on the Floor", "Trap Glass", "Junkyard", "Found Objects", "Perc Ritual", "Tape Haze", "Noise Forge" };
 
@@ -24,6 +24,38 @@ public:
         {
             expectEquals (kits[(size_t) i].name, names[i]);
             expectEquals (kits[(size_t) i].factoryIndex, i);
+        }
+
+        beginTest ("Init is first: no sound, every control at its default, no steps; Undo brings the pattern back");
+        {
+            const auto all = GranularDrumsProcessor::getKits();
+            expect (all.front().isInit() && all.front().name == "Init");
+            Rig rig (48000.0, 512);
+            expect (rig.proc.loadKit (kits[2], true).isEmpty());
+            pumpMessages (3000);
+            expect (rig.proc.getSample() != nullptr);
+            rig.proc.setOwnClock (true);
+            expect (rig.proc.loadKit (all.front()).isEmpty());
+            pumpMessages (500);
+            expect (rig.proc.getSample() == nullptr, "no sound");
+            expectEquals (rig.proc.getKitName(), juce::String ("Init"));
+            expect (rig.proc.isOwnClock(), "the clock choice stays");
+            int steps = 0;
+            for (int pad = 0; pad < numPads; ++pad)
+                for (int step = 0; step < numSteps; ++step)
+                    steps += rig.proc.getSequencerStep (pad, step).on ? 1 : 0;
+            expectEquals (steps, 0);
+            GranularDrumsProcessor fresh;
+            for (auto* param : rig.proc.getParameters())
+                if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (param))
+                    if (auto* f = fresh.getParameters()[param->getParameterIndex()])
+                        expectWithinAbsoluteError (p->getValue(), f->getValue(), 1.0e-6f, p->getName (40) + " is at its default");
+            rig.proc.undo();
+            int back = 0;
+            for (int pad = 0; pad < numPads; ++pad)
+                for (int step = 0; step < numSteps; ++step)
+                    back += rig.proc.getSequencerStep (pad, step).on ? 1 : 0;
+            expect (back > 0, "Undo brings the pattern back");
         }
 
         beginTest ("Each loads, plays its pattern within bounds, and has its kicks darker than its hats");

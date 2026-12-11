@@ -215,6 +215,8 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     content.addChildComponent (updateBanner); // shows itself when a newer version is out
 
     sendLookAndFeelChange(); // the sliders made their text boxes before they had a parent
+    addChildComponent (tooltips); // last, so tips show above everything
+    tooltips.setLookAndFeel (&lookAndFeel);
     layout();
     updateSound();
     selectPad (0);
@@ -233,6 +235,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
 GranularDrumsEditor::~GranularDrumsEditor()
 {
     stopTimer();
+    tooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
 
@@ -453,11 +456,12 @@ void GranularDrumsEditor::showKitMenu()
     constexpr int openId = 100000, folderId = 100001, withPatternId = 50000;
 
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Factory kits");
     bool anyOfYours = false;
     for (size_t i = 0; i < kits.size(); ++i)
     {
-        if (kits[i].factoryIndex < 0 && ! anyOfYours)
+        if (kits[i].factoryIndex == 0)
+            menu.addSectionHeader ("Factory kits");
+        if (kits[i].factoryIndex == -1 && ! anyOfYours)
         {
             menu.addSectionHeader ("Your kits");
             anyOfYours = true;
@@ -472,7 +476,8 @@ void GranularDrumsEditor::showKitMenu()
     menu.addSeparator();
     juce::PopupMenu withPattern;
     for (size_t i = 0; i < kits.size(); ++i)
-        withPattern.addItem (withPatternId + (int) i, kits[i].name);
+        if (! kits[i].isInit())
+            withPattern.addItem (withPatternId + (int) i, kits[i].name);
     menu.addSubMenu ("Load with its pattern", withPattern);
     menu.addItem (openId, "Open a kit file...");
     menu.addItem (folderId, "Show your kits folder");

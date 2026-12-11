@@ -19,7 +19,7 @@ public:
 
     void runTest() override
     {
-        const auto kits = GranularDrumsProcessor::getKits();
+        const auto kits = kitsAfterInit();
 
         beginTest ("Every change the host can't see is told to it, and opening a session isn't one");
         {

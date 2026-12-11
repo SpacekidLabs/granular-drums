@@ -245,7 +245,7 @@ int makeFactoryKits (const juce::File& folder)
 int renderFactoryKits (const juce::File& folder)
 {
     folder.createDirectory();
-    const auto kits = GranularDrumsProcessor::getKits();
+    const auto kits = kitsAfterInit();
     Buffer all (2, 0);
     for (const auto& kit : kits)
     {

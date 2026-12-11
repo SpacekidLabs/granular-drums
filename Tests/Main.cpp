@@ -92,6 +92,49 @@ int main (int argc, char* argv[])
                 button->triggerClick();
             gdtest::pumpMessages (500);
         }
+        if (args.containsOption ("--menu"))
+        {
+            // The kit menu and a tooltip, drawn by the editor's look as the menu window draws them
+            auto& lf = editor->getLookAndFeel();
+            struct Row { const char* text; int kind; bool ticked = false; bool active = true; }; // 0 item, 1 header, 2 separator, 3 sub-menu
+            const Row rows[] = { { "Init", 0 }, { "Factory kits", 1 }, { "Boom Bap", 0 }, { "Four on the Floor", 0 }, { "Trap Glass", 0 },
+                                 { "Junkyard", 0, true }, { "Found Objects", 0 }, { "Perc Ritual", 0 }, { "Tape Haze", 0 }, { "Noise Forge", 0 },
+                                 { "Your kits", 1 }, { "Save kit puts yours here", 0, false, false }, { "", 2 }, { "Load with its pattern", 3 },
+                                 { "Open a kit file...", 0 }, { "Show your kits folder", 0 } };
+            const int w = 240, border = lf.getPopupMenuBorderSize();
+            int h = 2 * border;
+            for (auto& r : rows)
+                h += r.kind == 2 ? 11 : r.kind == 1 ? 30 : 28;
+            juce::Image menuImage (juce::Image::ARGB, (w + 340) * 2, (h + 20) * 2, true);
+            juce::Graphics g (menuImage);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            g.fillAll (juce::Colour (0xffe3e9ef));
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                g.setOrigin (10, 10);
+                lf.drawPopupMenuBackground (g, w, h);
+                int y = border;
+                for (auto& r : rows)
+                {
+                    const int rh = r.kind == 2 ? 11 : r.kind == 1 ? 30 : 28;
+                    const juce::Rectangle<int> area (border, y, w - 2 * border, rh);
+                    if (r.kind == 1)
+                        lf.drawPopupMenuSectionHeader (g, area, r.text);
+                    else
+                        lf.drawPopupMenuItem (g, area, r.kind == 2, r.active, juce::String (r.text) == "Four on the Floor", r.ticked, r.kind == 3,
+                                              r.text, {}, nullptr, nullptr);
+                    y += rh;
+                }
+            }
+            juce::TooltipWindow tip;
+            const auto tipBounds = lf.getTooltipBounds ("A random pattern for this pad only", { 0, 0 }, { 0, 0, 1000, 1000 });
+            g.setOrigin (w + 40, 30);
+            lf.drawTooltip (g, "A random pattern for this pad only", tipBounds.getWidth(), tipBounds.getHeight());
+            const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--menu"));
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (menuImage, out);
+        }
         const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot"));
         file.deleteFile();

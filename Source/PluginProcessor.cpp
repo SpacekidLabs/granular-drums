@@ -879,6 +879,23 @@ juce::String GranularDrumsProcessor::loadKit (const juce::File& file, bool withP
 
 juce::String GranularDrumsProcessor::loadKit (const Kit& kit, bool withPattern)
 {
+    if (kit.isInit())
+    {
+        // Everything as a new instance has it: no sound, every control at its default,
+        // no steps. Only the window size and your clock choice stay
+        auto state = std::make_unique<GranularDrumsProcessor>()->_createState();
+        for (auto* property : { "winWidth", "winHeight" })
+            if (apvts.state.hasProperty (property))
+                state.setProperty (property, apvts.state.getProperty (property), nullptr);
+        state.setProperty (kitNameProperty, kit.name, nullptr);
+        state.setProperty (kitSourceProperty, kit.source(), nullptr);
+        _rememberPattern();
+        state.getChildWithName ("SEQUENCER").setProperty ("ownClock", ownClock.load(), nullptr);
+        state.getChildWithName ("SEQUENCER").setProperty ("playState", sequencerPlaying ? "1" : "0", nullptr);
+        _applyState (state);
+        return {};
+    }
+
     juce::MemoryBlock contents;
     if (kit.factoryIndex >= 0)
     {
@@ -910,6 +927,7 @@ juce::File GranularDrumsProcessor::getUserKitFolder()
 std::vector<GranularDrumsProcessor::Kit> GranularDrumsProcessor::getKits()
 {
     std::vector<Kit> kits;
+    kits.push_back ({ "Init", {}, Kit::init }); // empty, always at the top
     const auto resources = factoryKitResources();
     for (size_t i = 0; i < resources.size(); ++i)
         kits.push_back ({ kitNameFromFileName (juce::String::fromUTF8 (FactoryKits::originalFilenames[resources[i]])), {}, (int) i });

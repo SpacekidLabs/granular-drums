@@ -552,7 +552,9 @@ void SequencerGridComponent::showRowMenu (int pad)
     menu.addSeparator();
     menu.addItem ("Mute", true, processor.isPadMuted (pad), [this, pad] { processor.setPadMuted (pad, ! processor.isPadMuted (pad)); repaint(); });
     menu.addItem ("Solo", true, processor.isPadSoloed (pad), [this, pad] { processor.setPadSoloed (pad, ! processor.isPadSoloed (pad)); repaint(); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition() }));
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                            .withTargetScreenArea ({ juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition() }));
 }
 
 void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
