@@ -19,14 +19,10 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p) : processor (p
         slider->setAccent (theme::ink);
         addAndMakeVisible (slider);
     }
-    mackity.setClickingTogglesState (true);
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.getAPVTS(), "distortionEnable", mackity);
-    addAndMakeVisible (mackity);
-
     level.setTitle ("Level");
     level.setSliderStyle (juce::Slider::LinearVertical);
     level.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-    level.onValueChange = [this] { repaint (levelText); };
+    level.onValueChange = [this] { repaint (levelValue); };
     levelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.getAPVTS(), "distortionOutput", level);
     addAndMakeVisible (level);
 }
@@ -46,13 +42,13 @@ void GranularDrumsEditor::Globals::updateMeter()
         repaint (meterArea);
 }
 
-// Kit row 5 "Out block" (2026-12-11): Kit | Sweep in one box, then Out: Mackity,
-// Drive, and Level as a fader beside the output meter
+// Kit row 5 "Out block" (2026-12-11): Kit | Sweep in one box, then Out: Drive
+// (Mackity, always on), and Level as a fader beside the output meter
 void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, mainBox);
     theme::drawPanel (g, outBox);
-    for (const auto& [area, title] : { std::pair { kitTitle, juce::String ("Kit") }, { sweepTitle, "Sweep" }, { mackityTitle, "Out" } })
+    for (const auto& [area, title] : { std::pair { kitTitle, juce::String ("Kit") }, { sweepTitle, "Sweep" }, { outTitle, "Out" } })
     {
         g.setColour (theme::ink);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
@@ -78,25 +74,24 @@ void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
             g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * share), 3.0f);
         }
     }
+    // Named and valued like the knobs beside it
     g.setColour (theme::ink);
     g.setFont (theme::font (12.0f));
-    const auto text = juce::String (juce::roundToInt (level.getValue() * 100.0)) + "%";
-    juce::AttributedString line;
-    line.append ("Level ", theme::font (12.0f), theme::ink);
-    line.append (text, theme::font (12.0f, theme::Weight::bold), theme::ink);
-    line.setJustification (juce::Justification::centred);
-    line.draw (g, levelText.toFloat());
+    g.drawText ("Level", levelName, juce::Justification::centred, false);
+    g.setFont (theme::font (13.0f, theme::Weight::demi));
+    g.drawText (juce::String (juce::roundToInt (level.getValue() * 100.0)) + "%", levelValue, juce::Justification::centred, false);
 }
 
+// Every knob in the row gets the same column, Drive included; Level is one more
+// column with its name and value on the knobs' lines
 void GranularDrumsEditor::Globals::resized()
 {
-    constexpr int outW = 242, boxGap = 10;
-    outBox = getLocalBounds().removeFromRight (outW);
-    mainBox = getLocalBounds().withTrimmedRight (outW + boxGap);
+    constexpr int pad = 14, boxGap = 10, divide = 32, levelW = 72;
+    const int knobW = (getWidth() - 4 * pad - boxGap - divide - levelW) / 7;
+    mainBox = getLocalBounds().withWidth (2 * pad + 6 * knobW + divide);
+    outBox = getLocalBounds().withLeft (mainBox.getRight() + boxGap);
 
-    auto area = mainBox.reduced (14, 6);
-    constexpr int divide = 32;
-    const int knobW = (area.getWidth() - divide) / 6;
+    auto area = mainBox.reduced (pad, 6);
     auto section = [&] (int width, juce::Rectangle<int>& title)
     {
         auto s = area.removeFromLeft (width);
@@ -112,16 +107,18 @@ void GranularDrumsEditor::Globals::resized()
     for (int i = 4; i < 6; ++i)
         sliders[i]->setBounds (sweep.removeFromLeft (knobW));
 
-    auto out = outBox.reduced (14, 6);
-    mackityTitle = out.removeFromTop (18);
-    mackity.setBounds (out.removeFromLeft (76).withSizeKeepingCentre (72, 28).translated (0, -10));
-    sliders[6]->setBounds (out.removeFromLeft (80));
-    out.removeFromLeft (6);
-    levelText = out.removeFromBottom (18);
-    out.removeFromBottom (4);
-    meterArea = out.removeFromLeft (20);
-    out.removeFromLeft (6);
-    level.setBounds (out.removeFromLeft (26));
+    auto out = outBox.reduced (pad, 6);
+    outTitle = out.removeFromTop (18);
+    sliders[6]->setBounds (out.removeFromLeft (knobW));
+    auto column = out.withSizeKeepingCentre (levelW, out.getHeight());
+    levelValue = column.removeFromBottom (16);
+    column.removeFromBottom (2);
+    levelName = column.removeFromBottom (16);
+    auto face = column.reduced (0, 4);
+    face = face.withSizeKeepingCentre (52, face.getHeight());
+    meterArea = face.removeFromLeft (20);
+    face.removeFromLeft (6);
+    level.setBounds (face.removeFromLeft (26));
 }
 
 GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)

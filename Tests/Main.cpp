@@ -40,7 +40,7 @@ int main (int argc, char* argv[])
         rig.set ("modSrc1", 1.0f);
         rig.set ("modDst1", 4.0f);
         rig.set ("modDepth1", 0.5f);
-        rig.set ("distortionEnable", 1.0f);
+        rig.proc.setMasterBypassForTests (false);
         rig.set ("distortionDrive", 0.35f);
         rig.set ("distortionOutput", 0.6f);
         rig.set ("selectionEnd", 0.9f);

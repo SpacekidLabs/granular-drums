@@ -175,6 +175,7 @@ public:
     juce::Array<juce::File> exportWavs (const juce::File& folder) const;
 
     void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
+    void setMasterBypassForTests (bool bypass) { masterBypassForTests = bypass; } // Mackity off, for exact comparisons
 
 private:
     void handleAsyncUpdate() override;
@@ -255,7 +256,7 @@ private:
     KitSettingsReader kitSettings;
     MackityProcessor mackityProcessor;
     std::array<std::atomic<float>, 2> outputPeaks {};
-    std::atomic<float>* distortionEnable;
+    std::atomic<bool> masterBypassForTests { false };
     std::atomic<float>* distortionDrive;
     std::atomic<float>* distortionOutput;
     

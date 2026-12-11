@@ -163,7 +163,7 @@ struct Rig
         proc.setRandomSeed (1);
         proc.setPlayConfigDetails (0, 2, sr, block);
         proc.prepareToPlay (sr, block);
-        set ("distortionEnable", 0.0f);
+        proc.setMasterBypassForTests (true);
     }
 
     void set (const juce::String& id, float value)

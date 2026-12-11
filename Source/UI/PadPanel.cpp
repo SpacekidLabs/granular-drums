@@ -65,6 +65,8 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     // This pad's steps only (#45)
     randomRowButton.setTooltip ("A random pattern for this pad only");
     randomRowButton.onClick = [this] { processor.randomizeRow (pad); };
+    randomRowButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    clearRowButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     addAndMakeVisible (randomRowButton);
     clearRowButton.setTooltip ("Clear this pad's steps");
     clearRowButton.onClick = [this] { processor.clearRow (pad); };
@@ -74,7 +76,8 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
 
     chokeLabel.setText ("Choke", juce::dontSendNotification);
     chokeLabel.setBorderSize ({});
-    chokeLabel.setFont (theme::font (13.0f));
+    chokeLabel.setFont (theme::font (12.0f));
+    chokeLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (chokeLabel);
     for (int i = 0; i <= numChokeGroups; ++i)
     {
@@ -270,14 +273,18 @@ void PadPanel::resized()
     auto area = getLocalBounds().reduced (12, 10);
     auto head = area.removeFromTop (28);
     nameBox = head.removeFromLeft (110);
-    randomButton.setBounds (head.removeFromRight (100));
+
+    // Tidy (2026-12-11): this pad's steps (Random pattern | Clear, joined), then
+    // Mono, then Random sound, the same gap between each
+    constexpr int headGap = 10;
+    randomButton.setBounds (head.removeFromRight (104));
     clearLocksButton.setBounds (randomButton.getBounds());
-    head.removeFromRight (8);
-    monoButton.setBounds (head.removeFromRight (56));
-    head.removeFromRight (16);
-    clearRowButton.setBounds (head.removeFromRight (52));
-    head.removeFromRight (4);
-    randomRowButton.setBounds (head.removeFromRight (116));
+    head.removeFromRight (headGap);
+    monoButton.setBounds (head.removeFromRight (58));
+    head.removeFromRight (headGap);
+    clearRowButton.setBounds (head.removeFromRight (56));
+    head.setRight (head.getRight() + 2);
+    randomRowButton.setBounds (head.removeFromRight (118));
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
     // Mockup 2 "Knobs" (2026-12-11): a row of knobs under each graph, the pad's
@@ -286,14 +293,6 @@ void PadPanel::resized()
     auto foot = area.removeFromBottom (knobRow);
     dividerY = foot.getY() - 8;
     area.removeFromBottom (12);
-    const int outputW = 76;
-    for (auto* s : outputs)
-        s->setBounds (foot.removeFromLeft (outputW));
-    foot.removeFromLeft (24);
-    auto chokeRow = foot.withSizeKeepingCentre (foot.getWidth(), 28).translated (0, -8);
-    chokeLabel.setBounds (chokeRow.removeFromLeft (52));
-    for (auto* b : chokeButtons)
-        b->setBounds (chokeRow.removeFromLeft (b == chokeButtons.getFirst() ? 44 : 34).reduced (2));
 
     area.removeFromTop (6);
     const int columnW = (area.getWidth() - 36) / 3;
@@ -308,6 +307,28 @@ void PadPanel::resized()
         const int knobW = knobs.getWidth() / group->sliders.size();
         for (auto* s : group->sliders)
             s->setBounds (knobs.removeFromLeft (knobW));
+    }
+
+    // Each output knob stands under a knob above it: Pitch, Level, Body under the
+    // envelope's, Pan under Cutoff
+    const auto& envelope = groups[0]->sliders;
+    for (int i = 0; i < 3; ++i)
+        outputs[i]->setBounds (foot.withX (envelope[i]->getX()).withWidth (envelope[i]->getWidth()));
+    outputs[3]->setBounds (foot.withX (groups[1]->sliders[0]->getX()).withWidth (groups[1]->sliders[0]->getWidth()));
+
+    // Choke: one joined control where a knob would be, its name on the knobs' name line
+    const int chokeX = outputs[3]->getRight() + 18;
+    const int segment = 34, firstSegment = 42;
+    const int chokeW = firstSegment + (chokeButtons.size() - 1) * (segment - 2);
+    auto row = juce::Rectangle<int> (chokeX, foot.getY(), chokeW, 28).withCentre ({ chokeX + chokeW / 2, foot.getY() + (foot.getHeight() - 34) / 2 });
+    chokeLabel.setBounds (row.getX(), foot.getBottom() - 34, chokeW, 16);
+    for (int i = 0; i < chokeButtons.size(); ++i)
+    {
+        auto* b = chokeButtons[i];
+        const int w = i == 0 ? firstSegment : segment;
+        b->setBounds (row.removeFromLeft (w));
+        row.setX (row.getX() - 2);
+        b->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i + 1 < chokeButtons.size() ? juce::Button::ConnectedOnRight : 0));
     }
 }
 

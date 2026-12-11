@@ -17,12 +17,15 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     addAndMakeVisible (allPadsButton);
 
     randomizeButton.onClick = [this] { processor.randomizePattern(); };
+    randomizeButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    clearButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     addAndMakeVisible (randomizeButton);
     clearButton.onClick = [this] { processor.clearPattern(); };
     addAndMakeVisible (clearButton);
 
     densityLabel.setText ("Density", juce::dontSendNotification);
     densityLabel.setBorderSize ({});
+    densityLabel.setJustificationType (juce::Justification::centredRight);
     densityLabel.setFont (theme::font (13.0f));
     addAndMakeVisible (densityLabel);
     densitySlider.setTitle ("Pattern density");
@@ -259,15 +262,21 @@ void SequencerGridComponent::resized()
     bar.removeFromLeft (20);
     allPadsButton.setBounds (bar.removeFromLeft (72));
 
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &dragWavsButton, 54, 4 }, { &dragMidiButton, 50, 6 }, { &dragLabel, 60, 12 },
-                                        { nullptr, 2, 12 }, { &clearButton, 56, 10 }, { &densitySlider, 90, 8 }, { &densityLabel, 48, 8 }, { &randomizeButton, 116, 0 } })
+    // Tidy (2026-12-11), from the right: drag out, a divider, then Random pattern | Clear
+    // joined (as in the pad panel) with the Density that random uses before them.
+    // A space of -2 joins two segments
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &dragWavsButton, 54, 6 }, { &dragMidiButton, 50, 8 }, { &dragLabel, 56, 16 },
+                                        { nullptr, 2, 16 }, { &clearButton, 56, -2 }, { &randomizeButton, 118, 12 }, { &densitySlider, 96, 4 }, { &densityLabel, 50, 0 } })
     {
         auto r = bar.removeFromRight (w);
         if (component != nullptr)
             component->setBounds (r);
         else
             dragDivider = r.getX();
-        bar.removeFromRight (space);
+        if (space < 0)
+            bar.setRight (bar.getRight() - space);
+        else
+            bar.removeFromRight (space);
     }
 }
 

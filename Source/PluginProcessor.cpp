@@ -185,7 +185,6 @@ GranularDrumsProcessor::GranularDrumsProcessor()
 #endif
     apvts (*this, nullptr, "Parameters", createParameterLayout()),
     kitSettings (apvts),
-    distortionEnable (apvts.getRawParameterValue ("distortionEnable")),
     distortionDrive (apvts.getRawParameterValue ("distortionDrive")),
     distortionOutput (apvts.getRawParameterValue ("distortionOutput"))
 {
@@ -540,7 +539,8 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     padEngine.process (buffer, blockEvents, kitSettings.read());
 
-    mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), distortionEnable->load() > 0.5f);
+    // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
+    mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
 
     // For the Out meter: the loudest sample since the editor last looked
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -1280,12 +1280,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         "Direct to Grains",
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
         0.5f
-    ));
-
-    params.push_back (std::make_unique<juce::AudioParameterBool> (
-        juce::ParameterID ("distortionEnable", 1),
-        "Master Distortion Enable",
-        true
     ));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (

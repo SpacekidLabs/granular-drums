@@ -31,6 +31,7 @@ public:
         {
             const auto& kit = kits[(size_t) i];
             Rig rig (48000.0, 512);
+            rig.proc.setMasterBypassForTests (false); // as the plug-in plays: Mackity is always on
             rig.proc.getAPVTS().state.setProperty ("winWidth", 1300, nullptr);
             const auto start = juce::Time::getMillisecondCounterHiRes();
             expectEquals (rig.proc.loadKit (kit, true), juce::String(), kit.name);

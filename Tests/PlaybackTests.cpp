@@ -253,7 +253,7 @@ public:
             Rig first;
             expect (first.load (hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0));
             first.set ("variation", 0.8f);
-            first.set ("distortionEnable", 1.0f);
+            first.proc.setMasterBypassForTests (false); // Mackity is always on in the plug-in
             for (int p = 0; p < 16; ++p)
                 for (int s = 0; s < 16; ++s)
                     first.proc.setSequencerStep (p, s, { (p * 7 + s * 3) % 5 == 0 });
@@ -265,6 +265,7 @@ public:
             for (int k = 0; k < 2; ++k)
             {
                 Rig rig;
+                rig.proc.setMasterBypassForTests (false);
                 rig.proc.setStateInformation (state.getData(), (int) state.getSize());
                 rig.proc.prepareToPlay (48000.0, 512);
                 renders.push_back (rig.render (144000));
@@ -274,6 +275,7 @@ public:
 
             // And again from the same instance, as a host bounces twice
             Rig rig;
+            rig.proc.setMasterBypassForTests (false);
             rig.proc.setStateInformation (state.getData(), (int) state.getSize());
             for (int k = 0; k < 2; ++k)
             {

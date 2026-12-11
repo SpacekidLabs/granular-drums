@@ -38,11 +38,9 @@ private:
 
         GranularDrumsProcessor& processor;
         juce::OwnedArray<ValueSlider> sliders; // the last one is Mackity's Drive
-        juce::TextButton mackity { "Mackity" };
         juce::Slider level;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> levelAttachment;
-        juce::Rectangle<int> mainBox, outBox, kitTitle, sweepTitle, mackityTitle, meterArea, levelText;
+        juce::Rectangle<int> mainBox, outBox, kitTitle, sweepTitle, outTitle, meterArea, levelName, levelValue;
         int divider = 0;
         std::array<float, 2> meter { -60.0f, -60.0f }; // dB
     };
