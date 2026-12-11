@@ -35,7 +35,9 @@ private:
         void resized() override;
 
         juce::OwnedArray<ValueSlider> sliders; // the last two are the master's
-        juce::TextButton mackity { "Mackity" };
+        juce::TextButton mackity { "On" };
+        juce::Rectangle<int> kitTitle, sweepTitle, mackityTitle;
+        std::array<int, 2> dividers {};
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
     };
 

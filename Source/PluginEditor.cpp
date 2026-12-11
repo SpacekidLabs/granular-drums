@@ -13,8 +13,9 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p)
                            Setting { "directToGrains", "Direct / grains", "%" }, Setting { "globalFilterSweepTime", "Sweep time", " s" },
                            Setting { "globalPitchSweepDepth", "Sweep depth", " st" }, Setting { "distortionDrive", "Drive", "%" }, Setting { "distortionOutput", "Level", "%" } })
     {
-        auto* slider = sliders.add (new ValueSlider (p, s.id, s.name, s.unit, ValueSlider::Style::stacked));
+        auto* slider = sliders.add (new ValueSlider (p, s.id, s.name, s.unit, ValueSlider::Style::knob));
         slider->showParameter();
+        slider->setAccent (theme::ink);
         addAndMakeVisible (slider);
     }
     mackity.setClickingTogglesState (true);
@@ -22,31 +23,51 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p)
     addAndMakeVisible (mackity);
 }
 
+// Kit row 1 "Grouped knobs" (2026-12-11): Kit | Sweep | Mackity, each titled
 void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, getLocalBounds());
+    for (const auto& [area, title] : { std::pair { kitTitle, juce::String ("Kit") }, { sweepTitle, "Sweep" }, { mackityTitle, "Mackity" } })
+    {
+        g.setColour (theme::ink);
+        g.setFont (theme::font (13.0f, theme::Weight::bold));
+        g.drawText (title, area, juce::Justification::centredLeft, false);
+    }
+    g.setColour (theme::mute);
+    g.setFont (theme::font (11.0f, theme::Weight::demi));
+    g.drawText ("ALL PADS", kitTitle.withTrimmedLeft (28), juce::Justification::centredLeft, false);
     g.setColour (theme::ink);
-    g.fillRect (mackity.getX() - 13, 10, 2, getHeight() - 20);
+    for (const int x : dividers)
+        g.fillRect (x, 12, 2, getHeight() - 24);
 }
 
 void GranularDrumsEditor::Globals::resized()
 {
-    auto area = getLocalBounds().reduced (12, 7);
-    const int gap = 12, buttonW = 72;
-    const float widths[] = { 0.9f, 0.85f, 0.95f, 1.25f, 1.15f, 1.3f, 0.8f, 0.8f }; // they add up to 8
-    const auto w = (float) (area.getWidth() - buttonW - 9 * gap) / 8.0f;
-    for (int i = 0; i < sliders.size(); ++i)
+    auto area = getLocalBounds().reduced (14, 6);
+    constexpr int divide = 32, buttonW = 64;
+    const int knobW = (area.getWidth() - 2 * divide - buttonW) / 8;
+    auto section = [&] (int width, juce::Rectangle<int>& title)
     {
-        if (i == 6)
-        {
-            area.removeFromLeft (gap);
-            mackity.setBounds (area.removeFromLeft (buttonW).withSizeKeepingCentre (buttonW, 28));
-            area.removeFromLeft (gap);
-        }
-        sliders[i]->setBounds (area.removeFromLeft ((int) (w * widths[i])));
-        area.removeFromLeft (gap);
-    }
+        auto s = area.removeFromLeft (width);
+        title = s.removeFromTop (18);
+        return s;
+    };
+    auto divider = [&] (int i) { dividers[(size_t) i] = area.getX() + divide / 2 - 1; area.removeFromLeft (divide); };
+
+    auto kit = section (4 * knobW, kitTitle);
+    for (int i = 0; i < 4; ++i)
+        sliders[i]->setBounds (kit.removeFromLeft (knobW));
+    divider (0);
+    auto sweep = section (2 * knobW, sweepTitle);
+    for (int i = 4; i < 6; ++i)
+        sliders[i]->setBounds (sweep.removeFromLeft (knobW));
+    divider (1);
+    auto master = section (area.getWidth(), mackityTitle);
+    mackity.setBounds (master.removeFromLeft (buttonW).withSizeKeepingCentre (buttonW - 8, 28).translated (0, -10));
+    for (int i = 6; i < 8; ++i)
+        sliders[i]->setBounds (master.removeFromLeft (knobW));
 }
+
 
 GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), sequencer (p), lockStrip (p)
@@ -175,9 +196,9 @@ void GranularDrumsEditor::layout()
     }
 
     area.removeFromTop (gap);
-    waveform.setBounds (area.removeFromTop (112));
+    waveform.setBounds (area.removeFromTop (96));
     area.removeFromTop (gap);
-    globals.setBounds (area.removeFromTop (54));
+    globals.setBounds (area.removeFromTop (112));
     area.removeFromTop (gap);
 
     const bool all = sequencer.isShowingAllPads();
