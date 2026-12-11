@@ -29,9 +29,7 @@ public:
 private:
     enum class Edge { none, start, end };
     bool hasSound() const { return sample != nullptr && sample->buffer.getNumSamples() > 0; }
-    juce::Rectangle<float> sliceOf (int pad) const;
     juce::Rectangle<float> flag (int pad) const;
-    std::array<float, numPads> dotCentres() const;
     int flagAt (juce::Point<float>) const;
     Edge edgeAt (juce::Point<float>) const;
     void drawFlag (juce::Graphics&, int pad);
