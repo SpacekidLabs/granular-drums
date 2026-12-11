@@ -190,7 +190,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         updatePadPanel();
     };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmLabel, &bpmSlider,
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmLabel, &bpmSlider,
                                                                         &clockLabel, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
@@ -240,9 +240,10 @@ void GranularDrumsEditor::layout()
     constexpr int gap = 10;
     auto area = content.getLocalBounds().reduced (14);
     auto head = area.removeFromTop (40).withSizeKeepingCentre (area.getWidth(), 28);
-    title.setBounds (head.removeFromLeft (200));
+    title.setBounds (head.removeFromLeft (150));
+    logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
     for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &clockLabel, 92, 10 }, { &bpmSlider, 56, 6 }, { &bpmLabel, 28, 10 }, { &playButton, 60, 16 },
-                                        { &undoButton, 52, 6 }, { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 170, 3 }, { &previousKitButton, 26, 8 },
+                                        { &undoButton, 52, 6 }, { &randomKitButton, 104, 8 }, { &saveKitButton, 72, 8 }, { &nextKitButton, 26, 3 }, { &kitButton, 128, 3 }, { &previousKitButton, 26, 8 },
                                         { &soundsButton, 72, 0 } })
     {
         component->setBounds (head.removeFromRight (w));

@@ -6,6 +6,7 @@
 #include "UI/PadGridComponent.h"
 #include "UI/PadPanel.h"
 #include "UI/SequencerGridComponent.h"
+#include "UI/SpaceKidLabsLogo.h"
 #include "UI/UpdateBanner.h"
 
 // Laid out once at theme::width by theme::height, and scaled to the window
@@ -65,6 +66,7 @@ private:
 
     juce::Component content;
     juce::Label title, clockLabel, bpmLabel;
+    SpaceKidLabsLogo logo;
     juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save kit" }, randomKitButton { "Randomise kit" }, undoButton { "Undo" }, playButton { "Play" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
