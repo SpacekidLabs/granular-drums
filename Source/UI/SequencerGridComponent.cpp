@@ -109,7 +109,7 @@ void SequencerGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample
     auto& p = peaks[(size_t) pad];
     p.columns.clear();
     if (sample != nullptr)
-        p.find (sample->buffer, start, length, 40);
+        p.find (sample->buffer, start, length, 120);
     repaint();
 }
 
@@ -124,6 +124,8 @@ juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, bool solo) c
 {
     auto area = nameBounds (row).reduced (5, 3);
     const int size = juce::jmin (20, area.getHeight());
+    if (! allPads) // the one-pad view: at the top right, over the waveform strip
+        area = area.withTrimmedTop (3).removeFromTop (size).withTrimmedRight (3);
     auto both = area.removeFromRight (2 * size + 3);
     return (solo ? both.removeFromRight (size) : both.removeFromLeft (size)).withSizeKeepingCentre (size, size);
 }
@@ -178,11 +180,27 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         theme::drawBox (g, name.toFloat(), lit ? theme::ink : roleColour (pad), 5.0f, allPads && pad == selectedPad ? 4.0f : 2.0f);
         const auto colour = lit ? theme::panel : theme::ink;
         const auto muteBox = toggleBounds (row, false), soloBox = toggleBounds (row, true);
-        g.setColour (colour.withAlpha (0.7f));
-        peaks[(size_t) pad].draw (g, name.reduced (5, 4).withRight (muteBox.getX() - 4).removeFromRight (40).toFloat());
-        g.setColour (colour);
-        g.setFont (theme::font (13.0f, theme::Weight::bold));
-        g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
+        if (allPads)
+        {
+            g.setColour (colour.withAlpha (0.7f));
+            peaks[(size_t) pad].draw (g, name.reduced (5, 4).withRight (muteBox.getX() - 4).removeFromRight (40).toFloat());
+            g.setColour (colour);
+            g.setFont (theme::font (13.0f, theme::Weight::bold));
+            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
+        }
+        else
+        {
+            // The name and M S on top, the pad's sound in a strip under them
+            g.setColour (colour);
+            g.setFont (theme::font (14.0f, theme::Weight::bold));
+            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (9, 0).withY (muteBox.getY()).withHeight (muteBox.getHeight()),
+                        juce::Justification::centredLeft, false);
+            const auto strip = name.reduced (7, 0).withTop (muteBox.getBottom() + 6).withTrimmedBottom (7).toFloat();
+            g.setColour ((lit ? theme::panel : juce::Colours::white).withAlpha (lit ? 0.15f : 0.45f));
+            g.fillRoundedRectangle (strip, 4.0f);
+            g.setColour (colour.withAlpha (0.85f));
+            peaks[(size_t) pad].draw (g, strip.reduced (4.0f, 3.0f));
+        }
 
         // Mute and solo
         const auto font = theme::font (juce::jmin (12.0f, (float) muteBox.getHeight() * 0.7f), theme::Weight::bold);
@@ -204,7 +222,10 @@ void SequencerGridComponent::paint (juce::Graphics& g)
                 juce::Graphics::ScopedSaveState faded (g);
                 if (! audible)
                     g.beginTransparencyLayer (0.35f);
-                paintStep (g, cell, processor.getSequencerStep (pad, step), roleColour (pad), step, step == now);
+                if (allPads)
+                    paintStep (g, cell, processor.getSequencerStep (pad, step), roleColour (pad), step, step == now);
+                else
+                    paintStepButton (g, cell, processor.getSequencerStep (pad, step), roleColour (pad), step == now);
                 if (! audible)
                     g.endTransparencyLayer();
             }
@@ -251,6 +272,58 @@ void SequencerGridComponent::resized()
             dragDivider = r.getX();
         bar.removeFromRight (space);
     }
+}
+
+float SequencerGridComponent::amountOf (const Step& step, int hit) const
+{
+    if (editMode == EditMode::chance)
+        return (float) step.chanceOf (hit) / 100.0f;
+    if (editMode == EditMode::ratchet)
+        return (float) step.ratchet / (float) maxRatchet;
+    if (editMode == EditMode::locks)
+        return 1.0f;
+    return (float) step.velocityOf (hit) / 127.0f;
+}
+
+void SequencerGridComponent::paintStepButton (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, bool now) const
+{
+    auto bars = cell.withHeight (std::round (cell.getHeight() * 0.55f));
+    const auto button = cell.withTop (bars.getBottom() + 5.0f);
+    g.setColour (theme::well);
+    g.fillRoundedRectangle (bars, 4.0f);
+
+    if (step.on)
+    {
+        const float w = bars.getWidth() / (float) step.ratchet;
+        for (int hit = 0; hit < step.ratchet; ++hit)
+        {
+            auto bar = bars.withX (bars.getX() + w * (float) hit).withWidth (w).reduced (step.ratchet > 1 ? 1.0f : 0.0f, 0.0f);
+            bar = bar.withTop (bar.getBottom() - bar.getHeight() * amountOf (step, hit));
+            theme::drawBox (g, bar, colour, 3.0f, 1.5f);
+        }
+        if (editMode == EditMode::velocity || editMode == EditMode::chance || editMode == EditMode::ratchet)
+        {
+            const auto text = editMode == EditMode::velocity ? juce::String (step.velocityOf (0))
+                            : editMode == EditMode::chance   ? juce::String (step.chanceOf (0)) + "%"
+                                                             : juce::String::fromUTF8 ("\xc3\x97") + juce::String (step.ratchet);
+            g.setColour (theme::ink);
+            g.setFont (theme::font (11.0f, theme::Weight::bold));
+            g.drawText (text, bars.withHeight (14.0f), juce::Justification::centred, false);
+        }
+    }
+
+    theme::drawBox (g, button, step.on ? colour : theme::panel, 7.0f, now ? 4.0f : 2.0f);
+    bool anyChance = false;
+    for (int hit = 0; hit < step.ratchet; ++hit)
+        anyChance = anyChance || step.chanceOf (hit) < 100;
+    g.setColour (theme::ink);
+    if (step.on && anyChance) // a chance: a dot at the top right
+        g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ button.getRight() - 8.0f, button.getY() + 8.0f }));
+    bool locks = false;
+    for (int hit = 0; hit < (step.on ? step.ratchet : 1); ++hit)
+        locks = locks || step.ownLocks (hit).any();
+    if (locks) // locks: a dot at the top left
+        g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ button.getX() + 8.0f, button.getY() + 8.0f }));
 }
 
 void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, int stepIndex, bool now) const
