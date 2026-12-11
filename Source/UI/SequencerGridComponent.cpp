@@ -47,15 +47,14 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         const auto file = processor.exportMidi (folder());
         return file == juce::File() ? juce::StringArray() : juce::StringArray (file.getFullPathName());
     };
+    // The pattern as one seamless WAV loop; each pad's one-shot drags out of the pad itself
     dragWavsButton.makeFiles = [this, folder]
     {
-        juce::StringArray paths;
-        for (const auto& file : processor.exportWavs (folder()))
-            paths.add (file.getFullPathName());
-        return paths;
+        const auto file = processor.exportLoop (folder());
+        return file == juce::File() ? juce::StringArray() : juce::StringArray (file.getFullPathName());
     };
     dragMidiButton.setTooltip ("Drag the pattern out as a MIDI file");
-    dragWavsButton.setTooltip ("Drag each pad's sound out as a WAV");
+    dragWavsButton.setTooltip ("Drag the pattern out as a WAV loop, one bar, as you hear it. Drag a pad for its one-shot");
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
     dragLabel.setText ("DRAG OUT", juce::dontSendNotification);

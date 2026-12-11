@@ -172,7 +172,12 @@ public:
 
     // Written into a folder, for dragging out
     juce::File exportMidi (const juce::File& folder) const;
-    juce::Array<juce::File> exportWavs (const juce::File& folder) const;
+    juce::Array<juce::File> exportWavs (const juce::File& folder) const; // every pad's one-shot
+    juce::File exportOneShot (int pad, const juce::File& folder) const;
+    juce::File exportLoop (const juce::File& folder) const;
+    // The pattern as one seamless loop through the output, one bar long; more passes
+    // before the one kept only for the tests
+    juce::AudioBuffer<float> renderLoop (int extraPasses = 0) const;
 
     void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
     void setMasterBypassForTests (bool bypass) { masterBypassForTests = bypass; } // Mackity off, for exact comparisons

@@ -165,6 +165,68 @@ public:
                 expect (rest < 1.0e-4f, "pad " + juce::String (pad + 1) + " has more tail: " + juce::String (rest));
             }
         }
+
+        beginTest ("The Loop is one bar that loops without a seam, as the plug-in plays the pattern");
+        {
+            const double sr = 48000.0;
+            Rig rig (sr, 512);
+            rig.proc.setMasterBypassForTests (false); // as the plug-in plays: Mackity is always on
+            expect (rig.load (hitLoop (24, 0.4, sr, 0.05, 2), sr));
+            rig.set ("variation", 0.0f); // so the plug-in plays every bar the same, to compare
+            rig.set ("distortionDrive", 0.6f);
+            rig.set ("distortionOutput", 0.7f);
+            rig.set ("decay3", 1.8f); // a tail longer than the bar, to wrap round
+            rig.proc.setSequencerBpm (120.0);
+            for (int pad = 0; pad < 6; ++pad)
+                for (int step = pad % 3; step < numSteps; step += 3 + pad % 2)
+                {
+                    Step s;
+                    s.on = true;
+                    s.velocity = 60 + 10 * pad;
+                    s.ratchet = step == 6 ? 3 : 1;
+                    rig.proc.setSequencerStep (pad, step, s);
+                }
+
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+            const auto loop = rig.proc.renderLoop();
+            logMessage ("loop render took " + juce::String (juce::Time::getMillisecondCounterHiRes() - started, 0) + " ms");
+            const int bar = 96000; // 16 steps at 120 BPM, 48 kHz
+            expectEquals (loop.getNumSamples(), bar);
+            expect (loop.getMagnitude (0, bar) > 0.05f);
+
+            // One more pass sounds the same: played round and round, it has no seam
+            const auto again = rig.proc.renderLoop (1);
+            float seam = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < bar; ++i)
+                    seam = juce::jmax (seam, std::abs (loop.getSample (ch, i) - again.getSample (ch, i)));
+            expect (seam < 1.0e-4f, "next pass differs by " + juce::String (seam));
+
+            // And it is what the plug-in plays, bar after bar, once the tails have come round
+            rig.proc.prepareToPlay (sr, 512);
+            rig.proc.setSequencerPlaying (true);
+            const auto played = rig.render (bar * 8);
+            float worst = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < bar; ++i)
+                    worst = juce::jmax (worst, std::abs (loop.getSample (ch, i) - played.getSample (ch, bar * 7 + i)));
+            expect (worst < 1.0e-3f, "bar 8 differs from the loop by " + juce::String (worst));
+
+            // With Variation, each hit differs from the last, but every pass of the loop is the same
+            rig.set ("variation", 0.9f);
+            const auto varied = rig.proc.renderLoop(), variedAgain = rig.proc.renderLoop (1);
+            float variedSeam = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < bar; ++i)
+                    variedSeam = juce::jmax (variedSeam, std::abs (varied.getSample (ch, i) - variedAgain.getSample (ch, i)));
+            expect (variedSeam < 1.0e-4f, "with Variation the next pass differs by " + juce::String (variedSeam));
+
+            const auto file = rig.proc.exportLoop (tempDir().getChildFile ("loop"));
+            expectEquals (file.getFileName(), juce::String ("Granular Drums loop 120 BPM.wav"));
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (new juce::FileInputStream (file), true));
+            expect (reader != nullptr && reader->usesFloatingPointData && reader->numChannels == 2 && reader->lengthInSamples == bar);
+        }
     }
 };
 

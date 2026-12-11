@@ -1,13 +1,14 @@
 #include "PadGridComponent.h"
 #include "Theme.h"
 
-class PadGridComponent::PadComponent : public juce::Component
+class PadGridComponent::PadComponent : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     PadComponent (PadGridComponent& g, GranularDrumsProcessor& p, int i) : grid (g), processor (p), index (i)
     {
         setTitle ("Pad " + juce::String (index + 1) + " " + roleName (index));
         setRepaintsOnMouseActivity (true);
+        setTooltip ("Drag out for this pad's one-shot as a WAV");
     }
 
     void paint (juce::Graphics& g) override
@@ -42,8 +43,21 @@ public:
 
     void mouseDown (const juce::MouseEvent&) override
     {
+        dragging = false;
         if (grid.onPadClicked)
             grid.onPadClicked (index);
+    }
+
+    // Dragged out, a pad drops its one-shot as a WAV, as it sounds
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging || e.getDistanceFromDragStart() < 6)
+            return;
+        dragging = true;
+        const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Granular Drums export")
+                                .getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), {});
+        if (const auto file = processor.exportOneShot (index, folder); file != juce::File())
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
     }
 
     void setSound (const SampleData::Ptr& sample, int start, int length)
@@ -87,7 +101,7 @@ private:
     const int index;
     WavePeaks peaks;
     std::array<Step, numSteps> row;
-    bool selected = false, playing = false;
+    bool selected = false, playing = false, dragging = false;
 };
 
 PadGridComponent::PadGridComponent (GranularDrumsProcessor& processor)

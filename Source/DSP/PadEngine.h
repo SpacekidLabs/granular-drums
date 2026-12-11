@@ -64,6 +64,7 @@ public:
     void prepare (double sampleRate);
     void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&);
     void allSoundOff();
+    void restartHits() { hitCount.fill (0); } // for a loop whose every pass sounds the same
 
 private:
     void takePendingSounds();

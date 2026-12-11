@@ -1653,44 +1653,149 @@ juce::File GranularDrumsProcessor::exportMidi (const juce::File& folder) const
     return stream.openedOk() && PatternTools::toMidi (getPattern(), bpm).writeTo (stream, 0) ? file : juce::File();
 }
 
+namespace
+{
+// 32-bit float, so nothing clips
+bool writeWav (const juce::File& file, const juce::AudioBuffer<float>& audio, double rate)
+{
+    file.deleteFile();
+    auto stream = std::make_unique<juce::FileOutputStream> (file);
+    if (! stream->openedOk())
+        return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2, 32, {}, 0));
+    if (writer == nullptr)
+        return false;
+    stream.release();
+    return writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+}
+
+void trimSilence (juce::AudioBuffer<float>& audio)
+{
+    int length = audio.getNumSamples();
+    while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
+        --length;
+    audio.setSize (2, length, true);
+}
+}
+
+// One pad's hit through the output as the plug-in plays it: Mackity's Drive and the
+// Level, from silence, as a hit on its own sounds
+juce::File GranularDrumsProcessor::exportOneShot (int pad, const juce::File& folder) const
+{
+    auto audio = renderPad (pad);
+    if (audio.getNumSamples() == 0)
+        return {};
+    const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+
+    // Room for Mackity's filters to ring out, then the silence after is cut again
+    audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * 0.25), true, true);
+    MackityProcessor output;
+    output.prepareToPlay (rate);
+    output.processBlock (audio, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+    trimSilence (audio);
+
+    folder.createDirectory();
+    const auto file = folder.getChildFile (juce::String (pad + 1).paddedLeft ('0', 2) + " " + roleName (pad) + ".wav");
+    return writeWav (file, audio, rate) ? file : juce::File();
+}
+
 juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& folder) const
 {
-    folder.createDirectory();
     juce::Array<juce::File> files;
-    juce::WavAudioFormat wav;
+    for (int pad = 0; pad < numPads; ++pad)
+        if (const auto file = exportOneShot (pad, folder); file != juce::File())
+            files.add (file);
+    return files;
+}
+
+// One bar of the pattern as it sounds, made to loop without a seam: every pass plays the
+// same hits (a step's chance is rolled once, each hit's variation restarts each pass), and
+// the passes run until every tail and Mackity's loudness match have settled. The last pass
+// is kept: its start holds the tails of its own end, as when it loops.
+juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) const
+{
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+    const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
+    const double samplesPerBeat = rate * 60.0 / juce::jlimit (20.0, 999.0, bpm);
+    const int loopLength = juce::roundToInt (numSteps * StepSequencer::beatsPerStep * samplesPerBeat);
+    const auto kit = kitSettings.read();
+    const auto pattern = getPattern();
+
+    std::vector<PadEvent> hits;
+    juce::Random chance (20251130);
+    double tail = 0.0;
     for (int pad = 0; pad < numPads; ++pad)
     {
-        auto audio = renderPad (pad);
-        if (audio.getNumSamples() == 0)
+        const auto& s = kit[(size_t) pad];
+        tail = juce::jmax (tail, 0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02);
+        if (! isPadAudible (pad))
             continue;
-
-        // Through the output as the plug-in plays it: Mackity's Drive and the Level,
-        // from silence, as a hit on its own sounds
-        // Room for Mackity's filters to ring out, then the silence after is cut again
-        audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * 0.25), true, true);
-        MackityProcessor output;
-        output.prepareToPlay (rate);
-        output.processBlock (audio, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
-        int length = audio.getNumSamples();
-        while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
-            --length;
-        audio.setSize (2, length, true);
-
-        // 32-bit float, so nothing clips
-        const auto file = folder.getChildFile (juce::String (pad + 1).paddedLeft ('0', 2) + " " + roleName (pad) + ".wav");
-        file.deleteFile();
-        auto stream = std::make_unique<juce::FileOutputStream> (file);
-        if (! stream->openedOk())
-            continue;
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2, 32, {}, 0));
-        if (writer == nullptr)
-            continue;
-        stream.release();
-        if (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
-            files.add (file);
+        for (int index = 0; index < numSteps; ++index)
+        {
+            const auto& step = pattern[(size_t) pad][(size_t) index];
+            if (! step.on)
+                continue;
+            std::array<int, 8> rolled;
+            rolled.fill (-1);
+            for (int hit = 0; hit < step.ratchet; ++hit)
+            {
+                const int roll = step.hasOwnChance (hit) ? hit : 0;
+                auto& plays = rolled[(size_t) juce::jlimit (0, 7, roll)];
+                if (plays < 0)
+                    plays = step.chanceOf (hit) >= 100 || chance.nextFloat() * 100.0f < (float) step.chanceOf (hit) ? 1 : 0;
+                if (plays == 0)
+                    continue;
+                const double ppq = (index + (double) hit / step.ratchet) * StepSequencer::beatsPerStep;
+                const int at = juce::jmin (loopLength - 1, (int) std::floor (ppq * samplesPerBeat + 0.5));
+                hits.push_back ({ at, pad, (float) step.velocityOf (hit) / 127.0f, step.locksOf (hit) });
+            }
+        }
     }
-    return files;
+    std::stable_sort (hits.begin(), hits.end(), [] (const PadEvent& a, const PadEvent& b) { return a.sample < b.sample; });
+
+    auto engine = std::make_unique<PadEngine>();
+    engine->prepare (rate);
+    for (int pad = 0; pad < numPads; ++pad)
+        engine->setPadSound (pad, padEngine.getPadSound (pad));
+    MackityProcessor output;
+    output.prepareToPlay (rate);
+
+    const int passes = 1 + (int) std::ceil ((tail + 6.0) * rate / loopLength) + extraPasses;
+    juce::AudioBuffer<float> pass (2, loopLength);
+    constexpr int blockSize = 512;
+    for (int p = 0; p < passes; ++p)
+    {
+        engine->restartHits();
+        pass.clear();
+        size_t next = 0;
+        for (int start = 0; start < loopLength; start += blockSize)
+        {
+            const int n = juce::jmin (blockSize, loopLength - start);
+            PadEventList events;
+            for (; next < hits.size() && hits[next].sample < start + n; ++next)
+            {
+                auto e = hits[next];
+                e.sample -= start;
+                events.add (e);
+            }
+            juce::AudioBuffer<float> block (pass.getArrayOfWritePointers(), 2, start, n);
+            engine->process (block, events, kit);
+            output.processBlock (block, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+        }
+    }
+    return pass;
+}
+
+juce::File GranularDrumsProcessor::exportLoop (const juce::File& folder) const
+{
+    const auto audio = renderLoop();
+    if (audio.getNumSamples() == 0)
+        return {};
+    folder.createDirectory();
+    const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
+    const auto file = folder.getChildFile ("Granular Drums loop " + juce::String (juce::roundToInt (bpm)) + " BPM.wav");
+    return writeWav (file, audio, getSampleRate() > 0.0 ? getSampleRate() : 44100.0) ? file : juce::File();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
