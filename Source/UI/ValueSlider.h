@@ -8,20 +8,35 @@
 class ValueSlider : public juce::Component
 {
 public:
-    enum class Style { row, stacked };
+    enum class Style { row, stacked, knob };
 
     ValueSlider (GranularDrumsProcessor& p, const juce::String& id, const juce::String& nameToShow, const juce::String& unitToShow, Style styleToUse)
         : processor (p), parameter (id), name (nameToShow), unit (unitToShow), style (styleToUse)
     {
         slider.setTitle (name);
-        slider.setSliderStyle (juce::Slider::LinearHorizontal);
-        slider.setTextBoxStyle (style == Style::row ? juce::Slider::TextBoxRight : juce::Slider::TextBoxAbove, false, style == Style::row ? 58 : 50, 18);
+        if (style == Style::knob)
+        {
+            // Up/down or left/right drags turn it (pad panel, 2026-12-11)
+            slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 16);
+        }
+        else
+        {
+            slider.setSliderStyle (juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle (style == Style::row ? juce::Slider::TextBoxRight : juce::Slider::TextBoxAbove, false, style == Style::row ? 58 : 50, 18);
+        }
         addAndMakeVisible (slider);
         label.setFont (theme::font (13.0f));
         label.setBorderSize ({});
         label.setMinimumHorizontalScale (0.8f);
         label.setText (name, juce::dontSendNotification);
         label.setInterceptsMouseClicks (false, false);
+        if (style == Style::knob)
+        {
+            label.setFont (theme::font (12.0f));
+            label.setJustificationType (juce::Justification::centred);
+        }
         addAndMakeVisible (label);
     }
 
@@ -67,6 +82,9 @@ public:
         label.setText (held ? name + " *" : name, juce::dontSendNotification);
     }
 
+    // The knob's arc
+    void setAccent (juce::Colour colour) { slider.setColour (juce::Slider::rotarySliderFillColourId, colour); }
+
     void setUsable (bool usable)
     {
         slider.setEnabled (usable);
@@ -76,7 +94,13 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        if (style == Style::row)
+        if (style == Style::knob)
+        {
+            // knob, then its name, then its value
+            slider.setBounds (area);
+            label.setBounds (area.getX(), area.getBottom() - 34, area.getWidth(), 16);
+        }
+        else if (style == Style::row)
         {
             label.setBounds (area.removeFromLeft (64));
             slider.setBounds (area);

@@ -50,6 +50,19 @@ int main (int argc, char* argv[])
         return juce::File (GD_TEST_DATA).getChildFile ("state-0836c64.bin").replaceWithData (state.getData(), state.getSize()) ? 0 : 1;
     }
 
+    if (args.containsOption ("--snapshot"))
+    {
+        // The editor as a PNG at 2x, for mockup rounds without a DAW
+        gdtest::Rig rig (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
+        gdtest::pumpMessages (1000);
+        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot"));
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        return out.openedOk() && juce::PNGImageFormat().writeImageToStream (image, out) ? 0 : 1;
+    }
+
     if (args.containsOption ("--make-factory-kits"))
         return makeFactoryKits (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--make-factory-kits")));
 

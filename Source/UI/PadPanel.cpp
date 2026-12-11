@@ -44,7 +44,7 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     struct Setting { const char* id; const char* name; const char* unit; };
     auto add = [this] (juce::OwnedArray<ValueSlider>& list, const Setting& s)
     {
-        addAndMakeVisible (list.add (new ValueSlider (processor, s.id, s.name, s.unit, ValueSlider::Style::row)));
+        addAndMakeVisible (list.add (new ValueSlider (processor, s.id, s.name, s.unit, ValueSlider::Style::knob)));
     };
     auto addGroup = [&] (Graph graph, std::initializer_list<Setting> settings)
     {
@@ -55,7 +55,7 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     addGroup (Graph::envelope, { { "attack", "Attack", " ms" }, { "hold", "Hold", " ms" }, { "decay", "Decay", " s" } });
     addGroup (Graph::filter, { { "cutoff", "Cutoff", "" }, { "resonance", "Resonance", "" }, { "drive", "Drive", "%" } });
     addGroup (Graph::grains, { { "grainSize", "Size", " ms" }, { "grainSpray", "Spray", " ms" }, { "grainDensity", "Density", " /s" }, { "grainReverse", "Reverse", "%" } });
-    for (const auto& s : { Setting { "pitch", "Pitch", " st" }, Setting { "body", "Body", "%" }, Setting { "level", "Level", " dB" }, Setting { "pan", "Pan", "" } })
+    for (const auto& s : { Setting { "pitch", "Pitch", " st" }, Setting { "level", "Level", " dB" }, Setting { "body", "Body", "%" }, Setting { "pan", "Pan", "" } })
         add (outputs, s);
 
     monoButton.setClickingTogglesState (true);
@@ -95,6 +95,7 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
 
     auto show = [&] (ValueSlider& s)
     {
+        s.setAccent (roleColour (pad));
         const int lock = lockOf (s.getParameter());
         if (locking && lock >= 0)
             s.showLock ((StepLock) lock, pad, step, hit);
@@ -261,16 +262,20 @@ void PadPanel::resized()
     randomRowButton.setBounds (head.removeFromRight (116));
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
-    auto foot = area.removeFromBottom (84);
-    dividerY = foot.getY() + 2;
-    foot.removeFromTop (8);
-    auto chokeRow = foot.removeFromBottom (26);
-    chokeLabel.setBounds (chokeRow.removeFromLeft (64));
+    // Mockup 2 "Knobs" (2026-12-11): a row of knobs under each graph, the pad's
+    // output knobs and Choke along the bottom
+    constexpr int knobRow = 78;
+    auto foot = area.removeFromBottom (knobRow);
+    dividerY = foot.getY() - 8;
+    area.removeFromBottom (12);
+    const int outputW = 76;
+    for (auto* s : outputs)
+        s->setBounds (foot.removeFromLeft (outputW));
+    foot.removeFromLeft (24);
+    auto chokeRow = foot.withSizeKeepingCentre (foot.getWidth(), 28).translated (0, -8);
+    chokeLabel.setBounds (chokeRow.removeFromLeft (52));
     for (auto* b : chokeButtons)
-        b->setBounds (chokeRow.removeFromLeft (b == chokeButtons.getFirst() ? 44 : 32).reduced (2));
-    const int half = (foot.getWidth() - 18) / 2, rowH = foot.getHeight() / 2;
-    for (int i = 0; i < outputs.size(); ++i)
-        outputs[i]->setBounds (foot.getX() + (i % 2) * (half + 18), foot.getY() + (i / 2) * rowH, half, rowH);
+        b->setBounds (chokeRow.removeFromLeft (b == chokeButtons.getFirst() ? 44 : 34).reduced (2));
 
     area.removeFromTop (6);
     const int columnW = (area.getWidth() - 36) / 3;
@@ -279,10 +284,12 @@ void PadPanel::resized()
         auto column = area.removeFromLeft (columnW);
         area.removeFromLeft (18);
         group->title = column.removeFromTop (20);
-        group->picture = column.removeFromTop (juce::jmax (30, column.getHeight() - 4 * 25 - 4));
-        column.removeFromTop (4);
+        auto knobs = column.removeFromBottom (knobRow);
+        column.removeFromBottom (6);
+        group->picture = column.withHeight (juce::jmax (30, column.getHeight()));
+        const int knobW = knobs.getWidth() / group->sliders.size();
         for (auto* s : group->sliders)
-            s->setBounds (column.removeFromTop (25));
+            s->setBounds (knobs.removeFromLeft (knobW));
     }
 }
 

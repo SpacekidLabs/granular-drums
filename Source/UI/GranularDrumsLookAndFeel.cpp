@@ -75,9 +75,51 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
     g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ position, middle }));
 }
 
-// A tall slider has its value above the track, at the right
+// A grey arc, the value's arc in the pad's colour, a white cap with an ink pointer
+void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
+                                                 float startAngle, float endAngle, juce::Slider& slider)
+{
+    const float size = juce::jmin ((float) width, (float) height) - 4.0f;
+    const auto centre = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).getCentre();
+    const float radius = size * 0.5f - 2.0f;
+    const float angle = startAngle + position * (endAngle - startAngle);
+    const float alpha = slider.isEnabled() ? 1.0f : 0.4f;
+
+    auto arc = [&] (float from, float to, juce::Colour colour)
+    {
+        juce::Path p;
+        p.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, from, to, true);
+        g.setColour (colour.withMultipliedAlpha (alpha));
+        g.strokePath (p, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    arc (startAngle, endAngle, theme::well);
+    // Values around zero fill from the top
+    const bool fromCentre = juce::approximatelyEqual (slider.getMinimum(), -slider.getMaximum());
+    const float zero = fromCentre ? (startAngle + endAngle) * 0.5f : startAngle;
+    if (std::abs (angle - zero) > 0.01f)
+        arc (juce::jmin (zero, angle), juce::jmax (zero, angle), slider.findColour (juce::Slider::rotarySliderFillColourId));
+
+    const float cap = radius - 6.0f;
+    g.setColour (theme::panel);
+    g.fillEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre));
+    g.setColour (theme::ink.withAlpha (alpha));
+    g.drawEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre), 2.0f);
+    const auto direction = juce::Point<float> (std::sin (angle), -std::cos (angle));
+    g.drawLine ({ centre + direction * (cap * 0.25f), centre + direction * (cap - 1.0f) }, 2.5f);
+}
+
+// A tall slider has its value above the track, at the right; a knob has it below
 juce::Slider::SliderLayout GranularDrumsLookAndFeel::getSliderLayout (juce::Slider& slider)
 {
+    if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag)
+    {
+        juce::Slider::SliderLayout layout;
+        auto area = slider.getLocalBounds();
+        layout.textBoxBounds = area.removeFromBottom (16);
+        area.removeFromBottom (18); // the name
+        layout.sliderBounds = area;
+        return layout;
+    }
     if (slider.getSliderStyle() != juce::Slider::LinearHorizontal)
         return LookAndFeel_V4::getSliderLayout (slider);
 
@@ -94,7 +136,7 @@ juce::Slider::SliderLayout GranularDrumsLookAndFeel::getSliderLayout (juce::Slid
 juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
     auto* label = LookAndFeel_V4::createSliderTextBox (slider);
-    const bool bar = slider.getSliderStyle() == juce::Slider::LinearBar;
+    const bool bar = slider.getSliderStyle() == juce::Slider::LinearBar || slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag;
     label->setJustificationType (bar ? juce::Justification::centred : juce::Justification::centredRight);
     label->setBorderSize ({});
     label->setMinimumHorizontalScale (0.8f);
