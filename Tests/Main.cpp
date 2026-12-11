@@ -72,6 +72,11 @@ int main (int argc, char* argv[])
         }
         if (! args.containsOption ("--empty")) // a new instance opens empty since 2026-12-11
             rig.proc.loadFactorySound (0);
+        if (args.containsOption ("--kit")) // a kit with its pattern, by its place in the kit menu (0 = Init)
+        {
+            rig.proc.loadKit (GranularDrumsProcessor::getKits()[(size_t) args.getValueForOption ("--kit").getIntValue()], true);
+            gdtest::pumpMessages (4000);
+        }
         if (args.containsOption ("--crowded")) // a random kit and sound, pads often close together
             rig.proc.randomizeKitAndSound();
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());

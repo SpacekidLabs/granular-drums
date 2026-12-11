@@ -1,6 +1,10 @@
 # Granular Drums
 
-Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, eight factory kits and your own kit files, MIDI and WAV export, and master character processing.
+Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, eight factory kits plus an empty Init and your own kit files, MIDI, seamless WAV loop and one-shot export, and master character processing.
+
+![Granular Drums with the Boom Bap kit: the waveform with numbered pads, the kit and output knobs, the 16 pads, the pad panel and the steps](docs/screenshot.png)
+
+![All pads view: every pad's row of steps, with a dice, mute and solo](docs/screenshot-all-pads.png)
 
 Watch and listen: [Granular Drums turning recordings into drum kits](https://www.youtube.com/watch?v=LrACvah7EgM).
 

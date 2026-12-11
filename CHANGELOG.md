@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0
+
+A new look, and dragging audio out that sounds like the plug-in.
+
+- **New look.** The title in Space Grotesk with the SpaceKidLabs logo. A new top bar: ‹ kit › with Save and Random, the Sound menu named after the sound, and Play | BPM | INT/DAW as one control. Knobs under the envelope, filter and grains pictures, in each pad's colour. Grains drawn as dots: size, spray, density and reverse at a glance. Kit and Sweep share one box; **Out** has Drive, a Level fader and a stereo output meter. Numbered steps grouped in beats.
+- **Mackity is always on**: its on/off switch is gone, **Drive** is its only control. Sessions saved with it off now play with it on (it is loudness-matched, so only the character changes).
+- **INT / DAW** switches by click: INT plays at the plug-in's own tempo with Play, even inside a DAW. DAW follows the DAW (the default). Saved with the session and kept when kits change.
+- **Drag out a Loop**: four bars of the pattern as you hear it, through Drive and Level, with mute and solo. It loops without a seam: tails from the end come round to the start. Steps with a chance are rolled for each bar. Named with the BPM.
+- **Drag a pad** out of the pad grid for its one-shot as a WAV, through Drive and Level, tail not cut.
+- **A dice on every row**, beside M and S, rolls a pattern for that pad only. It always gives the pad hits, and new ones.
+- **Init** is the first kit: no sound, every control at its default, no steps.
+- A new Granular Drums opens **empty**, showing where to drop your own sound. The Sound menu and the kits are one click away.
+- Menus and tooltips are in the plug-in's look. Tooltips show now (they never did).
+- New windows open at the size you last used. Saved sessions keep their own size.
+- In the one-pad view, the pad's name, sound and a dot that lights while it plays sit left of the steps.
+
+Sessions and kits from 0.5.x open the same.
+
 ## 0.5.1
 
 - Changes to the pattern, the sound and the pads now mark the project as changed in your DAW, so saving keeps them. Some DAWs (Ableton Live among them) saved the old state before (#48).
