@@ -11,12 +11,14 @@
 # Usage: scripts/make-pkg.sh [--skip-build]
 #   JOBS=3 limits parallel compile jobs.
 #
-# The plug-ins get an ad-hoc signature and the package is unsigned until there
-# is a Developer ID to sign and notarize with. Files installed from a .pkg don't
-# get the download quarantine flag, so DAWs load them without per-plugin warnings.
+# Signing (scripts/sign.sh): with the Developer ID certificates in the keychain, the plugins and the
+# package are signed, and the package is notarized and stapled, so macOS opens it without warnings.
+# SKL_NO_NOTARIZE=1 signs without notarizing (quick tests); SKL_UNSIGNED=1 is the old ad-hoc build.
+# Files installed from a .pkg don't get the download quarantine flag either way.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/sign.sh
 
 NAME="Granular Drums"
 TARGET="GranularDrums"
@@ -54,8 +56,7 @@ for bundle in "$STAGE/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "$STAGE/Library/Au
   mkdir -p "$bundle/Contents/Resources"
   cp LICENSE THIRD_PARTY.md "$bundle/Contents/Resources/"
   xattr -cr "$bundle"
-  codesign --force --deep --sign - "$bundle"
-  codesign --verify --deep --strict "$bundle"
+  skl_sign_bundle "$bundle"
   # The sounds are installed once, not in each bundle
   if find "$bundle" -iname '*.flac' | grep -q .; then echo "error: $bundle carries sounds" >&2; exit 1; fi
   if strings "$bin" | grep -q "$PWD/Sounds"; then echo "error: $bin was built with GRANULARDRUMS_DEV_SOUNDS on" >&2; exit 1; fi
@@ -141,6 +142,7 @@ cat > "$OUT_DIR/distribution.xml" <<EOF
 EOF
 
 productbuild \
+  ${SKL_PKG_SIGN[@]+"${SKL_PKG_SIGN[@]}"} \
   --distribution "$OUT_DIR/distribution.xml" \
   --package-path "$OUT_DIR" \
   --identifier "$PKG_ID" \
@@ -148,4 +150,5 @@ productbuild \
   "$OUT_DIR/$PKG_NAME" >/dev/null
 
 rm -rf "$STAGE" "$SOUNDS_STAGE" "$OUT_DIR/sounds.pkg" "$OUT_DIR/plugins.pkg" "$OUT_DIR/components.plist" "$OUT_DIR/distribution.xml"
+skl_notarize "$OUT_DIR/$PKG_NAME"
 echo "Created $OUT_DIR/$PKG_NAME ($(du -h "$OUT_DIR/$PKG_NAME" | cut -f1))"
