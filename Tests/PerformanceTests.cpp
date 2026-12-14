@@ -31,6 +31,12 @@ public:
            #if JUCE_MAC
             expect (GranularDrumsProcessor::getSharedSoundFolder().getFullPathName() == "/Library/Application Support/SpaceKidLabs/Granular Drums/Sounds");
            #endif
+            // The shared folder first, the repository's last (#53)
+            const auto places = GranularDrumsProcessor::getFactorySoundPlaces();
+            expect (places.getFirst() == GranularDrumsProcessor::getSharedSoundFolder());
+           #ifdef GRANULARDRUMS_DEV_SOUNDS
+            expect (places.getLast() == juce::File (GRANULARDRUMS_DEV_SOUNDS));
+           #endif
         }
 
         beginTest ("Switching kits keeps the pattern, the mutes and the solos");

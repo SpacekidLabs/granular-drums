@@ -114,6 +114,11 @@ target_compile_definitions(GranularDrums
         JUCE_DISPLAY_SPLASH_SCREEN=0
 )
 
+# Dropped MP3s: the Mac reads them through Core Audio, Windows and Linux need JUCE's own decoder
+if(NOT APPLE)
+    target_compile_definitions(GranularDrums PUBLIC JUCE_USE_MP3AUDIOFORMAT=1)
+endif()
+
 # Link to JUCE modules
 target_link_libraries(GranularDrums
     PRIVATE

@@ -80,8 +80,9 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
         }
         else
         {
+            // Up to three lines: some messages name a folder
             g.setFont (theme::font (22.0f, theme::Weight::demi));
-            g.drawText (message, getLocalBounds().reduced (20, 0), juce::Justification::centred, true);
+            g.drawFittedText (message, getLocalBounds().reduced (20, 0), juce::Justification::centred, 3, 0.8f);
         }
     }
     else if (message.isNotEmpty())

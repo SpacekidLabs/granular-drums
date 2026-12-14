@@ -458,6 +458,8 @@ void GranularDrumsEditor::chooseSound()
     juce::PopupMenu menu;
     for (int i = 0; i < names.size(); ++i)
         menu.addItem (i + 1, names[i], true, sample != nullptr && sample->name == names[i]);
+    if (names.isEmpty())
+        menu.addItem (-1, "No factory sounds found: drop a sound on the waveform", false, false);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundsButton).withMinimumNumColumns (2), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
     {
         if (safe != nullptr && id > 0)
@@ -592,8 +594,10 @@ void GranularDrumsEditor::filesDropped (const juce::StringArray& files, int, int
         showKitError (audioProcessor.loadKit (juce::File (files[0])));
         return;
     }
+    // The first sound file: some hosts' browsers drag more than one file, or a side file
+    // (Ableton's .asd) along with it
     for (const auto& path : files)
-        if (const juce::File file (path); file.existsAsFile())
+        if (const juce::File file (path); file.existsAsFile() && MainWaveformDisplay::canLoad (juce::StringArray (path)))
         {
             audioProcessor.startAnalysis (file);
             break; // only the first

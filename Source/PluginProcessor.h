@@ -39,11 +39,14 @@ public:
 
     void startAnalysis (const juce::File& file);
 
-    // The factory sounds are files, installed once for every format (#37). Looked for in
-    // the shared folder, then a "Granular Drums Sounds" folder next to the plug-in, then
-    // (dev builds) the repository's Sounds folder. Empty if none is found.
+    // The factory sounds are files, installed once for every format (#37). Looked for, in the
+    // order of getFactorySoundPlaces(): the shared folder (on Linux $XDG_DATA_HOME first, then
+    // ~/.local/share, #53), then Contents/Resources/Sounds inside the plug-in's bundle or a
+    // "Granular Drums Sounds" folder next to it, then (Linux) /opt and /usr/share, then (dev
+    // builds) the repository's Sounds folder. Empty if none is found.
     static juce::File getFactorySoundFolder();
     static juce::File getSharedSoundFolder();
+    static juce::Array<juce::File> getFactorySoundPlaces();
     static juce::StringArray getFactorySounds();
     void loadFactorySound (int index);
     void triggerPad (int padIndex);

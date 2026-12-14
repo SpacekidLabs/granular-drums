@@ -65,25 +65,40 @@ jobs:
           cp -R "build/GranularDrums_artefacts/Release/VST3/Granular Drums.vst3" "build/GranularDrums_artefacts/Release/CLAP/Granular Drums.clap" "target/pkg/$NAME/"
           mkdir -p "target/pkg/$NAME/Granular Drums Sounds"
           cp Sounds/*.flac "target/pkg/$NAME/Granular Drums Sounds/"
+          # The VST3 carries the sounds inside it too (Contents/Resources/Sounds), so it works wherever the DAW
+          # can load it, Flatpak included (#53). Hard links: tar stores them once, the archive doesn't grow
+          mkdir -p "target/pkg/$NAME/Granular Drums.vst3/Contents/Resources/Sounds"
+          ( cd "target/pkg/$NAME" && for f in "Granular Drums Sounds"/*.flac; do ln "$f" "Granular Drums.vst3/Contents/Resources/Sounds/"; done )
           cat > "target/pkg/$NAME/INSTALL.txt" <<'EOF'
           Granular Drums for Linux (x86_64) - SpaceKidLabs
 
-          Copy the plugin you want into your plug-in folder, then rescan plug-ins in your DAW:
+          No sudo needed.
 
-            Granular Drums.vst3  ->  ~/.vst3/
-            Granular Drums.clap  ->  ~/.clap/
+          1. Copy the plugin you want into your plug-in folder:
 
-          For example:
-            mkdir -p ~/.vst3 ~/.clap
-            cp -r "Granular Drums.vst3" ~/.vst3/
-            cp "Granular Drums.clap" ~/.clap/
+               mkdir -p ~/.vst3 ~/.clap
+               cp -r "Granular Drums.vst3" ~/.vst3/
+               cp "Granular Drums.clap" ~/.clap/
 
-          Then put the factory sounds next to each plug-in you copied:
+             The VST3 has the factory sounds inside it.
 
-            cp -r "Granular Drums Sounds" ~/.vst3/
-            cp -r "Granular Drums Sounds" ~/.clap/
+          2. Copy the factory sounds once, for the CLAP (and any DAW that can't read inside the VST3):
 
-          (Or once for both, with sudo: /opt/SpaceKidLabs/Granular Drums/Sounds/)
+               mkdir -p ~/.local/share/SpaceKidLabs/Granular\ Drums/Sounds
+               cp "Granular Drums Sounds"/*.flac ~/.local/share/SpaceKidLabs/Granular\ Drums/Sounds/
+
+          3. Rescan plug-ins in your DAW.
+
+          Flatpak DAWs (Bitwig, Ardour, REAPER from Flathub): the sandbox can't see ~/.local/share.
+          Let it in once, then restart the DAW:
+
+            flatpak override --user --filesystem=~/.local/share/SpaceKidLabs com.bitwig.BitwigStudio
+
+          (Your DAW's app id is in "flatpak list --app".)
+
+          If Granular Drums says it can't find the factory sounds, it names the folder it looked in.
+          The old places still work: a "Granular Drums Sounds" folder next to the plug-in, or
+          /opt/SpaceKidLabs/Granular Drums/Sounds.
 
           Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later), X11 or XWayland.
           EOF

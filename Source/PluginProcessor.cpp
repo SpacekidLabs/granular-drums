@@ -567,30 +567,57 @@ bool hasSounds (const juce::File& folder)
 }
 }
 
+// The one place the installer (or INSTALL.txt) puts the factory sounds for every format
 juce::File GranularDrumsProcessor::getSharedSoundFolder()
 {
    #if JUCE_MAC
     return juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory).getChildFile ("Application Support/SpaceKidLabs/Granular Drums/Sounds");
+   #elif JUCE_LINUX || JUCE_BSD
+    // No sudo, and a Flatpak DAW can be let in with one flatpak override (#53). JUCE's
+    // common folder here is /opt, which needs root and which a Flatpak can't see
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".local/share/SpaceKidLabs/Granular Drums/Sounds");
    #else
     return juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory).getChildFile ("SpaceKidLabs/Granular Drums/Sounds");
    #endif
 }
 
-juce::File GranularDrumsProcessor::getFactorySoundFolder()
+juce::Array<juce::File> GranularDrumsProcessor::getFactorySoundPlaces()
 {
-    if (const auto shared = getSharedSoundFolder(); hasSounds (shared))
-        return shared;
+    juce::Array<juce::File> places;
+   #if JUCE_LINUX || JUCE_BSD
+    // Inside a Flatpak XDG_DATA_HOME is the app's own ~/.var/app/<id>/data
+    if (const auto xdg = juce::SystemStats::getEnvironmentVariable ("XDG_DATA_HOME", {}); juce::File::isAbsolutePath (xdg))
+        places.add (juce::File (xdg).getChildFile ("SpaceKidLabs/Granular Drums/Sounds"));
+   #endif
+    places.addIfNotAlreadyThere (getSharedSoundFolder());
 
-    // Next to the plug-in, as in the Windows zip: the binary sits up to three folders deep in its bundle
+    // Inside or next to the plug-in, as in the Windows zip and the Linux archive. The binary sits
+    // up to three folders deep in its bundle (a CLAP on Linux is the binary itself)
     auto folder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
     for (int depth = 0; depth < 4 && folder != folder.getParentDirectory(); ++depth, folder = folder.getParentDirectory())
-        if (const auto beside = folder.getChildFile ("Granular Drums Sounds"); hasSounds (beside))
-            return beside;
+    {
+        if (folder.getFileName() == "Contents")
+            places.addIfNotAlreadyThere (folder.getChildFile ("Resources/Sounds"));
+        places.addIfNotAlreadyThere (folder.getChildFile ("Granular Drums Sounds"));
+    }
+
+   #if JUCE_LINUX || JUCE_BSD
+    // Where older Linux builds told you to put them
+    for (auto* root : { "/opt", "/usr/local/share", "/usr/share" })
+        places.addIfNotAlreadyThere (juce::File (root).getChildFile ("SpaceKidLabs/Granular Drums/Sounds"));
+   #endif
 
    #ifdef GRANULARDRUMS_DEV_SOUNDS
-    if (const juce::File dev (GRANULARDRUMS_DEV_SOUNDS); hasSounds (dev))
-        return dev;
+    places.addIfNotAlreadyThere (juce::File (GRANULARDRUMS_DEV_SOUNDS));
    #endif
+    return places;
+}
+
+juce::File GranularDrumsProcessor::getFactorySoundFolder()
+{
+    for (const auto& place : getFactorySoundPlaces())
+        if (hasSounds (place))
+            return place;
     return {};
 }
 
@@ -644,7 +671,14 @@ juce::AudioProcessorEditor* GranularDrumsProcessor::createEditor()
     // A new instance starts empty (2026-12-11), so the first thing seen is "drop any sound
     // here"; the Sound menu and the kits are one click away
     if (untouched && getFactorySounds().isEmpty())
-        showError ("Can't find the factory sounds. Reinstall Granular Drums, or drop a sound here");
+    {
+        // Name the folder it looked in (home as ~), so a sandboxed or Flatpak host can be pointed at it
+        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
+        auto where = getSharedSoundFolder().getFullPathName();
+        if (home.isNotEmpty() && where.startsWith (home + juce::File::getSeparatorString()))
+            where = "~" + where.substring (home.length());
+        showError ("Can't find the factory sounds in " + where + " or next to the plug-in. Reinstall, or drop a sound here");
+    }
     return new GranularDrumsEditor (*this);
 }
 
