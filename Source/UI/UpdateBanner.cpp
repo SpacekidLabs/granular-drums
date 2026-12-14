@@ -19,28 +19,45 @@ namespace
         file.replaceWithText (juce::JSON::toString (v, true));
     }
 
-    // The latest version and where to get it, or nothing when the site can't be reached. On Windows that is the
-    // Windows zip on the windows-test pre-release, when the site knows one; elsewhere the release page.
-    std::pair<juce::String, juce::String> fetch (const juce::String& slug)
+    // Which build this is, so the site answers with this OS's download (website#239)
+    constexpr const char* thisOs =
+       #if JUCE_MAC
+        "macos";
+       #elif JUCE_WINDOWS
+        "windows";
+       #else
+        "linux";
+       #endif
+
+    struct Answer
+    {
+        bool answered = false;        // false when the site couldn't be reached
+        juce::String version, link;   // both empty when the site has nothing for this OS
+    };
+
+    // The latest version for this OS and where to get it: on the Mac the release page, on Windows and Linux the
+    // test build's archive. The site picks it from os=
+    Answer fetch (const juce::String& slug, const juce::String& installed)
     {
         int status = 0;
         auto stream = juce::URL ("https://spacekidlabs.com/api/update/" + slug)
+                          .withParameter ("v", installed)
+                          .withParameter ("os", thisOs)
                           .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                                   .withConnectionTimeoutMs (10000)
                                                   .withStatusCode (&status));
         if (stream == nullptr || status != 200)
             return {};
         const auto v = juce::JSON::parse (stream->readEntireStreamAsString());
-        const auto version = v["latest"].toString();
-        auto link = v["url"].toString();
-       #if JUCE_WINDOWS
-        if (const auto zip = v["windows"].toString(); zip.isNotEmpty())
-            link = zip;
-       #endif
-        // Only ever open a GitHub release page of ours
-        if (version.isEmpty() || ! link.startsWith ("https://github.com/SpacekidLabs/"))
+        if (! v.isObject())
             return {};
-        return { version, link };
+        // null (no build for this OS) reads as empty
+        const auto version = v["latest"].isString() ? v["latest"].toString() : juce::String();
+        const auto link = v["url"].isString() ? v["url"].toString() : juce::String();
+        // Only ever open a GitHub page or download of ours
+        if (version.isEmpty() || ! link.startsWith ("https://github.com/SpacekidLabs/"))
+            return { true, {}, {} };
+        return { true, version, link };
     }
 }
 
@@ -80,13 +97,21 @@ UpdateBanner::UpdateBanner (juce::String slugIn, juce::String nameIn, juce::Stri
             return;
         const auto now = juce::Time::currentTimeMillis() / 1000;
         const auto last = (juce::int64) o->getProperty ("last_check");
-        if (testing || now - last >= day || o->getProperty ("latest").toString().isEmpty())
+        // A cache without this OS came from an older build, whose answer may be the Mac release
+        if (o->getProperty ("os").toString() != thisOs)
         {
-            const auto [version, link] = fetch (site);
-            if (version.isNotEmpty())
+            o->removeProperty ("latest");
+            o->removeProperty ("url");
+            o->removeProperty ("last_check");
+        }
+        if (testing || now - last >= day || ! o->hasProperty ("latest"))
+        {
+            if (const auto answer = fetch (site, installed); answer.answered)
             {
-                o->setProperty ("latest", version);
-                o->setProperty ("url", link);
+                // "Nothing for this OS" is kept too, so it isn't asked again until tomorrow
+                o->setProperty ("latest", answer.version);
+                o->setProperty ("url", answer.link);
+                o->setProperty ("os", juce::String (thisOs));
                 o->setProperty ("last_check", now);
                 store (file, settings);
             }

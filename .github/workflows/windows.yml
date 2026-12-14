@@ -79,6 +79,7 @@ jobs:
           EOF
           sed -i 's/$/\r/' "target/zip/$NAME/INSTALL.txt"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           # No version in the zip's name, so links to it (spacekidlabs.com/beta) survive a version bump.
           (cd target/zip && 7z a -tzip -bso0 "Granular-Drums-windows-x64.zip" "$NAME")
 
@@ -95,6 +96,10 @@ jobs:
           tag_name: windows-test
           name: Windows test build
           prerelease: true
-          body: "Untested Windows (64-bit) build for testers, rebuilt on every change. Not a release yet. Unzip it and follow INSTALL.txt."
+          # The first line is read by spacekidlabs.com/api/update (os=windows), for the update banner (website#239)
+          body: |
+            Version: ${{ env.VERSION }}
+
+            Untested Windows (64-bit) build for testers, rebuilt on every change. Not a release yet. Unzip it and follow INSTALL.txt.
           files: target/zip/Granular-Drums-windows-x64.zip
           fail_on_unmatched_files: true

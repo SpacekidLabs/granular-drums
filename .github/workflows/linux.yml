@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
+            libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
             libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl-dev \
             libglu1-mesa-dev mesa-common-dev xvfb
 
@@ -103,6 +103,7 @@ jobs:
           Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later), X11 or XWayland.
           EOF
           echo "NAME=$NAME" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           # No version in the archive's name, so links to it (spacekidlabs.com/beta) survive a version bump.
           (cd target/pkg && tar -czf "Granular-Drums-linux-x64.tar.gz" "$NAME")
 
@@ -119,6 +120,10 @@ jobs:
           tag_name: linux-test
           name: Linux test build
           prerelease: true
-          body: "Untested Linux (x86_64) build for testers, rebuilt on every change. Not a release yet. Unpack it and follow INSTALL.txt."
+          # The first line is read by spacekidlabs.com/api/update (os=linux), for the update banner (website#239)
+          body: |
+            Version: ${{ env.VERSION }}
+
+            Untested Linux (x86_64) build for testers, rebuilt on every change. Not a release yet. Unpack it and follow INSTALL.txt.
           files: target/pkg/Granular-Drums-linux-x64.tar.gz
           fail_on_unmatched_files: true

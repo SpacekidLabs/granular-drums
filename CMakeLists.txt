@@ -41,6 +41,8 @@ juce_add_plugin(GranularDrums
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
+    # The update check is https: on Linux JUCE needs curl for that (Mac and Windows use the OS)
+    NEEDS_CURL TRUE
 )
 
 juce_generate_juce_header(GranularDrums)
@@ -108,7 +110,6 @@ juce_add_binary_data(GranularDrumsFonts HEADER_NAME Fonts.h NAMESPACE Fonts SOUR
 target_compile_definitions(GranularDrums
     PUBLIC
         JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_DISPLAY_SPLASH_SCREEN=0
