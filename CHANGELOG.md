@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- The macOS installer is now signed with a Developer ID and notarized by Apple: it opens with no "unidentified developer" warning, and there is no Open Anyway step any more.
+- The installer removes older copies of Granular Drums from ~/Library/Audio/Plug-Ins, so your DAW doesn't find two.
+
 ## 0.6.0
 
 A new look, and dragging audio out that sounds like the plug-in.
