@@ -119,6 +119,14 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
         return;
     }
 
+    // A long name (a kit's, in the top bar) keeps clear of the outline: a little narrower, then cut with …
+    constexpr float padding = 7.0f;
+    if (textW > area.getWidth() - 2.0f * padding)
+    {
+        g.drawFittedText (text, area.reduced (padding, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.85f);
+        return;
+    }
+
     g.drawText (text, area, juce::Justification::centred, false);
 }
 
@@ -129,11 +137,15 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
     {
         if (slider.getProperties()["joined"])
         {
-            // The middle of a joined control: square on both sides
-            g.setColour (theme::panel);
+            // The middle of a joined control: square on both sides. A readout of the DAW's
+            // tempo sits in the grey well, its outline whole like its neighbours'
+            g.setColour (slider.getProperties()["follows"] ? theme::well : theme::panel);
             g.fillRect (slider.getLocalBounds());
             g.setColour (theme::ink.withAlpha (slider.isEnabled() ? 1.0f : 0.4f));
-            g.drawRect (slider.getLocalBounds().toFloat().reduced (theme::outline * 0.5f), theme::outline);
+            // Stroked on the same line as the buttons beside it (drawRect would put it inside that), so the edges meet
+            juce::Path box;
+            box.addRectangle (slider.getLocalBounds().toFloat().reduced (theme::outline * 0.5f));
+            g.strokePath (box, juce::PathStrokeType (theme::outline));
             return;
         }
         theme::drawBox (g, slider.getLocalBounds().toFloat(), theme::panel, 6.0f);

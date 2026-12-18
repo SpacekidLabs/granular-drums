@@ -349,7 +349,14 @@ void GranularDrumsEditor::timerCallback()
     const bool synced = audioProcessor.isSyncedToHost();
     if (! bpmSlider.isMouseButtonDown())
         bpmSlider.setValue (synced ? audioProcessor.getHostBpm() : audioProcessor.getSequencerBpm(), juce::dontSendNotification);
-    bpmSlider.setEnabled (! synced);
+    // Following the DAW the box is a readout of its tempo, not a greyed-out control
+    if ((bool) bpmSlider.getProperties()["follows"] != synced)
+    {
+        bpmSlider.getProperties().set ("follows", synced);
+        bpmSlider.setInterceptsMouseClicks (! synced, false);
+        bpmSlider.setTooltip (synced ? "The DAW's tempo. Switch to INT to set your own" : juce::String());
+        bpmSlider.repaint();
+    }
     clockButton.setButtonText (synced ? "DAW" : "INT");
     const auto kitName = audioProcessor.getKitName();
     kitButton.setButtonText (kitName.isEmpty() ? "Kits" : kitName);
