@@ -5,6 +5,7 @@
 #include "sig/Chorus.hpp"
 #include "sig/Delay.hpp"
 #include "sig/Reverb.hpp"
+#include "sig/Phaser.hpp"
 
 namespace fx
 {
@@ -26,6 +27,8 @@ namespace
     float preMs (float v) { v = juce::jlimit (0.0f, 1.0f, v); return 250.0f * v * v; }
     constexpr float toneExp = 2.2973967f;
     float reverbTone (float v) { return 1000.0f + 15000.0f * std::pow (juce::jlimit (0.0f, 1.0f, v), toneExp); }
+    float phaserCentre (float v) { return expRange (100.0f, 5000.0f, v); }
+    constexpr float phaserMaxFeedback = 0.9f;
 
     juce::String u8 (const char* text) { return juce::String::fromUTF8 (text); }
     juce::StringArray u8s (std::initializer_list<const char*> texts)
@@ -50,6 +53,9 @@ namespace
                { 6.0f / 13.0f, 0.45f, 1.0f, 0.5f }, 0.35f },
         Info { "REVERB", u8s ({ "Room", "Spring A", "Spring B" }), 0, { "Decay", "Pre", "Tone", "Drive" },
                { std::pow (0.2f / 19.8f, 0.25f), std::sqrt (20.0f / 250.0f), std::pow (5500.0f / 15000.0f, 1.0f / toneExp), 0.0f }, 0.3f },
+        // As in ALIAS 0.3.0 and MULTI: Free (0.2 Hz), Sync (one sweep every 2 bars), Hits (the drums push the notches)
+        Info { "PHASER", u8s ({ "Free", "Sync", "Hits" }), 1, { "Depth", "Centre", "Feedbk", "Drift" },
+               { 0.76f, std::log (725.0f / 100.0f) / std::log (50.0f), 0.6f / phaserMaxFeedback, 0.5f }, 0.5f },
     };
 }
 
@@ -65,6 +71,7 @@ namespace
         { 1.5f, 1.6f, 1.6f, 1.4f, 1.1f, 0.6f, 1.9f, 3.1f, 4.1f, 4.7f, 4.6f }, // CHORUS
         { 0.0f, 0.9f, 1.8f, 2.7f, 3.6f, 4.3f, 4.8f, 4.9f, 4.7f, 4.2f, 3.4f }, // DELAY
         { 0.0f, 1.0f, 2.0f, 3.1f, 4.3f, 5.6f, 6.8f, 7.7f, 8.2f, 7.9f, 7.1f }, // REVERB
+        { -0.5f, -0.5f, -0.4f, -0.3f, -0.2f, -0.1f, 0.0f, 0.1f, 0.2f, 0.3f, 0.4f }, // PHASER (MULTI's and ALIAS's)
     };
 }
 
@@ -118,6 +125,10 @@ juce::String knobText (int type, int /*mode*/, int knob, float v)
             if (knob == 1) return ms (preMs (v));
             if (knob == 2) return hz (reverbTone (v));
             return pct (v);
+        case phaser:
+            if (knob == 1) return hz (phaserCentre (v));
+            if (knob == 2) return pct (v * phaserMaxFeedback);
+            return pct (v);
         default: return {};
     }
 }
@@ -144,20 +155,38 @@ void addParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& pa
 struct Rack::Engines
 {
     explicit Engines (float sr)
-        : diodeE (sr), chorusE (sr), delayE (sr), reverbE (sr)
+        : diodeE (sr), chorusE (sr), delayE (sr), reverbE (sr), phaserE (sr)
     {
         diodeE.setQuality (odddiode::HIGH); // the plugin's default, the sound the user loves
+
+        // PHASER's signature, its plugin's defaults (as ALIAS has them): 8 stages, Space and Orbit
+        // at 50 %, Iron, Round and Dark Top on, Hits sensitivity -12 dB
+        auto& c = phaserC;
+        c.rate = 0.2f;
+        c.beats = 8.0f;
+        c.stages = 8;
+        c.dual = false;
+        c.cross = 1.0f;
+        c.sens = dbToGain (-12.0f);
+        c.glide = 0.4f;
+        c.output = 1.0f;
+        c.space = 0.5f;
+        c.orbit = 0.5f;
+        c.iron = c.round = c.dark = true;
     }
 
     odddiode::Engine diodeE;
     chorus::Engine chorusE;
     delay::Engine delayE;
     reverb::Engine reverbE;
+    phaser::Engine phaserE;
 
     odddiode::Controls diodeC;
     chorus::Controls chorusC;
     delay::Controls delayC;
     reverb::Controls reverbC;
+    phaser::Controls phaserC;
+    phaser::Transport phaserT; // set for every sample: Sync follows the beat
 
     void reset (int type, int mode, const std::array<float, numKnobs>& k, float mix, double beatSeconds)
     {
@@ -168,6 +197,7 @@ struct Rack::Engines
             case chorus: chorusE.reset(); chorusE.prepare (chorusC); break;
             case delay: delayE.reset(); delayE.setMode (delayC.mode); delayE.prepare (delayC); break;
             case reverb: reverbE.reset(); reverbE.prepare (reverbC); break;
+            case phaser: phaserE.reset(); phaserE.settle (phaserC); break;
             default: break;
         }
     }
@@ -237,6 +267,18 @@ struct Rack::Engines
                 reverbE.prepare (c);
                 break;
             }
+            case phaser:
+            {
+                auto& c = phaserC;
+                static constexpr phaser::Motion motions[] = { phaser::FREE, phaser::SYNC, phaser::HITS };
+                c.motion = motions[juce::jlimit (0, 2, mode)];
+                c.depth = k[0];
+                c.centre = phaserCentre (k[1]);
+                c.feedback = k[2] * phaserMaxFeedback;
+                c.drift = k[3];
+                c.mix = mix;
+                break;
+            }
             default: break;
         }
     }
@@ -249,6 +291,7 @@ struct Rack::Engines
             case chorus: chorusE.process (x, 2, chorusC, y); break;
             case delay: delayE.process (x, 2, delayC, y); break;
             case reverb: reverbE.process (x, 2, reverbC, y); break;
+            case phaser: phaserE.process (x, 2, phaserC, phaserT, y); break;
             default: y[0] = x[0]; y[1] = x[1]; break;
         }
     }
@@ -380,6 +423,9 @@ void Rack::process (juce::AudioBuffer<float>& buffer, const Transport& transport
 
         for (int i = start; i < start + len; ++i)
         {
+            engines->phaserT.tempo = (float) bpm;
+            engines->phaserT.playing = transport.playing;
+            engines->phaserT.beat = transport.beat + (double) i * bpm / 60.0 / sampleRate;
             float x[2] = { left[i], right != nullptr ? right[i] : left[i] };
             for (int s = 0; s < numSlots; ++s)
             {

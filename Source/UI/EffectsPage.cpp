@@ -70,6 +70,23 @@ namespace
                 area ([&] (float x) { return y0 + h - (h - 8.0f) * std::exp (-(x - 4.0f) / (w * len)) * (0.75f + 0.25f * std::sin (x * 1.7f)); });
                 break;
             }
+            case fx::phaser:
+            {
+                // Notches round the centre: deeper with Depth, sharper with Feedback
+                const float centre = 0.15f + 0.7f * k[1], width = 0.025f + 0.07f * (1.0f - k[2]);
+                line ([&] (float x)
+                {
+                    const float t = x / w;
+                    float notch = 0.0f;
+                    for (float spread : { 0.62f, 0.85f, 1.12f, 1.4f })
+                    {
+                        const float d = (t - centre * spread) / width;
+                        notch = juce::jmax (notch, std::exp (-d * d));
+                    }
+                    return y0 + 6.0f + notch * (h - 12.0f) * (0.3f + 0.7f * k[0]);
+                });
+                break;
+            }
             default: break;
         }
     }
@@ -402,7 +419,7 @@ void EffectsPage::showAddMenu (int slot)
 {
     juce::PopupMenu menu;
     menu.addSectionHeader ("ADD TO SLOT " + juce::String (slot + 1));
-    for (int t = 1; t < fx::numTypes; ++t)
+    for (int t : fx::menuOrder)
     {
         int usedIn = -1;
         for (int s = 0; s < fx::numSlots; ++s)

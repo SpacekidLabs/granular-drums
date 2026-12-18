@@ -1,4 +1,5 @@
-The four free signature effect engines (DIODE, CHORUS, DELAY, REVERB; MULTI's paid ones stay out
-of the open plug-ins),, copied from SpacekidLabs/spacekidlabs-rack src/ at 6c2d182
+The free signature effect engines (DIODE, CHORUS, DELAY, REVERB, PHASER; MULTI's paid ones stay out
+of the open plug-ins), copied from SpacekidLabs/spacekidlabs-rack src/ at 6c2d182
 (the Rack modules' C++ ports of the plugins, matched bit for bit there).
 Chorus.hpp: reset() keeps the delay lines' buffers (no allocation on the audio thread); same sound.
+Phaser.hpp: from src/Phaser.hpp at 40729b1 (PHASER free since 2026-12-18), without its dsp.rs part, which is Shared.hpp.

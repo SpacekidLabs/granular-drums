@@ -1,6 +1,6 @@
 // The small helpers the signature engines share (Rng, Biquad, coef, nextPow2, rem1), taken out of
-// PHASER's Phaser.hpp unchanged so the free engines (DELAY, REVERB, CHORUS) keep their sound bit for bit
-// without PHASER itself (a paid effect) in this open plug-in. Still in namespace phaser, as before.
+// PHASER's Phaser.hpp unchanged; DELAY, REVERB, CHORUS and PHASER (Phaser.hpp here) all use them.
+// Still in namespace phaser, as before.
 #pragma once
 #include <cmath>
 #include <cstdint>

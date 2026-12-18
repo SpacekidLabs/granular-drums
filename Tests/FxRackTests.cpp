@@ -75,6 +75,16 @@ public:
             expectEquals (diff, 0.0f);
         }
 
+        beginTest ("Effects are saved by number: the first four keep theirs, PHASER came after them");
+        {
+            const auto names = fx::typeNames();
+            expect (names == juce::StringArray ({ "Empty", "DIODE", "CHORUS", "DELAY", "REVERB", "PHASER" }), names.joinIntoString (","));
+            int listed = 0;
+            for (int t : fx::menuOrder)
+                listed += t > fx::none && t < fx::numTypes ? 1 : 0;
+            expectEquals (listed, fx::numTypes - 1, "every effect is in the add menu");
+        }
+
         beginTest ("Every effect at its defaults: changes the sound, keeps about its level, stays finite");
         for (int type = 1; type < fx::numTypes; ++type)
         {

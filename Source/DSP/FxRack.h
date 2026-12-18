@@ -5,14 +5,17 @@
 #include <memory>
 
 // The kit effects (mockup "GRANULAR DRUMS · effects page", layout 1 Kit rack, 2026-12-17):
-// five slots after Out, on the whole kit. Each slot holds one of the four free signature effects
-// (DIODE, CHORUS, DELAY, REVERB; MULTI's paid effects stay out of the open plug-ins), each effect
+// five slots after Out, on the whole kit. Each slot holds one of the five free signature effects
+// (DIODE, CHORUS, DELAY, REVERB, PHASER; MULTI's paid effects stay out of the open plug-ins), each effect
 // at most once. A slot has its effect, on/off, a mode, a big knob,
 // three small knobs and Mix, all host parameters (fxType0, fxOn0, fxMode0, fxA0..fxD0, fxMix0).
 // The engines are the Rack modules' C++ ports (DSP/sig, see FROM.txt).
 namespace fx
 {
-    enum Type { none, diode, chorus, delay, reverb, numTypes };
+    // Saved by number in sessions and kits: new effects go at the end
+    enum Type { none, diode, chorus, delay, reverb, phaser, numTypes };
+    // The add menu's order, MULTI's
+    constexpr int menuOrder[] = { diode, phaser, chorus, delay, reverb };
     constexpr int numSlots = 5;
     constexpr int numKnobs = 4; // the big one, then three small
     constexpr int maxModes = 8;
@@ -27,7 +30,7 @@ namespace fx
         float mix;
     };
     const Info& info (int type);
-    juce::StringArray typeNames(); // "Empty", then the four
+    juce::StringArray typeNames(); // "Empty", then the five
 
     // What a knob at v (0..1) means, for the window
     juce::String knobText (int type, int mode, int knob, float v);
@@ -61,7 +64,7 @@ namespace fx
         void reset();
         void process (juce::AudioBuffer<float>&, const Transport&);
 
-        // Samples of delay the effects that are on add (none of the four look ahead)
+        // Samples of delay the effects that are on add (none of the five look ahead)
         int getLatency() const { return latency.load(); }
         bool isEmpty() const;
 
