@@ -122,7 +122,7 @@ void GranularDrumsEditor::Globals::resized()
 }
 
 GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), sequencer (p), lockStrip (p)
+    : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), effectsPage (p), sequencer (p), lockStrip (p)
 {
     setLookAndFeel (&lookAndFeel);
     addAndMakeVisible (content);
@@ -204,9 +204,22 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     sequencer.onStepPressed = [this] (int pad) { selectPad (pad); };
     sequencer.onViewChanged = [this]
     {
+        if (sequencer.isShowingAllPads())
+            showingEffects = false; // all pads takes the room the effects were in
         layout();
         updatePadPanel();
     };
+
+    // Effects page (2026-12-17): Pads | Effects beside Random
+    padsButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    effectsButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    padsButton.onClick = [this] { showEffects (false); };
+    effectsButton.onClick = [this] { showEffects (true); };
+    padsButton.setTooltip ("The pads and the chosen pad's settings");
+    effectsButton.setTooltip ("Kit effects: up to five signature effects on the whole kit, after Out");
+    content.addAndMakeVisible (padsButton);
+    content.addAndMakeVisible (effectsButton);
+    content.addChildComponent (effectsPage);
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &soundLabel, &bpmSlider,
                                                                         &clockButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
@@ -280,9 +293,10 @@ void GranularDrumsEditor::layout()
     title.setBounds (head.removeFromLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (title.getFont(), title.getText())) + 14));
     logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
     // Right to left; a space of -2 joins two segments (their outlines overlap)
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 18 }, { &clockButton, 42, -2 }, { &bpmSlider, 80, -2 }, { &playButton, 72, 22 },
-                                        { &soundsButton, 124, 6 }, { &soundLabel, 44, 16 }, { &randomKitButton, 74, 6 }, { &saveKitButton, 56, 14 },
-                                        { &nextKitButton, 26, -2 }, { &kitButton, 140, -2 }, { &previousKitButton, 26, 0 } })
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 12 }, { &clockButton, 42, -2 }, { &bpmSlider, 76, -2 }, { &playButton, 66, 14 },
+                                        { &soundsButton, 108, 6 }, { &soundLabel, 40, 12 }, { &effectsButton, 62, -2 }, { &padsButton, 50, 12 },
+                                        { &randomKitButton, 66, 6 }, { &saveKitButton, 48, 10 },
+                                        { &nextKitButton, 24, -2 }, { &kitButton, 94, -2 }, { &previousKitButton, 24, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
         if (space < 0)
@@ -299,8 +313,11 @@ void GranularDrumsEditor::layout()
 
     const bool all = sequencer.isShowingAllPads();
     const bool locks = all && sequencer.getEditMode() == SequencerGridComponent::EditMode::locks;
-    padGrid.setVisible (! all);
-    padPanel.setVisible (! all);
+    padGrid.setVisible (! all && ! showingEffects);
+    padPanel.setVisible (! all && ! showingEffects);
+    effectsPage.setVisible (! all && showingEffects);
+    padsButton.setToggleState (! showingEffects, juce::dontSendNotification);
+    effectsButton.setToggleState (showingEffects, juce::dontSendNotification);
     lockStrip.setVisible (locks);
     if (locks)
     {
@@ -311,6 +328,7 @@ void GranularDrumsEditor::layout()
     {
         auto middle = area.removeFromTop (area.getHeight() - 132 - gap);
         area.removeFromTop (gap);
+        effectsPage.setBounds (middle);
         padGrid.setBounds (middle.removeFromLeft (400));
         middle.removeFromLeft (gap);
         padPanel.setBounds (middle);
@@ -347,6 +365,8 @@ void GranularDrumsEditor::timerCallback()
         padGrid.update();
     if (padPanel.isVisible())
         padPanel.update();
+    if (effectsPage.isVisible())
+        effectsPage.update();
     if (lockStrip.isVisible())
         lockStrip.update();
 }
@@ -401,6 +421,16 @@ void GranularDrumsEditor::updateHitPictures()
         padGrid.setPadPeaks (pad, big);
         sequencer.setPadPeaks (pad, small);
     }
+}
+
+void GranularDrumsEditor::showEffects (bool effects)
+{
+    showingEffects = effects;
+    if (effects && sequencer.isShowingAllPads())
+        sequencer.setAllPads (false); // calls layout
+    layout();
+    if (effects)
+        effectsPage.update();
 }
 
 void GranularDrumsEditor::selectPad (int pad)
@@ -460,6 +490,7 @@ void GranularDrumsEditor::chooseSound()
         menu.addItem (i + 1, names[i], true, sample != nullptr && sample->name == names[i]);
     if (names.isEmpty())
         menu.addItem (-1, "No factory sounds found: drop a sound on the waveform", false, false);
+    menu.setLookAndFeel (&lookAndFeel); // pop-ups in the plug-in's look
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundsButton).withMinimumNumColumns (2), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
     {
         if (safe != nullptr && id > 0)
@@ -500,6 +531,7 @@ void GranularDrumsEditor::showKitMenu()
     menu.addItem (openId, "Open a kit file...");
     menu.addItem (folderId, "Show your kits folder");
 
+    menu.setLookAndFeel (&lookAndFeel); // pop-ups in the plug-in's look
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (kitButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this), kits] (int id)
     {
         if (safe == nullptr || id == 0)

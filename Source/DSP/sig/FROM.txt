@@ -1,0 +1,4 @@
+The four free signature effect engines (DIODE, CHORUS, DELAY, REVERB; MULTI's paid ones stay out
+of the open plug-ins),, copied from SpacekidLabs/spacekidlabs-rack src/ at 6c2d182
+(the Rack modules' C++ ports of the plugins, matched bit for bit there).
+Chorus.hpp: reset() keeps the delay lines' buffers (no allocation on the audio thread); same sound.

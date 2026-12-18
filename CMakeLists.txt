@@ -60,6 +60,8 @@ target_sources(GranularDrums
         Source/DSP/SampleCodec.h
         Source/DSP/SampleData.h
         Source/DSP/PadDrive.h
+        Source/DSP/FxRack.cpp
+        Source/DSP/FxRack.h
         Source/DSP/PadRole.h
         Source/DSP/PadEngine.cpp
         Source/DSP/PadEngine.h
@@ -84,6 +86,8 @@ target_sources(GranularDrums
         Source/UI/SequencerGridComponent.cpp
         Source/UI/SequencerGridComponent.h
         Source/UI/PadPanel.cpp
+        Source/UI/EffectsPage.cpp
+        Source/UI/EffectsPage.h
         Source/UI/PadPanel.h
         Source/UI/Theme.h
         Source/UI/ValueSlider.h

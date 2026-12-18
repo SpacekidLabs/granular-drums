@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (branch fx-rack)
+
+- **Kit effects.** A new **Pads | Effects** switch in the top bar. The Effects page has five slots after Out, for the whole kit, and starts empty: click a slot to pick one of the four free SpaceKidLabs signature effects (DIODE, CHORUS, DELAY, REVERB). Each effect can be in the rack once. Every slot has a mode, a big knob, three small ones, Mix, on/off and ×. DELAY times are note lengths that follow the DAW's tempo, or the plug-in's with INT.
+- The effects are saved with the session and with kits. Kits and sessions from before open with the rack empty.
+- Dragged-out loops and one-shots go through the kit effects too.
+
 ## 0.6.1
 
 - The macOS installer is now signed with a Developer ID and notarized by Apple: it opens with no "unidentified developer" warning, and there is no Open Anyway step any more.

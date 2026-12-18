@@ -79,8 +79,46 @@ int main (int argc, char* argv[])
         }
         if (args.containsOption ("--crowded")) // a random kit and sound, pads often close together
             rig.proc.randomizeKitAndSound();
+        if (args.containsOption ("--effects")) // the kit effects, by name: --effects=comp,diode,crush-off,delay,reverb
+        {
+            auto& state = rig.proc.getAPVTS();
+            auto set = [&] (const juce::String& id, float v) { auto* p = state.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+            const auto names = juce::StringArray::fromTokens (args.getValueForOption ("--effects"), ",", "");
+            for (int s = 0; s < juce::jmin (fx::numSlots, names.size()); ++s)
+            {
+                const auto name = names[s].upToFirstOccurrenceOf ("-", false, false).toUpperCase();
+                const int type = fx::typeNames().indexOf (name);
+                if (type <= 0)
+                    continue;
+                const auto& info = fx::info (type);
+                set (fx::paramId ("fxType", s), (float) type);
+                set (fx::paramId ("fxOn", s), names[s].endsWith ("-off") ? 0.0f : 1.0f);
+                set (fx::paramId ("fxMode", s), (float) info.defaultMode);
+                const char* ids[] = { "fxA", "fxB", "fxC", "fxD" };
+                for (int k = 0; k < fx::numKnobs; ++k)
+                    set (fx::paramId (ids[k], s), info.defaults[(size_t) k]);
+                set (fx::paramId ("fxMix", s), info.mix);
+            }
+        }
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
         gdtest::pumpMessages (4000);
+        auto press = [&] (const juce::String& text)
+        {
+            std::function<juce::Button* (juce::Component&)> find = [&] (juce::Component& c) -> juce::Button*
+            {
+                if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getButtonText() == text)
+                    return b;
+                for (auto* child : c.getChildren())
+                    if (auto* found = find (*child))
+                        return found;
+                return nullptr;
+            };
+            if (auto* button = find (*editor))
+                button->triggerClick();
+            gdtest::pumpMessages (500);
+        };
+        if (args.containsOption ("--effects") || args.containsOption ("--effects-page"))
+            press ("Effects");
         if (args.containsOption ("--allpads"))
         {
             // Press "All pads", as a user would
@@ -153,6 +191,102 @@ int main (int argc, char* argv[])
     if (args.containsOption ("--render-kits"))
         return renderFactoryKits (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--render-kits")));
 
+    if (args.containsOption ("--fx-makeup"))
+    {
+        // The makeup table's rows: each effect at its default knobs, Mix 0 .. 100 %, the dB that
+        // bring it back to the dry loop's RMS, averaged over the factory kits (makeup off)
+        fx::setMakeupForTests (false);
+        gdtest::Rig rig (48000.0, 512);
+        rig.proc.setMasterBypassForTests (false);
+        auto rmsOf = [] (const juce::AudioBuffer<float>& b)
+        {
+            const float l = b.getRMSLevel (0, 0, b.getNumSamples()), r = b.getRMSLevel (1, 0, b.getNumSamples());
+            return gdtest::db (std::sqrt (0.5f * (l * l + r * r)));
+        };
+        const auto kits = GranularDrumsProcessor::getKits();
+        std::array<std::array<double, 11>, fx::numTypes> sum {};
+        const int numKits = GranularDrumsProcessor::getNumFactoryKits();
+        for (int k = 1; k <= numKits; ++k)
+        {
+            rig.proc.loadKit (kits[(size_t) k], true);
+            gdtest::pumpMessages (3000);
+            rig.set ("fxType0", 0.0f);
+            const float dry = rmsOf (rig.proc.renderLoop());
+            for (int t = 1; t < fx::numTypes; ++t)
+            {
+                const auto& info = fx::info (t);
+                rig.set ("fxType0", (float) t);
+                rig.set ("fxOn0", 1.0f);
+                rig.set ("fxMode0", (float) info.defaultMode);
+                const char* ids[] = { "fxA0", "fxB0", "fxC0", "fxD0" };
+                for (int i = 0; i < fx::numKnobs; ++i)
+                    rig.set (ids[i], info.defaults[(size_t) i]);
+                for (int m = 0; m <= 10; ++m)
+                {
+                    rig.set ("fxMix0", (float) m / 10.0f);
+                    sum[(size_t) t][(size_t) m] += dry - rmsOf (rig.proc.renderLoop());
+                }
+            }
+            rig.set ("fxType0", 0.0f);
+            std::cerr << "." << std::flush;
+        }
+        std::cerr << std::endl;
+        for (int t = 1; t < fx::numTypes; ++t)
+        {
+            juce::String row ("        { ");
+            for (int m = 0; m <= 10; ++m)
+            {
+                const double v = sum[(size_t) t][(size_t) m] / numKits;
+                row << juce::String (v, 1) << "f" << (m < 10 ? ", " : "");
+            }
+            std::cout << row << " }, // " << fx::info (t).name << std::endl;
+        }
+        return 0;
+    }
+
+    if (args.containsOption ("--fx-levels"))
+    {
+        // Each factory kit's loop into the kit effects, then each effect at its defaults on it
+        gdtest::Rig rig (48000.0, 512);
+        rig.proc.setMasterBypassForTests (false);
+        auto stats = [] (const juce::AudioBuffer<float>& b)
+        {
+            const float peak = juce::jmax (b.getMagnitude (0, 0, b.getNumSamples()), b.getMagnitude (1, 0, b.getNumSamples()));
+            const float r = std::sqrt (0.5f * (b.getRMSLevel (0, 0, b.getNumSamples()) * b.getRMSLevel (0, 0, b.getNumSamples())
+                                               + b.getRMSLevel (1, 0, b.getNumSamples()) * b.getRMSLevel (1, 0, b.getNumSamples())));
+            return std::pair { gdtest::db (peak), gdtest::db (r) };
+        };
+        const auto kits = GranularDrumsProcessor::getKits();
+        juce::String header ("kit                 in pk/rms");
+        for (int t = 1; t < fx::numTypes; ++t)
+            header << "  " << juce::String (fx::info (t).name).paddedRight (' ', 7);
+        std::cout << header << "   (each effect: rms change dB / peak dBFS)" << std::endl;
+        for (int k = 1; k <= GranularDrumsProcessor::getNumFactoryKits(); ++k)
+        {
+            rig.proc.loadKit (kits[(size_t) k], true);
+            gdtest::pumpMessages (3000);
+            rig.set ("fxType0", 0.0f);
+            const auto [pk, r] = stats (rig.proc.renderLoop());
+            juce::String line = kits[(size_t) k].name.substring (0, 18).paddedRight (' ', 19) + juce::String (pk, 1).paddedLeft (' ', 6) + "/" + juce::String (r, 1).paddedRight (' ', 6);
+            for (int t = 1; t < fx::numTypes; ++t)
+            {
+                const auto& info = fx::info (t);
+                rig.set ("fxType0", (float) t);
+                rig.set ("fxOn0", 1.0f);
+                rig.set ("fxMode0", (float) info.defaultMode);
+                const char* ids[] = { "fxA0", "fxB0", "fxC0", "fxD0" };
+                for (int i = 0; i < fx::numKnobs; ++i)
+                    rig.set (ids[i], info.defaults[(size_t) i]);
+                rig.set ("fxMix0", info.mix);
+                const auto [wp, wr] = stats (rig.proc.renderLoop());
+                line << "  " << (juce::String (wr - r, 1) + "/" + juce::String (wp, 1)).paddedRight (' ', 7);
+            }
+            rig.set ("fxType0", 0.0f);
+            std::cout << line << std::endl;
+        }
+        return 0;
+    }
+
     if (args.containsOption ("--cpu"))
     {
         // Every pad hit four times a second for 20 seconds, as a share of one core
@@ -160,6 +294,21 @@ int main (int argc, char* argv[])
         rig.load (gdtest::hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0);
         for (int p = 0; p < 16; ++p)
             rig.set ("decay" + juce::String (p), 0.5f);
+        // --cpu --fx=pitch,comp,...: with these kit effects at their defaults
+        const auto effects = juce::StringArray::fromTokens (args.getValueForOption ("--fx"), ",", "");
+        for (int s = 0; s < juce::jmin (fx::numSlots, effects.size()); ++s)
+        {
+            const int type = fx::typeNames().indexOf (effects[s].toUpperCase());
+            if (type <= 0)
+                continue;
+            const auto& info = fx::info (type);
+            rig.set (fx::paramId ("fxType", s), (float) type);
+            rig.set (fx::paramId ("fxMode", s), (float) info.defaultMode);
+            const char* ids[] = { "fxA", "fxB", "fxC", "fxD" };
+            for (int k = 0; k < fx::numKnobs; ++k)
+                rig.set (fx::paramId (ids[k], s), info.defaults[(size_t) k]);
+            rig.set (fx::paramId ("fxMix", s), info.mix);
+        }
         std::vector<gdtest::MidiHit> hits;
         for (int k = 0; k < 80; ++k)
             for (int p = 0; p < 16; ++p)

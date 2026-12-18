@@ -100,8 +100,20 @@ juce::int64 hashOf (const void* data, size_t size) // FNV-1a
     return (juce::int64) hash;
 }
 
+// Sessions and kits from before the kit effects (2026-12-17) load with an empty rack, not the
+// one playing now
+void addMissingEffects (juce::ValueTree& state)
+{
+    for (int s = 0; s < fx::numSlots; ++s)
+        for (auto [what, value] : { std::pair<const char*, float> { "fxType", 0.0f }, { "fxOn", 1.0f }, { "fxMode", 0.0f }, { "fxA", 0.5f },
+                                    { "fxB", 0.5f }, { "fxC", 0.5f }, { "fxD", 0.5f }, { "fxMix", 0.5f } })
+            if (! state.getChildWithProperty ("id", fx::paramId (what, s)).isValid())
+                setParam (state, fx::paramId (what, s), value);
+}
+
 void migrateState (juce::ValueTree& state)
 {
+    addMissingEffects (state);
     if ((int) state.getProperty ("stateVersion", 1) >= 2)
         return;
 
@@ -196,6 +208,7 @@ GranularDrumsProcessor::GranularDrumsProcessor()
     }
     for (auto* parameter : getParameters())
         parameter->addListener (this);
+    fxRack.connect (apvts);
 }
 
 GranularDrumsProcessor::~GranularDrumsProcessor()
@@ -203,6 +216,7 @@ GranularDrumsProcessor::~GranularDrumsProcessor()
     for (auto* parameter : getParameters())
         parameter->removeListener (this);
     hostNotifier.cancelPendingUpdate();
+    latencyNotifier.cancelPendingUpdate();
     analysisEngine.cancel();
     analysisEngine.onResultReady = nullptr;
     cancelPendingUpdate();
@@ -410,7 +424,8 @@ double GranularDrumsProcessor::getTailLengthSeconds() const
     double longest = 0.0;
     for (const auto& pad : kitSettings.read())
         longest = juce::jmax (longest, 0.001 * pad.attackMs + 0.001 * pad.holdMs + pad.decay * 1.3); // the decay varies by up to 30%
-    return longest + 0.01;
+    // A delay's or a reverb's tail in the kit effects
+    return longest + 0.01 + (fxRack.isEmpty() ? 0.0 : 6.0);
 }
 
 int GranularDrumsProcessor::getNumPrograms()
@@ -445,6 +460,8 @@ void GranularDrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     padEngine.prepare (sampleRate);
     sequencer.reset();
     mackityProcessor.prepareToPlay (sampleRate);
+    fxRack.prepare (sampleRate);
+    ownBeat = 0.0;
 }
 
 void GranularDrumsProcessor::releaseResources()
@@ -541,6 +558,22 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
     mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+
+    // The kit effects, after Out (effects page, 2026-12-17). Synced sweeps and echoes follow the
+    // DAW's position, or the plugin's own beat count with INT
+    fx::Transport transport;
+    if (currentlySynced)
+    {
+        transport = { currentHostBPM, position.ppq, hostPlaying };
+    }
+    else
+    {
+        transport = { sequencerBpm.load(), ownBeat, sequencerPlaying.load() };
+        ownBeat += numSamples * sequencerBpm.load() / 60.0 / sampleRate;
+    }
+    fxRack.process (buffer, transport);
+    if (fxRack.getLatency() != getLatencySamples())
+        latencyNotifier.triggerAsyncUpdate();
 
     // For the Out meter: the loudest sample since the editor last looked
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -1348,6 +1381,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         0.8f
     ));
     
+    fx::addParameters (params);
     return { params.begin(), params.end() };
 }
 
@@ -1761,11 +1795,32 @@ juce::File GranularDrumsProcessor::exportOneShot (int pad, const juce::File& fol
         return {};
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
 
-    // Room for Mackity's filters to ring out, then the silence after is cut again
-    audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * 0.25), true, true);
+    // Room for Mackity's filters and the kit effects to ring out, then the silence after is cut again
+    auto effects = _makeExportEffects (rate);
+    const int late = effects != nullptr ? effects->getLatency() : 0;
+    audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * (effects != nullptr ? 8.0 : 0.25)) + late, true, true);
     MackityProcessor output;
     output.prepareToPlay (rate);
     output.processBlock (audio, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+    if (effects != nullptr)
+    {
+        const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
+        for (int start = 0; start < audio.getNumSamples(); start += 512)
+        {
+            const int len = juce::jmin (512, audio.getNumSamples() - start);
+            juce::AudioBuffer<float> block (audio.getArrayOfWritePointers(), 2, start, len);
+            effects->process (block, { bpm, start * bpm / 60.0 / rate, true });
+        }
+        // An effect that looks ahead delays the sound: the hit starts at the file's start
+        const int lateNow = effects->getLatency();
+        if (lateNow > 0)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                auto* d = audio.getWritePointer (ch);
+                std::memmove (d, d + lateNow, sizeof (float) * (size_t) (audio.getNumSamples() - lateNow));
+                juce::FloatVectorOperations::clear (d + audio.getNumSamples() - lateNow, lateNow);
+            }
+    }
     trimSilence (audio);
 
     folder.createDirectory();
@@ -1835,13 +1890,27 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
         engine->setPadSound (pad, padEngine.getPadSound (pad));
     MackityProcessor output;
     output.prepareToPlay (rate);
+    auto effects = _makeExportEffects (rate);
+    if (effects != nullptr)
+        tail += 6.0; // echoes and reverb settle too
 
-    const int passes = 1 + (int) std::ceil ((tail + 6.0) * rate / loopLength) + extraPasses;
-    juce::AudioBuffer<float> pass (2, loopLength);
+    // With an effect that looks ahead the sound comes later: one more pass, and the loop
+    // is read that much later, so it still starts on the one
+    int late = 0;
+    if (effects != nullptr)
+    {
+        juce::AudioBuffer<float> silence (2, 32);
+        silence.clear();
+        effects->process (silence, { bpm, 0.0, true });
+        late = juce::jmin (effects->getLatency(), loopLength);
+    }
+    const int passes = 1 + (int) std::ceil ((tail + 6.0) * rate / loopLength) + extraPasses + (late > 0 ? 1 : 0);
+    juce::AudioBuffer<float> pass (2, loopLength), previous (2, loopLength);
     constexpr int blockSize = 512;
     for (int p = 0; p < passes; ++p)
     {
         engine->restartHits();
+        previous.makeCopyOf (pass);
         pass.clear();
         size_t next = 0;
         for (int start = 0; start < loopLength; start += blockSize)
@@ -1857,9 +1926,30 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
             juce::AudioBuffer<float> block (pass.getArrayOfWritePointers(), 2, start, n);
             engine->process (block, events, kit);
             output.processBlock (block, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+            if (effects != nullptr)
+                effects->process (block, { bpm, (start + (double) p * loopLength) / samplesPerBeat, true });
         }
     }
-    return pass;
+    if (late == 0)
+        return pass;
+    juce::AudioBuffer<float> shifted (2, loopLength);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        shifted.copyFrom (ch, 0, previous, ch, late, loopLength - late);
+        shifted.copyFrom (ch, loopLength - late, pass, ch, 0, late);
+    }
+    return shifted;
+}
+
+// A second rack for drag-outs, with the window's settings; none when the rack is empty
+std::unique_ptr<fx::Rack> GranularDrumsProcessor::_makeExportEffects (double rate) const
+{
+    if (fxRack.isEmpty())
+        return {};
+    auto rack = std::make_unique<fx::Rack>();
+    rack->connect (const_cast<juce::AudioProcessorValueTreeState&> (apvts));
+    rack->prepare (rate);
+    return rack;
 }
 
 juce::File GranularDrumsProcessor::exportLoop (const juce::File& folder) const

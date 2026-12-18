@@ -5,6 +5,7 @@
 #include "DSP/PadEngine.h"
 #include "DSP/PatternTools.h"
 #include "DSP/MackityProcessor.h"
+#include "DSP/FxRack.h"
 #include <optional>
 
 class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorParameter::Listener
@@ -235,6 +236,15 @@ private:
         GranularDrumsProcessor& owner;
     };
     HostNotifier hostNotifier { *this };
+
+    // The kit effects' latency (if one ever looks ahead) goes to the host on the message thread
+    struct LatencyNotifier : juce::AsyncUpdater
+    {
+        explicit LatencyNotifier (GranularDrumsProcessor& p) : owner (p) {}
+        void handleAsyncUpdate() override { owner.setLatencySamples (owner.fxRack.getLatency()); }
+        GranularDrumsProcessor& owner;
+    };
+    LatencyNotifier latencyNotifier { *this };
     std::atomic<int> stateChangeCount { 0 };
     bool restoringSession = false;
     void _stateChanged();
@@ -268,6 +278,9 @@ private:
     PadEventList blockEvents;
     KitSettingsReader kitSettings;
     MackityProcessor mackityProcessor;
+    fx::Rack fxRack;
+    double ownBeat = 0.0; // the beat count fxRack follows with INT
+    std::unique_ptr<fx::Rack> _makeExportEffects (double rate) const;
     std::array<std::atomic<float>, 2> outputPeaks {};
     std::atomic<bool> masterBypassForTests { false };
     std::atomic<float>* distortionDrive;

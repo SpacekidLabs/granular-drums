@@ -5,6 +5,7 @@
 #include "UI/MainWaveformDisplay.h"
 #include "UI/PadGridComponent.h"
 #include "UI/PadPanel.h"
+#include "UI/EffectsPage.h"
 #include "UI/SequencerGridComponent.h"
 #include "UI/SpaceKidLabsLogo.h"
 #include "UI/UpdateBanner.h"
@@ -22,6 +23,8 @@ public:
 
     void selectPad (int pad);
     SequencerGridComponent& getSequencer() { return sequencer; }
+    EffectsPage& getEffectsPage() { return effectsPage; }
+    bool isShowingEffects() const { return showingEffects; }
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -69,12 +72,16 @@ private:
     juce::Component content;
     juce::Label title, soundLabel;
     SpaceKidLabsLogo logo;
+    juce::TextButton padsButton { "Pads" }, effectsButton { "Effects" };
+    bool showingEffects = false; // the Effects page in place of the pads and the pad panel
+    void showEffects (bool);
     juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, clockButton { "INT" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;
     PadGridComponent padGrid;
     PadPanel padPanel;
+    EffectsPage effectsPage;
     SequencerGridComponent sequencer;
     LockStrip lockStrip;
     UpdateBanner updateBanner { "granular-drums", "Granular Drums", JucePlugin_VersionString };
