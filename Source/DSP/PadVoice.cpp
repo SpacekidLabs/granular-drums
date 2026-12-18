@@ -1,4 +1,5 @@
 #include "PadVoice.h"
+#include <bit>
 #include <cmath>
 
 namespace
@@ -54,6 +55,9 @@ inline float interpolateCubic (float ym1, float y0, float y1, float y2, float fr
 
 inline float readSource (const float* data, int length, int index, float frac)
 {
+    // Away from the ends no tap needs keeping inside the sample
+    if (index >= 1 && index + 2 < length)
+        return interpolateCubic (data[index - 1], data[index], data[index + 1], data[index + 2], frac);
     auto at = [data, length] (int i) { return data[juce::jlimit (0, length - 1, i)]; };
     return interpolateCubic (at (index - 1), at (index), at (index + 1), at (index + 2), frac);
 }
@@ -119,8 +123,7 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     mainPlayhead = 0.0;
     directPlayhead = 0.0;
     samplesUntilNextGrain = 0.0;
-    for (auto& g : grains)
-        g.active = false;
+    activeGrains = 0;
 }
 
 void PadVoice::fadeOut()
@@ -142,12 +145,14 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
 {
     const int sourceLength = sound->audio.getNumSamples();
 
-    for (auto& g : grains)
+    // The first free grain
+    const auto freeGrains = ~activeGrains;
+    if (freeGrains == 0)
+        return;
+    const int index = std::countr_zero (freeGrains);
+    activeGrains |= juce::uint64 (1) << index;
+    auto& g = grains[(size_t) index];
     {
-        if (g.active)
-            continue;
-
-        g.active = true;
         const double progress = decayPhase;
 
         const double jitterSamples = juce::jmin (sound->sampleRate * s.grainSprayMs * 0.001, sourceLength * 0.25);
@@ -179,7 +184,6 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
         const float angle = juce::MathConstants<float>::pi * 0.25f * (1.0f + pan);
         g.panL = std::cos (angle);
         g.panR = std::sin (angle);
-        return;
     }
 }
 
@@ -212,6 +216,13 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const int transientEndFade = (int) (sampleRate * 0.020);
     const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
 
+    // The same for the whole block: read once, not past every write to the output
+    const auto& shape = sound->shape;
+    const int filterStages = shape.filterStages;
+    const bool highPass = shape.filter == PadFilter::highPass;
+    const float level = sound->gain * velocityGain;
+    const bool mono = s.mono;
+
     auto curve = [this] (double length, double power)
     {
         const double progress = length > 0.0 ? juce::jmin (1.0, phase / length) : 1.0;
@@ -235,7 +246,6 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         // Hold the playhead near the end, so the tail stays granular
         mainPlayhead = juce::jmin (mainPlayhead, maxPlayhead);
 
-        const double filterCurve = cube (1.0 - filterPhase);
         const double densityCurve = cube (1.0 - densityPhase) * (1.0 - densityPhase);
         const double density = s.grainDensity * (sparsest + (1.0 - sparsest) * densityCurve);
 
@@ -243,16 +253,27 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         {
             const double semitones = s.pitch + s.pitchMacro + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
             const double ratio = std::pow (2.0, semitones / 12.0);
-            pitch = sourceStep * ratio * std::pow (2.0, sound->shape.pitch / 12.0);
-            bodyStep = sound->shape.bodyHz * ratio / sampleRate;
+            pitch = sourceStep * ratio * std::pow (2.0, shape.pitch / 12.0);
+            bodyStep = shape.bodyHz * ratio / sampleRate;
 
             cutoffNow += (s.cutoff - cutoffNow) * controlSmoothing;
             resonanceNow += (s.resonance - resonanceNow) * controlSmoothing;
-            const double cutoff = cutoffNow * std::pow (2.0, sound->shape.sweepOctaves * filterCurve - filterDarkening);
+            const double filterCurve = cube (1.0 - filterPhase);
+            const double cutoff = cutoffNow * std::pow (2.0, shape.sweepOctaves * filterCurve - filterDarkening);
             filterG = std::tan (juce::MathConstants<double>::pi * juce::jlimit (0.0002, 0.45, cutoff / sampleRate));
+
+            // Only g and the resonance change them, and those change only here
+            const double g = filterG;
+            const double r = 1.0 / resonanceNow;
+            for (int stage = 0; stage < 2; ++stage)
+            {
+                // The resonance belongs to the first stage
+                const double damping = stage == 0 ? r : 1.0 / 0.707;
+                filterDampingPlusG[stage] = damping + g;
+                filterA1[stage] = 1.0 / (1.0 + g * (g + damping));
+            }
         }
         const double g = filterG;
-        const double r = 1.0 / resonanceNow;
 
         // Up to the middle the grains fade in, from there the sample's start fades out;
         // below it the sample carries on under the grains
@@ -290,7 +311,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 const float frac = (float) (directPlayhead - index);
                 directL = readSource (sourceL, sourceLength, index, frac);
                 directR = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : directL;
-                if (s.mono)
+                if (mono)
                     directL = directR = (directL + directR) * 0.5f * 0.7071f;
                 directL *= (float) amp;
                 directR *= (float) amp;
@@ -301,10 +322,10 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         // Sparse grains are boosted, so the texture doesn't thin out with the density
         const float grainAmp = (float) (amp * (1.0 + (1.0 - densityCurve) * 1.5));
         float grainL = 0.0f, grainR = 0.0f;
-        for (auto& grain : grains)
+        for (auto playing = activeGrains; playing != 0; playing &= playing - 1)
         {
-            if (! grain.active)
-                continue;
+            const int grainIndex = std::countr_zero (playing);
+            auto& grain = grains[(size_t) grainIndex];
 
             const int index = (int) grain.position;
             if (index >= 0 && index + 1 < sourceLength)
@@ -314,7 +335,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 float l = readSource (sourceL, sourceLength, index, frac);
                 float rr = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
                 const float gainNow = window * grain.amp * grainAmp;
-                if (s.mono)
+                if (mono)
                 {
                     const float m = (l + rr) * 0.5f * 0.7071f * gainNow;
                     grainL += m;
@@ -330,26 +351,24 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             grain.position += grain.rate;
             grain.windowPhase += grain.windowInc;
             if (grain.windowPhase >= 1.0 || grain.position >= sourceLength || grain.position < 0.0)
-                grain.active = false;
+                activeGrains &= ~(juce::uint64 (1) << grainIndex);
         }
 
-        const float level = sound->gain * velocityGain;
         double out[2] = { (double) ((directL * directGain + grainL * grainGain) * level),
                           (double) ((directR * directGain + grainR * grainGain) * level) };
 
-        for (int stage = 0; stage < sound->shape.filterStages; ++stage)
+        for (int stage = 0; stage < filterStages; ++stage)
         {
-            // The resonance belongs to the first stage
-            const double damping = stage == 0 ? r : 1.0 / 0.707;
-            const double a1 = 1.0 / (1.0 + g * (g + damping));
+            const double dampingPlusG = filterDampingPlusG[stage];
+            const double a1 = filterA1[stage];
             for (int ch = 0; ch < 2; ++ch)
             {
-                const double hp = (out[ch] - (damping + g) * filterS1[stage][ch] - filterS2[stage][ch]) * a1;
+                const double hp = (out[ch] - dampingPlusG * filterS1[stage][ch] - filterS2[stage][ch]) * a1;
                 const double bp = g * hp + filterS1[stage][ch];
                 const double lp = g * bp + filterS2[stage][ch];
                 filterS1[stage][ch] = 2.0 * bp - filterS1[stage][ch];
                 filterS2[stage][ch] = 2.0 * lp - filterS2[stage][ch];
-                out[ch] = sound->shape.filter == PadFilter::highPass ? hp : lp;
+                out[ch] = highPass ? hp : lp;
             }
         }
 
@@ -368,7 +387,8 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             out[1] += body;
         }
         bodyPhase += bodyStep;
-        bodyPhase -= std::floor (bodyPhase);
+        if (bodyPhase >= 1.0 || bodyPhase < 0.0) // floor is 0 in between
+            bodyPhase -= std::floor (bodyPhase);
 
         driveStage.process (out);
 

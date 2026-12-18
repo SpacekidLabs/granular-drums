@@ -91,9 +91,14 @@ private:
     int shownKitVersion = -1;
 
     // The pads are drawn as they sound: each is rendered again when what shapes it changes
-    std::array<std::vector<float>, numPads> drawnSettings;
+    static constexpr int numHitSettings = 21; // 15 of the pad's, 6 of the kit's
+    using HitSettings = std::array<float, numHitSettings>;
+    std::array<std::array<std::atomic<float>*, numHitSettings>, numPads> hitParameters {}; // looked up once
+    std::array<HitSettings, numPads> drawnSettings {};
+    std::array<bool, numPads> settingsDrawn {}; // false: draw it again
     std::array<juce::AudioBuffer<float>, numPads> hits;
     int hitSpan = 0;
+    juce::uint32 peaksToFind = 0; // pads whose picture is out of date, by bit
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GranularDrumsEditor)
 };

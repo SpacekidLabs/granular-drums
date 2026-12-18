@@ -86,5 +86,19 @@ private:
     Pattern patternAtPress;
     bool editOpen = false; // an undo step, from mouse down to mouse up
 
+    // What the grid last drew from the processor and the view, so the timer repaints only on a change
+    struct Shown
+    {
+        int now = -2;
+        juce::uint32 playing = 0, muted = 0, soloed = 0, audible = 0;
+        Pattern pattern {};
+        std::vector<GranularDrumsProcessor::StepRef> selection;
+        EditMode editMode = EditMode::steps;
+        bool allPads = false;
+        int selectedPad = -1, lockStep = -1, lockHit = -1;
+        bool operator== (const Shown&) const = default;
+    };
+    Shown shown;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SequencerGridComponent)
 };

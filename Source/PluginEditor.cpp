@@ -383,23 +383,36 @@ bool GranularDrumsEditor::keyPressed (const juce::KeyPress& key)
 
 void GranularDrumsEditor::updateHitPictures()
 {
-    static const char* const padIds[] = { "pitch", "attack", "hold", "decay", "body", "grainSize", "grainSpray", "grainDensity",
-                                          "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono" };
-    static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth" };
-    auto& state = audioProcessor.getAPVTS();
+    // The parameters' values, found by name once rather than 30 times a second
+    if (hitParameters[0][0] == nullptr)
+    {
+        static const char* const padIds[] = { "pitch", "attack", "hold", "decay", "body", "grainSize", "grainSpray", "grainDensity",
+                                              "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono" };
+        static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth" };
+        static_assert (std::size (padIds) + std::size (globalIds) == numHitSettings);
+        auto& state = audioProcessor.getAPVTS();
+        for (int pad = 0; pad < numPads; ++pad)
+        {
+            size_t i = 0;
+            for (auto* id : padIds)
+                hitParameters[(size_t) pad][i++] = state.getRawParameterValue (id + juce::String (pad));
+            for (auto* id : globalIds)
+                hitParameters[(size_t) pad][i++] = state.getRawParameterValue (id);
+        }
+    }
 
     int rendered = 0;
     for (int pad = 0; pad < numPads; ++pad)
     {
-        std::vector<float> now;
-        for (auto* id : padIds)
-            now.push_back (state.getRawParameterValue (id + juce::String (pad))->load());
-        for (auto* id : globalIds)
-            now.push_back (state.getRawParameterValue (id)->load());
-        if (now == drawnSettings[(size_t) pad] || audioProcessor.getPadRegion (pad).lengthInSamples <= 0)
+        HitSettings now;
+        for (size_t i = 0; i < now.size(); ++i)
+            now[i] = hitParameters[(size_t) pad][i]->load();
+        if ((settingsDrawn[(size_t) pad] && now == drawnSettings[(size_t) pad]) || audioProcessor.getPadRegion (pad).lengthInSamples <= 0)
             continue;
         drawnSettings[(size_t) pad] = now;
+        settingsDrawn[(size_t) pad] = true;
         hits[(size_t) pad] = audioProcessor.renderPad (pad);
+        peaksToFind |= juce::uint32 (1) << pad;
         ++rendered;
     }
     if (rendered == 0)
@@ -411,16 +424,22 @@ void GranularDrumsEditor::updateHitPictures()
     for (const auto& hit : hits)
         longest = juce::jmax (longest, hit.getNumSamples());
     const int span = juce::jlimit (juce::roundToInt (rate * 0.25), juce::roundToInt (rate * 2.0), longest);
+    if (span != hitSpan)
+        peaksToFind = (juce::uint32) ((1u << numPads) - 1); // every picture is to the new scale
     hitSpan = span;
 
+    // The others are drawn already, from the same hit at the same span
     for (int pad = 0; pad < numPads; ++pad)
     {
+        if (((peaksToFind >> pad) & 1u) == 0)
+            continue;
         WavePeaks big, small;
         big.findHit (hits[(size_t) pad], span, 90);
         small.findHit (hits[(size_t) pad], span, 40);
         padGrid.setPadPeaks (pad, big);
         sequencer.setPadPeaks (pad, small);
     }
+    peaksToFind = 0;
 }
 
 void GranularDrumsEditor::showEffects (bool effects)
@@ -469,8 +488,9 @@ void GranularDrumsEditor::updateSound()
             padGrid.setPadWaveformData (pad, nullptr, 0, 0);
             sequencer.setPadWaveformData (pad, nullptr, 0, 0);
             hits[(size_t) pad] = {};
+            peaksToFind |= juce::uint32 (1) << pad;
         }
-        drawnSettings[(size_t) pad].clear(); // drawn again from the new sound
+        settingsDrawn[(size_t) pad] = false; // drawn again from the new sound
     }
     updateHitPictures();
 }

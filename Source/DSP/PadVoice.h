@@ -54,7 +54,6 @@ private:
         float amp = 1.0f;
         float panL = 1.0f;
         float panR = 1.0f;
-        bool active = false;
     };
 
     // Scaled by the Variation knob, so it's zero when that is
@@ -64,6 +63,7 @@ private:
     void spawnGrain (double startPos, double rate, const PadSettings&);
 
     std::array<Grain, 64> grains;
+    juce::uint64 activeGrains = 0; // bit i: grains[i] plays. Walked low to high, as the array is
     PadSound::Ptr sound;
     StepLocks locks;
     VoiceRandom character; // the same for every hit of a sound
@@ -101,6 +101,9 @@ private:
     double pitch = 1.0;
     double bodyStep = 0.0;
     double filterG = 0.0;
+    // From filterG and the resonance, by filter stage: the damping plus g, and 1 / (1 + g (g + damping))
+    double filterDampingPlusG[2] = {};
+    double filterA1[2] = {};
 
     float velocityGain = 1.0f;
     double velocityDarkening = 0.0;

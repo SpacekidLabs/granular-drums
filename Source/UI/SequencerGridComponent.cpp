@@ -78,6 +78,29 @@ void SequencerGridComponent::update()
     }
     if (! densitySlider.isMouseButtonDown())
         densitySlider.setValue (processor.getPatternDensity(), juce::dontSendNotification);
+
+    // A full repaint of the grid 30 times a second costs, so only when what it shows has moved:
+    // the playing step, a pad lighting up, an edit
+    Shown next;
+    next.now = processor.isSequencerRunning() ? processor.getCurrentActiveStep() : -1;
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        const auto bit = juce::uint32 (1) << pad;
+        next.playing |= processor.isPadPlaying (pad) ? bit : 0u;
+        next.muted |= processor.isPadMuted (pad) ? bit : 0u;
+        next.soloed |= processor.isPadSoloed (pad) ? bit : 0u;
+        next.audible |= processor.isPadAudible (pad) ? bit : 0u;
+    }
+    next.pattern = processor.getPattern();
+    next.selection = processor.stepSelection;
+    next.editMode = editMode;
+    next.allPads = allPads;
+    next.selectedPad = selectedPad;
+    next.lockStep = lockStep;
+    next.lockHit = lockHit;
+    if (next == shown)
+        return;
+    shown = std::move (next);
     repaint (gridArea);
 }
 
