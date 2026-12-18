@@ -1,10 +1,12 @@
 # Granular Drums
 
-Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, eight factory kits plus an empty Init and your own kit files, MIDI, seamless WAV loop and one-shot export, and master character processing.
+Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, eight factory kits plus an empty Init and your own kit files, MIDI, seamless WAV loop and one-shot export, master character processing, and up to five kit effects (DIODE, PHASER, CHORUS, DELAY, REVERB).
 
 ![Granular Drums with the Boom Bap kit: the waveform with numbered pads, the kit and output knobs, the 16 pads, the pad panel and the steps](docs/screenshot.png)
 
 ![All pads view: every pad's row of steps, with a dice, mute and solo](docs/screenshot-all-pads.png)
+
+![Kit effects: five slots after Out, here DIODE, PHASER, CHORUS, DELAY and REVERB](docs/screenshot-effects.png)
 
 Watch and listen: [Granular Drums turning recordings into drum kits](https://www.youtube.com/watch?v=LrACvah7EgM).
 
@@ -13,7 +15,7 @@ Watch and listen: [Granular Drums turning recordings into drum kits](https://www
 You need a Mac with macOS 11 or later (Apple Silicon or Intel) and a DAW that hosts VST3, CLAP or AU instruments (AU is for Logic Pro and GarageBand).
 
 1. Download `Granular-Drums-<version>-universal.pkg` from [Releases](https://github.com/SpacekidLabs/granular-drums/releases).
-2. Open it. The installer isn't signed with an Apple developer certificate, so macOS blocks it the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 14 or earlier you can instead right-click the file and choose **Open**.
+2. Open it. The installer is signed and notarized by Apple, so it opens like any other.
 3. Restart your DAW or rescan its plug-ins. Granular Drums shows up as an instrument.
 
 It installs these three plug-ins, and the factory sounds once for all three:

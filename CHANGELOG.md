@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased (branch fx-rack)
+## 0.7.0
 
-- **Kit effects.** A new **Pads | Effects** switch in the top bar. The Effects page has five slots after Out, for the whole kit, and starts empty: click a slot to pick one of the four free SpaceKidLabs signature effects (DIODE, CHORUS, DELAY, REVERB). Each effect can be in the rack once. Every slot has a mode, a big knob, three small ones, Mix, on/off and ×. DELAY times are note lengths that follow the DAW's tempo, or the plug-in's with INT.
+Kit effects, and a lighter, smoother plug-in.
+
+- **Kit effects.** A new **Pads | Effects** switch in the top bar. The Effects page has five slots after Out, for the whole kit, and starts empty: click a slot to pick one of the five free SpaceKidLabs signature effects (DIODE, PHASER, CHORUS, DELAY, REVERB). Each effect can be in the rack once. Every slot has a mode, a big knob, three small ones, Mix, on/off and ×. DELAY times and PHASER's Sync sweep follow the DAW's tempo, or the plug-in's with INT; PHASER's Hits mode moves with the drums.
 - The effects are saved with the session and with kits. Kits and sessions from before open with the rack empty.
 - Dragged-out loops and one-shots go through the kit effects too.
+- **Uses about 40% less CPU** for the same sound, bit for bit: the grains only work on the ones that are playing.
+- The window redraws less: the steps only when something in them changes, the pad pictures only for the pad that changed.
+- Long kit names end in … inside the kit box instead of running under the arrows.
+- In DAW mode the BPM box shows the DAW's tempo on grey, with the same outline as Play and DAW, instead of looking faded and broken.
+- The effect menu opens where you click.
 
 ## 0.6.1
 
