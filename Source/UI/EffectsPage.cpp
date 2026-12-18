@@ -417,7 +417,9 @@ void EffectsPage::showAddMenu (int slot)
         menu.addItem (item);
     }
     menu.setLookAndFeel (&getLookAndFeel()); // pop-ups in the plug-in's look
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (slots[slot]),
+    // At the click: aimed at the whole slot, which is tall, it opened above it, far from the pointer
+    const auto mouse = juce::Desktop::getMousePosition();
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (slots[slot]).withTargetScreenArea ({ mouse, mouse }),
                         [safe = juce::Component::SafePointer<EffectsPage> (this), slot] (int id)
     {
         if (safe != nullptr && id > 0)
