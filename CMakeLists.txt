@@ -124,6 +124,11 @@ if(NOT APPLE)
     target_compile_definitions(GranularDrums PUBLIC JUCE_USE_MP3AUDIOFORMAT=1)
 endif()
 
+# MSVC's <cmath> only has M_PI (the ODD DIODE engine in DSP/sig uses it) when asked for
+if(MSVC)
+    target_compile_definitions(GranularDrums PUBLIC _USE_MATH_DEFINES)
+endif()
+
 # Link to JUCE modules
 target_link_libraries(GranularDrums
     PRIVATE

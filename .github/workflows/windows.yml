@@ -35,7 +35,12 @@ jobs:
       - name: Build the VST3 and CLAP
         run: |
           cmake -B build -A x64 -DGRANULARDRUMS_DEV_SOUNDS=OFF
-          cmake --build build --config Release --parallel
+          set -o pipefail
+          cmake --build build --config Release --parallel 2>&1 | tee "$RUNNER_TEMP/build.log" || {
+            # the compiler's errors as annotations: readable without signing in to see the log
+            grep -E '(fatal )?error [A-Z]+[0-9]+' "$RUNNER_TEMP/build.log" | sort -u | head -10 | sed 's/^/::error::/'
+            exit 1
+          }
 
       - name: Run pluginval on the VST3
         continue-on-error: true
