@@ -631,12 +631,34 @@ void GranularDrumsEditor::saveKit()
     });
 }
 
-bool GranularDrumsEditor::isKit (const juce::StringArray& files)
+// Some Linux hosts and file managers (Flatpak DAWs, Bitwig's browser) hand over dropped files as
+// file:// URIs with %20-style escapes, or with a stray \r from text/uri-list, instead of plain paths
+// (granular-drums#54). Turn every entry into a plain path; ones that already are stay as they are.
+static juce::StringArray droppedPaths (const juce::StringArray& files)
 {
-    return files.size() == 1 && files[0].endsWithIgnoreCase (GranularDrumsProcessor::kitExtension);
+    juce::StringArray out;
+    for (auto f : files)
+    {
+        f = f.trim();
+        if (f.startsWithIgnoreCase ("file://"))
+        {
+            f = juce::URL::removeEscapeChars (f.substring (7));
+            if (! f.startsWithChar ('/')) // file://host/path
+                f = f.fromFirstOccurrenceOf ("/", true, false);
+        }
+        if (f.isNotEmpty())
+            out.add (f);
+    }
+    return out;
 }
 
-bool GranularDrumsEditor::isInterestedInFileDrag (const juce::StringArray& files) { return isKit (files) || MainWaveformDisplay::canLoad (files); }
+bool GranularDrumsEditor::isKit (const juce::StringArray& files)
+{
+    const auto paths = droppedPaths (files);
+    return paths.size() == 1 && paths[0].endsWithIgnoreCase (GranularDrumsProcessor::kitExtension);
+}
+
+bool GranularDrumsEditor::isInterestedInFileDrag (const juce::StringArray& files) { return isKit (files) || MainWaveformDisplay::canLoad (droppedPaths (files)); }
 
 void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int, int)
 {
@@ -645,9 +667,10 @@ void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int, in
 
 void GranularDrumsEditor::fileDragExit (const juce::StringArray&) { waveform.setDropHint ({}); }
 
-void GranularDrumsEditor::filesDropped (const juce::StringArray& files, int, int)
+void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int, int)
 {
     waveform.setDropHint ({});
+    const auto files = droppedPaths (dropped);
     if (isKit (files))
     {
         showKitError (audioProcessor.loadKit (juce::File (files[0])));
