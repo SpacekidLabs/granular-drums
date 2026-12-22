@@ -6,6 +6,7 @@
 #include "UI/PadGridComponent.h"
 #include "UI/PadPanel.h"
 #include "UI/EffectsPage.h"
+#include "UI/MixerPage.h"
 #include "UI/SequencerGridComponent.h"
 #include "UI/SpaceKidLabsLogo.h"
 #include "UI/UpdateBanner.h"
@@ -23,8 +24,15 @@ public:
 
     void selectPad (int pad);
     SequencerGridComponent& getSequencer() { return sequencer; }
+    void tickForBench() { timerCallback(); }
     EffectsPage& getEffectsPage() { return effectsPage; }
-    bool isShowingEffects() const { return showingEffects; }
+    MixerPage& getMixerPage() { return mixerPage; }
+
+    // What is between the waveform and the steps. The kit row is over the pads and the
+    // effects; the Mixer has the room of both
+    enum class Page { pads, mixer, effects };
+    void showPage (Page);
+    Page getPage() const { return page; }
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -45,6 +53,10 @@ private:
         GranularDrumsProcessor& processor;
         juce::OwnedArray<ValueSlider> sliders; // the last one is Mackity's Drive
         juce::Slider level;
+        // Classic | Source, joined like Choke (mockup 1, 2026-12-22)
+        juce::OwnedArray<juce::TextButton> characterButtons;
+        std::unique_ptr<juce::ParameterAttachment> characterAttachment;
+        juce::Rectangle<int> characterName;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> levelAttachment;
         juce::Rectangle<int> mainBox, outBox, kitTitle, sweepTitle, outTitle, meterArea, levelName, levelValue;
         int divider = 0;
@@ -70,11 +82,10 @@ private:
     juce::TooltipWindow tooltips { nullptr, 700 }; // inside the editor (made in the constructor), in its look
 
     juce::Component content;
-    juce::Label title, soundLabel;
+    juce::Label title;
     SpaceKidLabsLogo logo;
-    juce::TextButton padsButton { "Pads" }, effectsButton { "Effects" };
-    bool showingEffects = false; // the Effects page in place of the pads and the pad panel
-    void showEffects (bool);
+    juce::TextButton padsButton { "Pads" }, mixerButton { "Mixer" }, effectsButton { "Effects" };
+    Page page = Page::pads;
     juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, clockButton { "INT" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
@@ -82,6 +93,7 @@ private:
     PadGridComponent padGrid;
     PadPanel padPanel;
     EffectsPage effectsPage;
+    MixerPage mixerPage;
     SequencerGridComponent sequencer;
     LockStrip lockStrip;
     UpdateBanner updateBanner { "granular-drums", "Granular Drums", JucePlugin_VersionString };
@@ -89,9 +101,10 @@ private:
     std::unique_ptr<juce::FileChooser> kitChooser;
     int selectedPad = 0;
     int shownKitVersion = -1;
+    bool shownSource = false; // the character shown
 
     // The pads are drawn as they sound: each is rendered again when what shapes it changes
-    static constexpr int numHitSettings = 21; // 15 of the pad's, 6 of the kit's
+    static constexpr int numHitSettings = 22; // 15 of the pad's, 7 of the kit's
     using HitSettings = std::array<float, numHitSettings>;
     std::array<std::array<std::atomic<float>*, numHitSettings>, numPads> hitParameters {}; // looked up once
     std::array<HitSettings, numPads> drawnSettings {};

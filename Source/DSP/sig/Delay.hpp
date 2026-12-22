@@ -77,6 +77,42 @@ struct Clipper {
 	}
 };
 
+// process() for two channels side by side (Granular Drums), each with exactly its own steps.
+inline void process2(Clipper& a, Clipper& b, const float vin[2], const Pair& p, float dt, float out[2]) {
+	float isP, nP, isN, nN;
+	model(p.up, isP, nP);
+	model(p.down, isN, nN);
+	const float nvP = nP * VT, nvN = nN * VT, rc = R * CAP;
+	const float vp[2] = {a.v, b.v};
+	float x[2] = {vp[0], vp[1]}, ep[2] = {1.f, 1.f}, en[2] = {1.f, 1.f};
+	bool go[2] = {true, true};
+	for (int it = 0; it < 8; it++) {
+		for (int k = 0; k < 2; k++)
+			if (go[k]) {
+				ep[k] = std::exp(std::min(x[k] / nvP, 80.f));
+				en[k] = std::exp(std::min(-x[k] / nvN, 80.f));
+			}
+		float step[2];
+		for (int k = 0; k < 2; k++) {
+			float i = isP * (ep[k] - 1.f) - isN * (en[k] - 1.f);
+			float di = isP * ep[k] / nvP + isN * en[k] / nvN;
+			float f = (x[k] - vp[k]) - dt * ((vin[k] - x[k]) / rc - i / CAP);
+			float df = 1.f + dt * (1.f / rc + di / CAP);
+			step[k] = f / df;
+		}
+		for (int k = 0; k < 2; k++)
+			if (go[k]) {
+				x[k] -= step[k];
+				go[k] = !(std::fabs(step[k]) < 1e-7f);
+			}
+		if (!go[0] && !go[1]) break;
+	}
+	for (int k = 0; k < 2; k++)
+		if (!std::isfinite(x[k]) || std::fabs(x[k]) < 1e-20f) x[k] = 0.f;
+	a.v = out[0] = x[0];
+	b.v = out[1] = x[1];
+}
+
 static const int OS = 4;
 static const int TAPS = 16 * OS + 1;
 static const int LATENCY = 16;
@@ -111,30 +147,44 @@ struct Oversampler {
 	}
 	void up(float x, float out[OS]) {
 		int len = HLEN;
-		histPos = (histPos + len - 1) % len;
+		histPos = histPos == 0 ? len - 1 : histPos - 1;
 		hist[histPos] = x * (float) OS;
 		hist[histPos + len] = x * (float) OS;
 		const float* xs = hist + histPos;
-		for (int j = 0; j < OS; j++) {
-			int t = j == OS - 1 ? 0 : j + 1, q = j == OS - 1 ? 0 : 1;
-			float acc = 0.f;
-			while (t < TAPS) {
-				acc += h[t] * xs[q];
-				t += OS;
-				q += 1;
+		// A phase's terms one after the other
+		for (int j = 0; j < OS; j++) out[j] = 0.f;
+		for (int q = 0; q < HLEN; q++)
+			for (int j = 0; j < OS; j++) {
+				const int t = q * OS + j - (OS - 1);
+				if (t < 0 || t >= TAPS) continue;
+				out[j] = phaser::fused(out[j], h[t], xs[q]);
 			}
-			out[j] = acc;
-		}
 	}
-	float down(const float x[OS]) {
+	void pushDown(const float x[OS]) {
 		for (int k = 0; k < OS; k++) {
-			downPos = (downPos + TAPS - 1) % TAPS;
+			downPos = downPos == 0 ? TAPS - 1 : downPos - 1;
 			dn[downPos] = x[k];
 			dn[downPos + TAPS] = x[k];
 		}
+	}
+	static void down2(Oversampler& a, Oversampler& b, const float xa[OS], const float xb[OS], float out[2]) {
+		a.pushDown(xa);
+		b.pushDown(xb);
+		const float* da = a.dn + a.downPos;
+		const float* db = b.dn + b.downPos;
+		float s[2] = {-0.f, -0.f};
+		for (int i = 0; i < TAPS; i++) {
+			s[0] = phaser::fused(s[0], a.h[i], da[i]);
+			s[1] = phaser::fused(s[1], a.h[i], db[i]);
+		}
+		out[0] = s[0];
+		out[1] = s[1];
+	}
+	float down(const float x[OS]) {
+		pushDown(x);
 		const float* d = dn + downPos;
 		float s = -0.f; // Rust's f32 sum starts at -0.0
-		for (int i = 0; i < TAPS; i++) s += h[i] * d[i];
+		for (int i = 0; i < TAPS; i++) s = phaser::fused(s, h[i], d[i]);
 		return s;
 	}
 };
@@ -158,8 +208,8 @@ struct Stage {
 		dcX = dcY = 0.f;
 		for (float& v : late) v = 0.f;
 	}
-	float raw(float x, const Pair& p, float drive, float dt) {
-		float norm = 1.f / (knee(p.up) + knee(p.down));
+	static float normOf(const Pair& p) { return 1.f / (knee(p.up) + knee(p.down)); }
+	float raw(float x, const Pair& p, float norm, float drive, float dt) {
 		float hi[OS];
 		os.up(x, hi);
 		float out[OS];
@@ -167,15 +217,17 @@ struct Stage {
 		return os.down(out);
 	}
 	inline float run(float x, const Calibration& cal, float amount, float sr, float dcR);
+	static inline void run2(Stage& a, Stage& b, float y[2], const Calibration& cal, float amount, float sr, float dcR);
 };
 
 struct Calibration {
 	Pair pair;
+	float norm;
 	float gain[STEPS + 1];
-	Calibration() : pair(SOFT) {
+	Calibration() : pair(SOFT), norm(Stage::normOf(SOFT)) {
 		for (float& g : gain) g = 1.f;
 	}
-	Calibration(const Pair& p, float sr) : pair(p) {
+	Calibration(const Pair& p, float sr) : pair(p), norm(Stage::normOf(p)) {
 		for (float& g : gain) g = 1.f;
 		for (int k = 1; k <= STEPS; k++) {
 			float drive = driveFor(pair, (float) k / (float) STEPS);
@@ -184,7 +236,7 @@ struct Calibration {
 			float a = 0.f, b = 0.f;
 			for (size_t t = 0; t < n + LATENCY; t++) {
 				float x = 0.0316f * std::sin(TAU * 1000.f * (float) t / sr);
-				float y = s->raw(x, pair, drive, 1.f / (sr * (float) OS));
+				float y = s->raw(x, pair, norm, drive, 1.f / (sr * (float) OS));
 				if (t >= n / 2 + LATENCY) {
 					float xi = 0.0316f * std::sin(TAU * 1000.f * (float) (t - LATENCY) / sr);
 					a += xi * xi;
@@ -216,12 +268,45 @@ inline float Stage::run(float x, const Calibration& cal, float amount, float sr,
 		}
 		return clean;
 	}
-	float w = raw(x, cal.pair, driveFor(cal.pair, amount), 1.f / (sr * (float) OS)) * cal.makeUp(amount);
+	float w = raw(x, cal.pair, cal.norm, driveFor(cal.pair, amount), 1.f / (sr * (float) OS)) * cal.makeUp(amount);
 	float b = w - dcX + dcR * dcY;
 	dcX = w;
 	dcY = std::fabs(b) < 1e-20f ? 0.f : b;
 	float m = std::min(std::max(amount * 10.f, 0.f), 1.f);
 	return clean + (b - clean) * m;
+}
+
+// run() for two channels side by side: the same samples.
+inline void Stage::run2(Stage& a, Stage& b, float y[2], const Calibration& cal, float amount, float sr, float dcR) {
+	if (amount <= 0.f) {
+		y[0] = a.run(y[0], cal, amount, sr, dcR);
+		y[1] = b.run(y[1], cal, amount, sr, dcR);
+		return;
+	}
+	const float drive = driveFor(cal.pair, amount), dt = 1.f / (sr * (float) OS), up = cal.makeUp(amount), m = std::min(std::max(amount * 10.f, 0.f), 1.f);
+	Stage* st[2] = {&a, &b};
+	float hi[2][OS], out[2][OS], w[2];
+	a.os.up(y[0], hi[0]);
+	b.os.up(y[1], hi[1]);
+	for (int k = 0; k < OS; k++) {
+		const float vin[2] = {hi[0][k] * drive * 0.5f, hi[1][k] * drive * 0.5f};
+		float v[2];
+		process2(a.clip, b.clip, vin, cal.pair, dt, v);
+		out[0][k] = v[0] * cal.norm;
+		out[1][k] = v[1] * cal.norm;
+	}
+	Oversampler::down2(a.os, b.os, out[0], out[1], w);
+	for (int k = 0; k < 2; k++) {
+		Stage& s = *st[k];
+		float clean = s.late[s.pos];
+		s.late[s.pos] = y[k];
+		s.pos = (s.pos + 1) % LATENCY;
+		float wet = w[k] * up;
+		float bb = wet - s.dcX + dcR * s.dcY;
+		s.dcX = wet;
+		s.dcY = std::fabs(bb) < 1e-20f ? 0.f : bb;
+		y[k] = clean + (bb - clean) * m;
+	}
 }
 
 // Worked out once per sample rate (as the plugin's cache).
@@ -278,17 +363,17 @@ inline float stagesFor(float dark) { return BRIGHT_STAGES * std::pow(2.f, -2.f *
 inline float lerp(float a, float b, float t) { return a + (b - a) * std::min(std::max(t, 0.f), 1.f); }
 
 struct Line {
-	std::vector<float> buf;
+	phaser::Zeroed buf;
 	size_t mask = 0, w = 0;
 	void init(size_t len) {
 		size_t n = phaser::nextPow2(len);
-		buf.assign(n, 0.f);
+		buf.init(n);
 		mask = n - 1;
 		w = 0;
 	}
 	void push(float v) {
 		if (std::fabs(v) < 1e-20f || !std::isfinite(v)) v = 0.f;
-		buf[w] = v;
+		buf.write(w, v);
 		w = (w + 1) & mask;
 	}
 	float read(float d) const {
@@ -304,7 +389,7 @@ struct Line {
 		float c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
 		return ((c3 * f + c2) * f + c1) * f + x0;
 	}
-	void clear() { std::fill(buf.begin(), buf.end(), 0.f); }
+	void clear() { buf.clear(w); }
 };
 
 inline float lncosh(float x) {
@@ -500,7 +585,14 @@ struct Engine {
 		}
 	}
 
+	// Granular Drums: every number here comes from these alone, and nothing else changes them
+	float prepared[6] = {-1.f, -1.f, -1.f, -1.f, -1.f, -1.f};
+	Mode preparedMode = TAPE;
 	void prepare(const Controls& c) {
+		const float knobs[6] = {c.time, c.tone, c.age, c.dark, c.band, 0.f};
+		if (active == preparedMode && std::equal(knobs, knobs + 6, prepared)) return;
+		std::copy(knobs, knobs + 6, prepared);
+		preparedMode = active;
 		float tone = std::min(std::max(c.tone, 200.f), sr * 0.45f);
 		float cut = std::min(std::min(lerp(13000.f, 5200.f, c.age), tone), sr * 0.45f);
 		stages = stagesFor(c.dark);
@@ -603,8 +695,8 @@ struct Engine {
 					float l = h.lp1.run(raw);
 					y[i] = l - h.hp1.run(l);
 				}
-				y[i] = h.dio.run(y[i], lopsided, c.diode, sr, dcR);
 			}
+			diode::Stage::run2(ch[0].dio, ch[1].dio, y, lopsided, c.diode, sr, dcR);
 			ch[0].line.push(mid + fb * y[1]);
 			ch[1].line.push(fb * y[0]);
 			float gain = dub ? 1.f + 0.6f * c.heat : 1.f;
@@ -646,8 +738,6 @@ struct Engine {
 					float yy = h.bbd.run(input + std::min(c.feedback, 0.98f) * h.fb, step, 0.6f + 1.2f * c.drive);
 					float l = h.lp1.run(yy);
 					y = l - h.hp1.run(l);
-					y = h.dio.run(y, soft, c.diode, sr, dcR);
-					h.fb = h.sat2.run(y, 1.f + c.drive);
 				}
 				else { // DUB
 					float m = sr * 0.00015f * h.wow.next(sr);
@@ -658,12 +748,24 @@ struct Engine {
 					h.level += (y * y - h.level) * levelA;
 					float lv = std::sqrt(h.level);
 					if (lv > 0.25f) y *= std::max(0.25f / lv, 0.3f);
-					y = h.dio.run(y, lopsided, c.diode, sr, dcR);
-					float fb = lerp(c.feedback, 0.995f, c.heat * 0.85f);
-					h.line.push(input + fb * y);
-					y = y * (1.f + 0.6f * c.heat);
 				}
 				wet[i] = y;
+			}
+			// The channels don't hear each other, so their diodes can go side by side (Granular Drums)
+			if (active == BBD || active == DUB) {
+				const diode::Calibration& cal = active == BBD ? soft : lopsided;
+				if (n == 2) diode::Stage::run2(ch[0].dio, ch[1].dio, wet, cal, c.diode, sr, dcR);
+				else wet[0] = ch[0].dio.run(wet[0], cal, c.diode, sr, dcR);
+				for (int i = 0; i < n; i++) {
+					Chan& h = ch[i];
+					if (active == BBD)
+						h.fb = h.sat2.run(wet[i], 1.f + c.drive);
+					else {
+						float fb = lerp(c.feedback, 0.995f, c.heat * 0.85f);
+						h.line.push(x[i] + fb * wet[i]);
+						wet[i] = wet[i] * (1.f + 0.6f * c.heat);
+					}
+				}
 			}
 			if (n == 2) {
 				float m = 0.5f * (wet[0] + wet[1]);

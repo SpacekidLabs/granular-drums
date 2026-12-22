@@ -2,6 +2,9 @@
 #include "../Source/PluginEditor.h"
 #include "FactoryKitRecipes.h"
 
+int runSpeed (const juce::ArgumentList& args);
+int renderBeats (const juce::ArgumentList&);
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -54,6 +57,7 @@ int main (int argc, char* argv[])
     {
         // The editor as a PNG at 2x, for mockup rounds without a DAW
         gdtest::Rig rig (48000.0, 512);
+        int snapshotPad = 0;
         if (args.containsOption ("--demo"))
         {
             // The kick's pattern from the steps area mockups: velocities, a x3 ratchet, a 60% chance
@@ -77,6 +81,10 @@ int main (int argc, char* argv[])
             rig.proc.loadKit (GranularDrumsProcessor::getKits()[(size_t) args.getValueForOption ("--kit").getIntValue()], true);
             gdtest::pumpMessages (4000);
         }
+        if (args.containsOption ("--source")) // Character: Source
+            rig.set ("character", 1.0f);
+        if (args.containsOption ("--pad"))
+            snapshotPad = args.getValueForOption ("--pad").getIntValue();
         if (args.containsOption ("--crowded")) // a random kit and sound, pads often close together
             rig.proc.randomizeKitAndSound();
         if (args.containsOption ("--effects")) // the kit effects, by name: --effects=comp,diode,crush-off,delay,reverb
@@ -101,6 +109,7 @@ int main (int argc, char* argv[])
             }
         }
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
+        dynamic_cast<GranularDrumsEditor*> (editor.get())->selectPad (snapshotPad);
         gdtest::pumpMessages (4000);
         auto press = [&] (const juce::String& text)
         {
@@ -119,6 +128,30 @@ int main (int argc, char* argv[])
         };
         if (args.containsOption ("--effects") || args.containsOption ("--effects-page"))
             press ("Effects");
+        if (args.containsOption ("--mixer"))
+        {
+            // The Mixer tab; --mixer=demo as in its mockup: effects in both sends, pads sent to them, playing
+            if (args.getValueForOption ("--mixer") == "demo")
+            {
+                FxSlot::setEffect (rig.proc, fx::sendSlot (0, 0), fx::delay);
+                FxSlot::setEffect (rig.proc, fx::sendSlot (0, 1), fx::phaser);
+                FxSlot::setEffect (rig.proc, fx::sendSlot (1, 0), fx::reverb);
+                const int toA[] = { 0, 0, 10, 0, 35, 0, 50, 20, 0, 15, 30, 0, 40, 25, 60, 45 }, toB[] = { 5, 0, 0, 0, 30, 45, 20, 10, 10, 0, 0, 25, 35, 50, 20, 30 };
+                const float pan[] = { 0, 0, 0, 0, 0, -20, 15, 0, 25, -30, 10, -15, -40, 40, 35, -50 };
+                for (int p = 0; p < numPads; ++p)
+                {
+                    rig.set (Sends::padParameter (0, p), (float) toA[p] / 100.0f);
+                    rig.set (Sends::padParameter (1, p), (float) toB[p] / 100.0f);
+                    rig.set ("pan" + juce::String (p), pan[p] / 100.0f);
+                }
+                rig.set ("returnLevelA", -3.0f);
+                rig.set ("returnLevelB", -5.0f);
+                rig.proc.setPadMuted (3, true);
+                rig.proc.setSequencerPlaying (true);
+                rig.render (48000);
+            }
+            press ("Mixer");
+        }
         if (args.containsOption ("--allpads"))
         {
             // Press "All pads", as a user would
@@ -178,6 +211,17 @@ int main (int argc, char* argv[])
             juce::FileOutputStream out (file);
             juce::PNGImageFormat().writeImageToStream (menuImage, out);
         }
+        if (args.containsOption ("--hover")) // a knob by its title, as under the mouse
+        {
+            std::function<void (juce::Component&)> mark = [&] (juce::Component& c)
+            {
+                if (auto* slider = dynamic_cast<juce::Slider*> (&c); slider != nullptr && slider->getTitle() == args.getValueForOption ("--hover"))
+                    slider->getProperties().set ("hover", true);
+                for (auto* child : c.getChildren())
+                    mark (*child);
+            };
+            mark (*editor);
+        }
         const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot"));
         file.deleteFile();
@@ -190,6 +234,12 @@ int main (int argc, char* argv[])
 
     if (args.containsOption ("--render-kits"))
         return renderFactoryKits (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--render-kits")));
+
+    if (args.containsOption ("--speed"))
+        return runSpeed (args);
+
+    if (args.containsOption ("--render-beat"))
+        return renderBeats (args);
 
     if (args.containsOption ("--fx-makeup"))
     {
@@ -294,6 +344,8 @@ int main (int argc, char* argv[])
         rig.load (gdtest::hitLoop (24, 0.4, 48000.0, 0.05, 2), 48000.0);
         for (int p = 0; p < 16; ++p)
             rig.set ("decay" + juce::String (p), 0.5f);
+        if (args.containsOption ("--source"))
+            rig.set ("character", 1.0f);
         // --cpu --fx=pitch,comp,...: with these kit effects at their defaults
         const auto effects = juce::StringArray::fromTokens (args.getValueForOption ("--fx"), ",", "");
         for (int s = 0; s < juce::jmin (fx::numSlots, effects.size()); ++s)
@@ -308,6 +360,23 @@ int main (int argc, char* argv[])
             for (int k = 0; k < fx::numKnobs; ++k)
                 rig.set (fx::paramId (ids[k], s), info.defaults[(size_t) k]);
             rig.set (fx::paramId ("fxMix", s), info.mix);
+        }
+        if (args.containsOption ("--sends"))
+        {
+            // --sends: every pad to both of the mixer's sends, with all six of their places filled
+            const int types[] = { fx::delay, fx::phaser, fx::diode, fx::reverb, fx::chorus, fx::diode };
+            for (int s = 0; s < fx::numAllSlots - fx::numSlots; ++s)
+                FxSlot::setEffect (rig.proc, fx::numSlots + s, types[s]);
+            for (int p = 0; p < 16; ++p)
+                for (int send = 0; send < fx::numSends; ++send)
+                    rig.set (Sends::padParameter (send, p), 0.5f);
+        }
+        {
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            GranularDrumsProcessor fresh;
+            const auto made = juce::Time::getMillisecondCounterHiRes();
+            fresh.prepareToPlay (48000.0, 512);
+            std::cout << "A new instance: " << juce::String (made - start, 1) << " ms, ready to play after " << juce::String (juce::Time::getMillisecondCounterHiRes() - made, 1) << " ms more" << std::endl;
         }
         std::vector<gdtest::MidiHit> hits;
         for (int k = 0; k < 80; ++k)
@@ -360,6 +429,8 @@ int main (int argc, char* argv[])
         offLocked.locks[StepLock::decay] = 0.2f;
         rig.proc.setSequencerStep (5, 9, offLocked);
         rig.proc.stepSelection = { { 5, 4 }, { 5, 9 }, { 5, 12 } };
+        if (args.containsOption ("--source"))
+            rig.set ("character", 1.0f);
         const auto folder = juce::File (args.getValueForOption ("--screenshots"));
         auto shoot = [&] (GranularDrumsProcessor& proc, const juce::String& name, int width, bool allPads, int pad, int mode)
         {

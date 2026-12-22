@@ -1,6 +1,8 @@
 #include "MainWaveformDisplay.h"
 #include "../DSP/PadRole.h"
 #include "Theme.h"
+#include <algorithm>
+#include <tuple>
 
 namespace
 {
@@ -39,16 +41,22 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
         g.fillRect (0.0f, 0.0f, x1, area.getHeight());
         g.fillRect (x2, 0.0f, area.getWidth() - x2, area.getHeight());
 
-        for (int pad = 0; pad < numPads; ++pad)
-            if (pad != selectedPad)
-                drawFlag (g, pad);
-        drawFlag (g, selectedPad);
+        // The lines first, so that none crosses a flag that moved aside; the chosen pad's on top
+        for (const bool line : { true, false })
+        {
+            for (int pad = 0; pad < numPads; ++pad)
+                if (pad != selectedPad)
+                    drawFlag (g, pad, line);
+            drawFlag (g, selectedPad, line);
+        }
 
         g.setColour (theme::ink);
         for (float x : { juce::jmax (x1, 3.0f), juce::jmin (x2, area.getWidth() - 3.0f) })
         {
             g.fillRect (x - 1.5f, 0.0f, 3.0f, area.getHeight());
-            theme::drawBox (g, juce::Rectangle<float> (12.0f, 26.0f).withCentre ({ x, area.getCentreY() + flagHeight * 0.5f }), theme::panel, 4.0f);
+            // At an end the handle stays whole, inside the box
+            const float handleX = juce::jlimit (9.0f, area.getWidth() - 9.0f, x);
+            theme::drawBox (g, juce::Rectangle<float> (12.0f, 26.0f).withCentre ({ handleX, area.getCentreY() + flagHeight * 0.5f }), theme::panel, 4.0f);
             g.setColour (theme::ink);
         }
     }
@@ -98,24 +106,54 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
     }
 }
 
+// Each at its pad's start; where several come close they move apart, just enough to read them all
 juce::Rectangle<float> MainWaveformDisplay::flag (int pad) const
 {
-    const auto& region = regions[(size_t) pad];
-    if (! hasSound() || region.lengthInSamples <= 0)
+    if (! hasSound() || regions[(size_t) pad].lengthInSamples <= 0)
         return {};
-    const float x = (float) region.sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth();
-    return { juce::jmin (x, (float) getWidth() - flagWidth), 0.0f, flagWidth, flagHeight };
+    std::array<std::pair<float, int>, numPads> places;
+    int count = 0;
+    for (int i = 0; i < numPads; ++i)
+        if (regions[(size_t) i].lengthInSamples > 0)
+            places[(size_t) count++] = { (float) regions[(size_t) i].sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth(), i };
+    // Of pads with the same slice the chosen one stays at the line
+    std::sort (places.begin(), places.begin() + count, [this] (const auto& a, const auto& b)
+    {
+        return std::tuple (a.first, a.second != selectedPad, a.second) < std::tuple (b.first, b.second != selectedPad, b.second);
+    });
+    constexpr float step = flagWidth + 1.0f;
+    float from = 4.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        auto& x = places[(size_t) i].first;
+        x = juce::jmax (x, from);
+        from = x + step;
+    }
+    float upTo = (float) getWidth() - 4.0f - flagWidth;
+    for (int i = count; --i >= 0;)
+    {
+        auto& x = places[(size_t) i].first;
+        x = juce::jmin (x, upTo);
+        upTo = x - step;
+        if (places[(size_t) i].second == pad)
+            return { x, 0.0f, flagWidth, flagHeight };
+    }
+    return {};
 }
 
-void MainWaveformDisplay::drawFlag (juce::Graphics& g, int pad)
+void MainWaveformDisplay::drawFlag (juce::Graphics& g, int pad, bool line)
 {
     const auto f = flag (pad);
     if (f.isEmpty())
         return;
     const bool chosen = pad == selectedPad;
     const float x = (float) regions[(size_t) pad].sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth();
-    g.setColour (chosen ? roleColour (pad) : theme::mute.withAlpha (0.6f));
-    g.fillRect (x - 1.0f, 0.0f, chosen ? 3.0f : 2.0f, (float) getHeight());
+    if (line)
+    {
+        g.setColour (chosen ? roleColour (pad) : theme::mute.withAlpha (0.6f));
+        g.fillRect (x - 1.0f, 0.0f, chosen ? 3.0f : 2.0f, (float) getHeight());
+        return;
+    }
     theme::drawBox (g, f, roleColour (pad), 4.0f, chosen ? 3.0f : 2.0f);
     g.setColour (theme::ink);
     g.setFont (theme::font (11.0f, theme::Weight::bold));

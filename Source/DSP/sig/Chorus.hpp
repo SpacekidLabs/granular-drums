@@ -241,6 +241,7 @@ struct Engine {
 		drive = 1.4f;
 		hp = 1.f - std::exp(-TAU * 3.f / sr);
 		motion = Motion();
+		prepared[0] = -1.f; // the numbers above are the knobs' again after the next prepare()
 		for (int k = 0; k < 2; k++)
 			for (int j = 0; j < 4; j++) {
 				ap[k][j].buf.assign((size_t) ((ALLPASS_MS[j] * (k == 1 ? 1.13f : 1.f)) / 1000.f * sr) + 1, 0.f);
@@ -251,7 +252,22 @@ struct Engine {
 
 	void reset() { init(); }
 
+	// Granular Drums: worked out when the knobs move, not for every sample
+	float prepared[8] = {-1.f, -1.f, -1.f, -1.f, -9.f, -9.f, -1.f, -1.f};
+	float feedbackNow = 0.f, makeupNow = 1.f, wander = 0.f, panGain[2][2] = {};
 	void prepare(const Controls& c) {
+		const float now[8] = {c.age, c.tone[0], c.tone[1], c.feedback, c.pan[0], c.pan[1], c.diode, (float) c.diodePlace};
+		if (std::equal(now, now + 8, prepared)) return;
+		std::copy(now, now + 8, prepared);
+		wander = 1.f - std::exp(-TAU * 0.15f / sr);
+		feedbackNow = feedbackGain(c.feedback);
+		if (c.diode > 0.f && c.diodePlace == LOOP) feedbackNow = std::min(1.f - (1.f - feedbackNow) * LOOP_DIODE_PUSH, MAX_FEEDBACK);
+		makeupNow = feedbackMakeup(feedbackNow);
+		for (int k = 0; k < 2; k++) {
+			float t = (std::min(std::max(c.pan[k], -1.f), 1.f) + 1.f) * 0.25f * PI;
+			panGain[k][0] = std::cos(t);
+			panGain[k][1] = std::sin(t);
+		}
 		float dark = 1.f - 0.28f * c.age;
 		for (int k = 0; k < 2; k++) {
 			float tol = k == 1 ? 1.f + 0.1f * c.age : 1.f;
@@ -264,14 +280,12 @@ struct Engine {
 		drive = 1.4f + 1.0f * c.age;
 	}
 
-	static void pan(float v, float p, float out[2]) {
-		float t = (std::min(std::max(p, -1.f), 1.f) + 1.f) * 0.25f * PI;
-		out[0] = v * std::cos(t) * 1.41421356237309504880f;
-		out[1] = v * std::sin(t) * 1.41421356237309504880f;
+	static void pan(float v, const float gain[2], float out[2]) {
+		out[0] = v * gain[0] * 1.41421356237309504880f;
+		out[1] = v * gain[1] * 1.41421356237309504880f;
 	}
 
 	void process(const float* x, int channels, const Controls& c, float* y) {
-		float wander = 1.f - std::exp(-TAU * 0.15f / sr);
 		for (float& d : drift) d += wander * (rng.bipolar() * 3.f - d);
 		float dr = 0.01f + 0.07f * c.age;
 		float r0 = c.rate * (1.f + dr * std::min(std::max(drift[0], -1.f), 1.f));
@@ -301,8 +315,7 @@ struct Engine {
 			ia = x[0];
 			ib = x[1];
 		}
-		float gg = feedbackGain(c.feedback);
-		if (c.diode > 0.f && c.diodePlace == LOOP) gg = std::min(1.f - (1.f - gg) * LOOP_DIODE_PUSH, MAX_FEEDBACK);
+		float gg = feedbackNow;
 		float s2[2] = {lines[0].send, lines[1].send};
 		if (c.diffuse) {
 			for (int i = 0; i < 2; i++) {
@@ -333,8 +346,8 @@ struct Engine {
 		float k = 0.5f * c.width;
 		float la = wa - k * wb, lb = wb - k * wa;
 		float pa[2], pb[2];
-		pan(la, c.pan[0], pa);
-		pan(lb, c.pan[1], pb);
+		pan(la, panGain[0], pa);
+		pan(lb, panGain[1], pb);
 		float wet[2] = {0.5f * (pa[0] + pb[0]), 0.5f * (pa[1] + pb[1])};
 		if (on && c.diodePlace == POST) {
 			float w0 = stages[0].run(wet[0], ddb, false, sr);
@@ -343,7 +356,7 @@ struct Engine {
 			wet[1] = w1;
 		}
 		float dryG = std::min(2.f * (1.f - c.mix), 1.f);
-		float wetG = std::min(2.f * c.mix, 1.f) * 1.13f * feedbackMakeup(gg);
+		float wetG = std::min(2.f * c.mix, 1.f) * 1.13f * makeupNow;
 		if (channels < 2) {
 			float yy = (dryG * x[0] + wetG * 0.5f * (wet[0] + wet[1])) * c.output;
 			y[0] = y[1] = yy;

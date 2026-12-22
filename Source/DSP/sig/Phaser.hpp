@@ -209,6 +209,7 @@ struct Engine {
 	double orbitPh = 0.0;
 	size_t w = 0;
 	Now now;
+	float trimFor[5] = {-1.f, -1.f, -1.f, -1.f, -1.f}, trimNow = 1.f;
 
 	explicit Engine(float sr_) : sr(sr_) {
 		sides[0].init(0x0a110001u, sr);
@@ -309,9 +310,14 @@ struct Engine {
 		float a = std::min(2.f * (1.f - c.mix), 1.f);
 		float b = std::min(2.f * c.mix, 1.f);
 		float space = std::min(std::max(c.space, 0.f), 1.f);
-		float ring = std::pow(1.f - g * g, c.round ? ROUND_RING : 1.f);
-		float wetPower = (c.dual ? DUAL_POWER : 1.f) / ring * (1.f + SPACE_POWER * space * space);
-		float trim = TRIM / std::max(std::sqrt(a * a + b * b * wetPower), 0.3f);
+		const float now5[5] = {g, a, b, space, (c.round ? 1.f : 0.f) + (c.dual ? 2.f : 0.f)};
+		if (!std::equal(now5, now5 + 5, trimFor)) { // only when a knob moves (Granular Drums)
+			std::copy(now5, now5 + 5, trimFor);
+			float ring = std::pow(1.f - g * g, c.round ? ROUND_RING : 1.f);
+			float wetPower = (c.dual ? DUAL_POWER : 1.f) / ring * (1.f + SPACE_POWER * space * space);
+			trimNow = TRIM / std::max(std::sqrt(a * a + b * b * wetPower), 0.3f);
+		}
+		const float trim = trimNow;
 		ironM += ((c.iron ? 1.f : 0.f) - ironM) * fade;
 		darkM += ((c.dark ? 1.f : 0.f) - darkM) * fade;
 		bool stereo = channels >= 2;

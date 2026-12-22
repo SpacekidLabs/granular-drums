@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(GranularDrums VERSION 0.7.1)
+project(GranularDrums VERSION 0.8.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,8 @@ target_sources(GranularDrums
         Source/DSP/PadDrive.h
         Source/DSP/FxRack.cpp
         Source/DSP/FxRack.h
+        Source/DSP/Sends.cpp
+        Source/DSP/Sends.h
         Source/DSP/PadRole.h
         Source/DSP/PadEngine.cpp
         Source/DSP/PadEngine.h
@@ -75,6 +77,8 @@ target_sources(GranularDrums
         Source/DSP/PadVoice.h
         Source/DSP/PatternTools.cpp
         Source/DSP/PatternTools.h
+        Source/DSP/SourceCharacter.cpp
+        Source/DSP/SourceCharacter.h
         Source/DSP/StepSequencer.cpp
         Source/DSP/StepSequencer.h
         Source/DSP/RegionAnalysisEngine.cpp
@@ -90,6 +94,10 @@ target_sources(GranularDrums
         Source/UI/PadPanel.cpp
         Source/UI/EffectsPage.cpp
         Source/UI/EffectsPage.h
+        Source/UI/FxSlot.cpp
+        Source/UI/FxSlot.h
+        Source/UI/MixerPage.cpp
+        Source/UI/MixerPage.h
         Source/UI/PadPanel.h
         Source/UI/Theme.h
         Source/UI/ValueSlider.h

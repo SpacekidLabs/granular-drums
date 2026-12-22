@@ -82,6 +82,24 @@ public:
         label.setText (held ? name + " *" : name, juce::dontSendNotification);
     }
 
+    // Call when the pad's sound or the kit's character may have changed: with Character: Source
+    // the cutoff follows the recording and a snare's body never goes to nothing, and the knob
+    // says what is heard
+    void refreshCharacter()
+    {
+        auto& properties = slider.getProperties();
+        const auto sound = shownPad >= 0 && (parameter == "cutoff" || parameter == "body") ? processor.getPlayedSound (shownPad) : nullptr;
+        const bool source = sound != nullptr && sound->isSource;
+        cutoffRatio = source && parameter == "cutoff" ? sound->cutoffRatio : 1.0f;
+        bodyFloor = source && parameter == "body" ? SourceCharacter::bodyLevel (roleShape (shownPad).role, 0.0f) : 0.0f;
+        properties.set ("shift", std::log (cutoffRatio) / std::log (1000.0f)); // the cutoff's range: 20 Hz to 20 kHz
+        properties.set ("floor", bodyFloor);
+        slider.updateText();
+        slider.repaint();
+    }
+
+    void setSpokenName (const juce::String& full) { slider.setTitle (full); }
+
     // The knob's arc
     void setAccent (juce::Colour colour) { slider.setColour (juce::Slider::rotarySliderFillColourId, colour); }
 
@@ -136,14 +154,21 @@ private:
             processor.getAPVTS(), pad < 0 ? parameter : parameter + juce::String (pad), slider);
         if (unit == "%")
         {
-            slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+            slider.textFromValueFunction = [this] (double v) { return juce::String (juce::roundToInt (juce::jmax ((double) bodyFloor, v) * 100.0)) + "%"; };
             slider.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() * 0.01; };
+        }
+        else if (parameter == "cutoff")
+        {
+            auto* p = processor.getAPVTS().getParameter (parameter + juce::String (pad));
+            slider.textFromValueFunction = [this, p] (double v) { return p->getText (p->convertTo0to1 (juce::jlimit (20.0f, 20000.0f, (float) v * cutoffRatio)), 0); };
+            slider.valueFromTextFunction = [this, p] (const juce::String& t) { return p->convertFrom0to1 (p->getValueForText (t)) / cutoffRatio; };
         }
         else
         {
             slider.setTextValueSuffix (unit);
         }
-        slider.updateText();
+        shownPad = pad;
+        refreshCharacter();
     }
 
     void write (float value)
@@ -164,6 +189,8 @@ private:
     Style style;
     ClickableSlider slider;
     juce::Label label;
+    int shownPad = -1;
+    float cutoffRatio = 1.0f, bodyFloor = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 
     bool locked = false;

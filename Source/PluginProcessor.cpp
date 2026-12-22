@@ -104,16 +104,37 @@ juce::int64 hashOf (const void* data, size_t size) // FNV-1a
 // one playing now
 void addMissingEffects (juce::ValueTree& state)
 {
-    for (int s = 0; s < fx::numSlots; ++s)
+    for (int s = 0; s < fx::numAllSlots; ++s)
         for (auto [what, value] : { std::pair<const char*, float> { "fxType", 0.0f }, { "fxOn", 1.0f }, { "fxMode", 0.0f }, { "fxA", 0.5f },
                                     { "fxB", 0.5f }, { "fxC", 0.5f }, { "fxD", 0.5f }, { "fxMix", 0.5f } })
             if (! state.getChildWithProperty ("id", fx::paramId (what, s)).isValid())
                 setParam (state, fx::paramId (what, s), value);
 }
 
+// Sessions and kits from before the mixer (2026-12-22): nothing is sent, both channels are empty
+void addMissingSends (juce::ValueTree& state)
+{
+    auto add = [&state] (const juce::String& id, float value)
+    {
+        if (! state.getChildWithProperty ("id", id).isValid())
+            setParam (state, id, value);
+    };
+    for (int send = 0; send < fx::numSends; ++send)
+    {
+        for (int pad = 0; pad < numPads; ++pad)
+            add (Sends::padParameter (send, pad), 0.0f);
+        for (auto* what : { "returnLevel", "returnPan", "returnMute", "returnSolo" })
+            add (Sends::returnParameter (what, send), 0.0f);
+    }
+}
+
 void migrateState (juce::ValueTree& state)
 {
     addMissingEffects (state);
+    addMissingSends (state);
+    // Everything from before Character sounds as it did
+    if (! state.getChildWithProperty ("id", "character").isValid())
+        setParam (state, "character", 0.0f);
     if ((int) state.getProperty ("stateVersion", 1) >= 2)
         return;
 
@@ -198,7 +219,8 @@ GranularDrumsProcessor::GranularDrumsProcessor()
     apvts (*this, nullptr, "Parameters", createParameterLayout()),
     kitSettings (apvts),
     distortionDrive (apvts.getRawParameterValue ("distortionDrive")),
-    distortionOutput (apvts.getRawParameterValue ("distortionOutput"))
+    distortionOutput (apvts.getRawParameterValue ("distortionOutput")),
+    character (apvts.getRawParameterValue ("character"))
 {
     analysisEngine.onResultReady = [this] { triggerAsyncUpdate(); };
     for (int i = 0; i < numPads; ++i)
@@ -209,6 +231,7 @@ GranularDrumsProcessor::GranularDrumsProcessor()
     for (auto* parameter : getParameters())
         parameter->addListener (this);
     fxRack.connect (apvts);
+    sends.connect (apvts);
 }
 
 GranularDrumsProcessor::~GranularDrumsProcessor()
@@ -281,20 +304,60 @@ RegionMarker GranularDrumsProcessor::getPadRegion (int padIndex) const
     if (sample == nullptr)
         return {};
 
-    auto region = padSlots[padIndex].region;
+    return _insideSample (isSourceCharacter() ? padSlots[padIndex].source : padSlots[padIndex].region);
+}
+
+RegionMarker GranularDrumsProcessor::_insideSample (RegionMarker region) const
+{
     region.lengthInSamples = juce::jlimit (0, juce::jmax (0, sample->buffer.getNumSamples() - region.sampleIndex), region.lengthInSamples);
     return region;
+}
+
+PadSound::Ptr GranularDrumsProcessor::getPlayedSound (int padIndex) const
+{
+    auto sound = padEngine.getPadSound (padIndex);
+    return sound != nullptr && isSourceCharacter() && sound->source != nullptr ? sound->source : sound;
 }
 
 void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
 {
     const juce::ScopedLock lock (kitLock);
-    const auto region = getPadRegion (padIndex);
-    if (region.lengthInSamples <= 0)
+    if (sample == nullptr)
         return;
 
-    const int length = juce::jmin (region.lengthInSamples, juce::roundToInt (sample->sampleRate * maxPadSeconds));
-    padEngine.setPadSound (padIndex, new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSlots[padIndex].seed, padIndex));
+    // Both characters are ready, so that a hit can play either
+    auto make = [&] (const RegionMarker& slice, const SourceProfile* profile) -> PadSound::Ptr
+    {
+        const auto region = _insideSample (slice);
+        if (region.lengthInSamples <= 0)
+            return nullptr;
+        const int length = juce::jmin (region.lengthInSamples, juce::roundToInt (sample->sampleRate * maxPadSeconds));
+        return new PadSound (sample->buffer, sample->sampleRate, region.sampleIndex, length, padSlots[padIndex].seed, padIndex, profile);
+    };
+    if (auto sound = make (padSlots[padIndex].region, nullptr))
+    {
+        const auto &classic = padSlots[padIndex].region, &source = padSlots[padIndex].source;
+        sound->source = make (source, &sample->profile);
+        if (sound->source != nullptr && source.sampleIndex == classic.sampleIndex && source.lengthInSamples == classic.lengthInSamples)
+            sound->source->shareAudioOf (*sound);
+        padEngine.setPadSound (padIndex, sound);
+    }
+}
+
+std::array<bool, numPads> GranularDrumsProcessor::_updateSourceRegions()
+{
+    std::array<bool, numPads> moved {};
+    std::array<RegionMarker, numPads> matched;
+    if (sample != nullptr && std::any_of (std::begin (padSlots), std::end (padSlots), [] (const PadSlot& s) { return s.automatic; }))
+        matched = SourceCharacter::matchSlices (_regionsInSelection(), sample->buffer, sample->sampleRate);
+    for (size_t i = 0; i < moved.size(); ++i)
+    {
+        auto& slot = padSlots[i];
+        const auto wanted = slot.automatic ? matched[i] : slot.region;
+        moved[i] = wanted.sampleIndex != slot.source.sampleIndex || wanted.lengthInSamples != slot.source.lengthInSamples;
+        slot.source = wanted;
+    }
+    return moved;
 }
 
 void GranularDrumsProcessor::_clearPads()
@@ -350,7 +413,8 @@ void GranularDrumsProcessor::setPadRegion (int padIndex, const RegionMarker& reg
         const juce::ScopedLock lock (kitLock);
         if (sample == nullptr || ! juce::isPositiveAndBelow (padIndex, numPads))
             return;
-        padSlots[padIndex].region = padSlots[padIndex].home = region;
+        padSlots[padIndex].region = padSlots[padIndex].home = padSlots[padIndex].source = region;
+        padSlots[padIndex].automatic = false;
         _assignSliceToPad (padIndex);
     }
     _kitChanged();
@@ -372,7 +436,8 @@ void GranularDrumsProcessor::_randomizePad (int padIndex)
             return;
 
         auto& slot = padSlots[padIndex];
-        slot.region = slot.home = regions[(size_t) random.nextInt ((int) regions.size())];
+        slot.region = slot.home = slot.source = regions[(size_t) random.nextInt ((int) regions.size())];
+        slot.automatic = false;
         slot.seed = _createPadSoundSeed();
         randomPitch = std::round (-12.0f + random.nextFloat() * 24.0f);
         _assignSliceToPad (padIndex);
@@ -424,8 +489,8 @@ double GranularDrumsProcessor::getTailLengthSeconds() const
     double longest = 0.0;
     for (const auto& pad : kitSettings.read())
         longest = juce::jmax (longest, 0.001 * pad.attackMs + 0.001 * pad.holdMs + pad.decay * 1.3); // the decay varies by up to 30%
-    // A delay's or a reverb's tail in the kit effects
-    return longest + 0.01 + (fxRack.isEmpty() ? 0.0 : 6.0);
+    // A delay's or a reverb's tail in the kit effects, and in the sends before them
+    return longest + 0.01 + (fxRack.isEmpty() ? 0.0 : 6.0) + (sends.isEmpty() ? 0.0 : 6.0);
 }
 
 int GranularDrumsProcessor::getNumPrograms()
@@ -456,11 +521,12 @@ void GranularDrumsProcessor::changeProgramName (int index, const juce::String& n
 
 void GranularDrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    juce::ignoreUnused (samplesPerBlock);
+    sentAudio.setSize (4, juce::jmax (512, samplesPerBlock));
     padEngine.prepare (sampleRate);
     sequencer.reset();
     mackityProcessor.prepareToPlay (sampleRate);
     fxRack.prepare (sampleRate);
+    sends.prepare (sampleRate);
     ownBeat = 0.0;
 }
 
@@ -554,13 +620,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         audible[(size_t) i] = isPadAudible (i);
     blockEvents.keepAudible (audible);
 
-    padEngine.process (buffer, blockEvents, kitSettings.read());
-
-    // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
-    mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
-
-    // The kit effects, after Out (effects page, 2026-12-17). Synced sweeps and echoes follow the
-    // DAW's position, or the plugin's own beat count with INT
+    // Synced sweeps and echoes follow the DAW's position, or the plugin's own beat count with INT
     fx::Transport transport;
     if (currentlySynced)
     {
@@ -571,18 +631,25 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         transport = { sequencerBpm.load(), ownBeat, sequencerPlaying.load() };
         ownBeat += numSamples * sequencerBpm.load() / 60.0 / sampleRate;
     }
+
+    // The pads, and the mixer's two sends back into them, before Out. Only a host that breaks its
+    // word on the block size makes this allocate
+    sentAudio.setSize (4, juce::jmax (sentAudio.getNumSamples(), numSamples), false, false, true);
+    sentAudio.clear (0, numSamples);
+    padEngine.process (buffer, blockEvents, kitSettings.read(), sends.isEmpty() ? nullptr : &sentAudio);
+    sends.process (buffer, sentAudio, transport, isAnyPadSoloed());
+
+    // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
+    mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
+
+    // The kit effects, after Out (effects page, 2026-12-17)
     fxRack.process (buffer, transport);
     if (fxRack.getLatency() != getLatencySamples())
         latencyNotifier.triggerAsyncUpdate();
 
     // For the Out meter: the loudest sample since the editor last looked
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
-    {
-        const float peak = buffer.getMagnitude (ch, 0, buffer.getNumSamples());
-        auto& held = outputPeaks[(size_t) ch];
-        float was = held.load();
-        while (peak > was && ! held.compare_exchange_weak (was, peak)) {}
-    }
+        holdPeak (outputPeaks[(size_t) ch], buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
 }
 
 void GranularDrumsProcessor::startAnalysis (const juce::File& file)
@@ -1076,6 +1143,11 @@ juce::String GranularDrumsProcessor::_loadKitData (const juce::MemoryBlock& cont
         setParam (state, "mute" + juce::String (i), isPadMuted (i) ? 1.0f : 0.0f);
         setParam (state, "solo" + juce::String (i), isPadSoloed (i) ? 1.0f : 0.0f);
     }
+    for (int send = 0; send < fx::numSends; ++send)
+    {
+        setParam (state, Sends::returnParameter ("returnMute", send), isReturnMuted (send) ? 1.0f : 0.0f);
+        setParam (state, Sends::returnParameter ("returnSolo", send), isReturnSoloed (send) ? 1.0f : 0.0f);
+    }
 
     _applyState (state);
     return {};
@@ -1111,8 +1183,10 @@ void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
         juce::ValueTree pad (padStateName);
         pad.setProperty ("index", i, nullptr);
         pad.setProperty ("seed", padSlots[i].seed, nullptr);
+        pad.setProperty ("automatic", padSlots[i].automatic, nullptr);
         pad.addChild (createMarkerTree ("REGION", { padSlots[i].region }), -1, nullptr);
         pad.addChild (createMarkerTree ("HOME", { padSlots[i].home }), -1, nullptr);
+        pad.addChild (createMarkerTree ("SOURCE", { padSlots[i].source }), -1, nullptr);
         padTree.addChild (pad, -1, nullptr);
     }
     sampleTree.addChild (padTree, -1, nullptr);
@@ -1154,6 +1228,7 @@ void GranularDrumsProcessor::_restoreSampleState (const juce::ValueTree& state)
         restored->encoded = SampleCodec::encode (restored->buffer, restored->sampleRate);
     restored->name = sampleTree.hasProperty ("name") ? sampleTree.getProperty ("name").toString() : sourceFile.getFileName();
     restored->markers = readMarkerTree (sampleTree.getChildWithName (currentMarkersStateName), restored->buffer.getNumSamples());
+    restored->profile = SourceProfile (restored->buffer, restored->sampleRate);
     sample = restored;
     _restorePadAssignments (sampleTree);
 }
@@ -1214,6 +1289,9 @@ void GranularDrumsProcessor::_restorePadAssignments (const juce::ValueTree& samp
             if (! home.empty())
                 slot.home = home.front();
             slot.seed = (int) pad.getProperty ("seed", 0);
+            slot.automatic = (bool) pad.getProperty ("automatic", false);
+            if (const auto source = readMarkerTree (pad.getChildWithName ("SOURCE"), numSamples); ! source.empty())
+                slot.source = source.front();
         }
         else
         {
@@ -1232,6 +1310,22 @@ void GranularDrumsProcessor::_restorePadAssignments (const juce::ValueTree& samp
     {
         updateActiveSlices();
         return;
+    }
+
+    // Sessions from before Character didn't say; pads still in the order of the file are as it gave them
+    const auto& markers = sample->markers;
+    bool saysSo = false, inOrder = ! markers.empty();
+    for (int i = 0; i < numPads; ++i)
+    {
+        saysSo = saysSo || padTree.getChildWithProperty ("index", i).hasProperty ("automatic");
+        inOrder = inOrder && padSlots[i].home.sampleIndex == markers[(size_t) i % markers.size()].sampleIndex;
+    }
+    // Newer ones keep their slices as saved: matching again could swap two that are nearly the same
+    if (! saysSo)
+    {
+        for (auto& slot : padSlots)
+            slot.automatic = inOrder;
+        _updateSourceRegions();
     }
 
     _clearPads();
@@ -1284,16 +1378,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("level", "Level", { silentLevelDb, 6.0f, 0.1f, 3.0f }, 0.0f);
 
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID ("pan" + n, 1), "Pad " + juce::String (i + 1) + " Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
-            {
-                const int percent = juce::roundToInt (std::abs (v) * 100.0f);
-                return percent == 0 ? juce::String ("C") : (v < 0.0f ? "L" : "R") + juce::String (percent);
-            }).withValueFromStringFunction ([] (const juce::String& text)
-            {
-                const float v = text.retainCharacters ("0123456789.").getFloatValue() * 0.01f;
-                return text.trim().startsWithIgnoreCase ("L") || text.trim().startsWith ("-") ? -v : v;
-            })));
+            juce::ParameterID ("pan" + n, 1), "Pad " + juce::String (i + 1) + " Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f, panAttributes()));
 
         // The hats choke each other
         juce::StringArray groups { "Off" };
@@ -1382,6 +1467,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     ));
     
     fx::addParameters (params);
+
+    // New ones go last, so that the others keep their places in hosts that count them
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("character", 1), "Character",
+                                                                    juce::StringArray { "Classic", "Source" }, 0));
+    Sends::addParameters (params);
     return { params.begin(), params.end() };
 }
 
@@ -1421,6 +1511,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
         auto same = [] (const RegionMarker& a, const RegionMarker& b) { return a.sampleIndex == b.sampleIndex && a.lengthInSamples == b.lengthInSamples; };
         auto available = [&] (const RegionMarker& r) { return std::any_of (regions.begin(), regions.end(), [&] (const RegionMarker& m) { return same (m, r); }); };
 
+        std::array<bool, numPads> toAssign {};
         std::vector<RegionMarker> used;
         std::vector<int> toReassign;
         for (int i = 0; i < numPads; ++i)
@@ -1429,7 +1520,10 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
             const auto before = slot.region;
 
             if (isNewFileLoaded)
+            {
                 slot.region = slot.home = regions[(size_t) i % regions.size()];
+                slot.automatic = true;
+            }
             else if (available (slot.home))
                 slot.region = slot.home;
             else if (! available (slot.region))
@@ -1441,8 +1535,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
             if (toReassign.empty() || toReassign.back() != i)
             {
                 used.push_back (slot.region);
-                if (isNewFileLoaded || ! same (before, slot.region))
-                    _assignSliceToPad (i);
+                toAssign[(size_t) i] = isNewFileLoaded || ! same (before, slot.region);
             }
         }
 
@@ -1456,8 +1549,13 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
         for (size_t k = 0; k < toReassign.size(); ++k)
         {
             padSlots[toReassign[k]].region = order[k % order.size()];
-            _assignSliceToPad (toReassign[k]);
+            toAssign[(size_t) toReassign[k]] = true;
         }
+
+        const auto moved = _updateSourceRegions();
+        for (int i = 0; i < numPads; ++i)
+            if (toAssign[(size_t) i] || moved[(size_t) i])
+                _assignSliceToPad (i);
     }
 
     if (isNewFileLoaded)
@@ -1606,7 +1704,7 @@ void GranularDrumsProcessor::endEdit()
     auto sameSlot = [] (const PadSlot& a, const PadSlot& b)
     {
         auto same = [] (const RegionMarker& x, const RegionMarker& y) { return x.sampleIndex == y.sampleIndex && x.lengthInSamples == y.lengthInSamples; };
-        return a.seed == b.seed && same (a.region, b.region) && same (a.home, b.home);
+        return a.seed == b.seed && a.automatic == b.automatic && same (a.region, b.region) && same (a.home, b.home) && same (a.source, b.source);
     };
     if (now.sample != editStart.sample || ! std::equal (now.slots.begin(), now.slots.end(), editStart.slots.begin(), sameSlot))
     {
@@ -1695,16 +1793,21 @@ void GranularDrumsProcessor::randomizeRow (int pad)
 bool GranularDrumsProcessor::isPadMuted (int pad) const { return muteParams[(size_t) pad]->load() > 0.5f; }
 bool GranularDrumsProcessor::isPadSoloed (int pad) const { return soloParams[(size_t) pad]->load() > 0.5f; }
 
+bool GranularDrumsProcessor::isAnyPadSoloed() const
+{
+    return std::any_of (soloParams.begin(), soloParams.end(), [] (const auto* solo) { return solo->load() > 0.5f; });
+}
+
+bool GranularDrumsProcessor::isReturnMuted (int send) const { return apvts.getRawParameterValue (Sends::returnParameter ("returnMute", send))->load() > 0.5f; }
+bool GranularDrumsProcessor::isReturnSoloed (int send) const { return apvts.getRawParameterValue (Sends::returnParameter ("returnSolo", send))->load() > 0.5f; }
+
 bool GranularDrumsProcessor::isPadAudible (int pad) const
 {
     if (isPadMuted (pad))
         return false;
     if (isPadSoloed (pad))
         return true;
-    for (int i = 0; i < numPads; ++i)
-        if (isPadSoloed (i))
-            return false;
-    return true;
+    return ! isAnyPadSoloed();
 }
 
 namespace
@@ -1722,11 +1825,13 @@ void setBool (juce::AudioProcessorValueTreeState& state, const juce::String& id,
 
 void GranularDrumsProcessor::setPadMuted (int pad, bool on) { setBool (apvts, "mute" + juce::String (pad), on); }
 void GranularDrumsProcessor::setPadSoloed (int pad, bool on) { setBool (apvts, "solo" + juce::String (pad), on); }
+void GranularDrumsProcessor::setReturnMuted (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnMute", send), on); }
+void GranularDrumsProcessor::setReturnSoloed (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnSolo", send), on); }
 
-juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex) const
+juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex, juce::AudioBuffer<float>* sent) const
 {
     const auto sound = padEngine.getPadSound (padIndex);
-    if (sound == nullptr || sound->audio.getNumSamples() < 2)
+    if (sound == nullptr || sound->audio().getNumSamples() < 2)
         return {};
 
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
@@ -1741,12 +1846,19 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex) const
 
     juce::AudioBuffer<float> audio (2, juce::roundToInt (rate * (0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02)));
     audio.clear();
-    engine->process (audio, events, kit);
+    if (sent != nullptr)
+    {
+        sent->setSize (4, audio.getNumSamples());
+        sent->clear();
+    }
+    engine->process (audio, events, kit, sent);
 
     int length = audio.getNumSamples();
     while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
         --length;
     audio.setSize (2, length, true);
+    if (sent != nullptr)
+        sent->setSize (4, length, true);
     return audio;
 }
 
@@ -1786,25 +1898,38 @@ void trimSilence (juce::AudioBuffer<float>& audio)
 }
 }
 
-// One pad's hit through the output as the plug-in plays it: Mackity's Drive and the
-// Level, from silence, as a hit on its own sounds
+// One pad's hit through the output as the plug-in plays it: the sends it has, Mackity's
+// Drive and the Level, from silence, as a hit on its own sounds
 juce::File GranularDrumsProcessor::exportOneShot (int pad, const juce::File& folder) const
 {
-    auto audio = renderPad (pad);
+    const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+    auto mixer = _makeExportSends (rate);
+    juce::AudioBuffer<float> sent;
+    auto audio = renderPad (pad, mixer != nullptr ? &sent : nullptr);
     if (audio.getNumSamples() == 0)
         return {};
-    const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
+    const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
 
-    // Room for Mackity's filters and the kit effects to ring out, then the silence after is cut again
+    // Room for the sends, Mackity's filters and the kit effects to ring out, then the silence after is cut again
     auto effects = _makeExportEffects (rate);
     const int late = effects != nullptr ? effects->getLatency() : 0;
-    audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * (effects != nullptr ? 8.0 : 0.25)) + late, true, true);
+    audio.setSize (2, audio.getNumSamples() + juce::roundToInt (rate * (effects != nullptr || mixer != nullptr ? 8.0 : 0.25)) + late, true, true);
+    if (mixer != nullptr)
+    {
+        mixer->ignoreSolos(); // one-shots are of every pad, muted and soloed ones too
+        sent.setSize (4, audio.getNumSamples(), true, true);
+        for (int start = 0; start < audio.getNumSamples(); start += 512)
+        {
+            const int len = juce::jmin (512, audio.getNumSamples() - start);
+            juce::AudioBuffer<float> block (audio.getArrayOfWritePointers(), 2, start, len), sentBlock (sent.getArrayOfWritePointers(), 4, start, len);
+            mixer->process (block, sentBlock, { bpm, start * bpm / 60.0 / rate, true }, false);
+        }
+    }
     MackityProcessor output;
     output.prepareToPlay (rate);
     output.processBlock (audio, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
     if (effects != nullptr)
     {
-        const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
         for (int start = 0; start < audio.getNumSamples(); start += 512)
         {
             const int len = juce::jmin (512, audio.getNumSamples() - start);
@@ -1891,8 +2016,10 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
     MackityProcessor output;
     output.prepareToPlay (rate);
     auto effects = _makeExportEffects (rate);
-    if (effects != nullptr)
-        tail += 6.0; // echoes and reverb settle too
+    auto mixer = _makeExportSends (rate);
+    for (const bool rings : { effects != nullptr, mixer != nullptr })
+        tail += rings ? 6.0 : 0.0; // echoes and reverb settle too
+    juce::AudioBuffer<float> sent (4, 512);
 
     // With an effect that looks ahead the sound comes later: one more pass, and the loop
     // is read that much later, so it still starts on the one
@@ -1924,10 +2051,21 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
                 events.add (e);
             }
             juce::AudioBuffer<float> block (pass.getArrayOfWritePointers(), 2, start, n);
-            engine->process (block, events, kit);
+            const fx::Transport transport { bpm, (start + (double) p * loopLength) / samplesPerBeat, true };
+            if (mixer != nullptr)
+            {
+                juce::AudioBuffer<float> sentBlock (sent.getArrayOfWritePointers(), 4, n);
+                sentBlock.clear();
+                engine->process (block, events, kit, &sentBlock);
+                mixer->process (block, sentBlock, transport, isAnyPadSoloed());
+            }
+            else
+            {
+                engine->process (block, events, kit);
+            }
             output.processBlock (block, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
             if (effects != nullptr)
-                effects->process (block, { bpm, (start + (double) p * loopLength) / samplesPerBeat, true });
+                effects->process (block, transport);
         }
     }
     if (late == 0)
@@ -1950,6 +2088,16 @@ std::unique_ptr<fx::Rack> GranularDrumsProcessor::_makeExportEffects (double rat
     rack->connect (const_cast<juce::AudioProcessorValueTreeState&> (apvts));
     rack->prepare (rate);
     return rack;
+}
+
+std::unique_ptr<Sends> GranularDrumsProcessor::_makeExportSends (double rate) const
+{
+    if (sends.isEmpty())
+        return {};
+    auto mixer = std::make_unique<Sends>();
+    mixer->connect (const_cast<juce::AudioProcessorValueTreeState&> (apvts));
+    mixer->prepare (rate);
+    return mixer;
 }
 
 juce::File GranularDrumsProcessor::exportLoop (const juce::File& folder) const

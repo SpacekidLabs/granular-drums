@@ -100,8 +100,24 @@ void SequencerGridComponent::update()
     next.lockHit = lockHit;
     if (next == shown)
         return;
-    shown = std::move (next);
-    repaint (gridArea);
+    const auto before = std::exchange (shown, next);
+    next.now = before.now;
+    next.playing = before.playing;
+    if (next != before)
+    {
+        repaint (gridArea);
+        return;
+    }
+    // While it plays: only the steps it leaves and comes to, and the names that light up or go out
+    for (int row = 0; row < numRows(); ++row)
+    {
+        if (((shown.playing ^ before.playing) >> padOfRow (row) & 1u) != 0)
+            repaint (nameBounds (row).expanded (2));
+        if (shown.now != before.now)
+            for (const int step : { before.now, shown.now })
+                if (step >= 0)
+                    repaint (getCellBounds (row, step).expanded (2));
+    }
 }
 
 void SequencerGridComponent::setEditMode (EditMode mode)
@@ -149,7 +165,8 @@ juce::Rectangle<int> SequencerGridComponent::rowBounds (int row) const
 juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, Toggle which) const
 {
     auto area = nameBounds (row).reduced (5, 3);
-    const int size = juce::jmin (20, area.getHeight());
+    // Rows can differ by a pixel; the boxes don't, so that they stand in columns
+    const int size = juce::jmin (20, (gridArea.getHeight() + gap) / numRows() - gap - 6);
     if (! allPads) // the one-pad view: at the top right, before the divider
         area = nameBounds (row).withTrimmedRight (12).removeFromTop (size + 2).withTrimmedTop (1);
     auto all = area.removeFromRight (3 * size + 6);
@@ -267,6 +284,8 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         for (int step = 0; step < numSteps; ++step)
         {
             const auto cell = getCellBounds (row, step).toFloat();
+            if (! g.clipRegionIntersects (getCellBounds (row, step).expanded (2)))
+                continue;
             {
                 juce::Graphics::ScopedSaveState faded (g);
                 if (! audible)

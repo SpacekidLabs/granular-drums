@@ -18,7 +18,7 @@ namespace
     // DELAY time as a note
     constexpr int numNotes = 14;
     const float noteBeats[numNotes] = { 0.125f, 1.0f / 6.0f, 0.25f, 0.375f, 1.0f / 3.0f, 0.5f, 0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 4.0f / 3.0f, 2.0f, 3.0f, 4.0f };
-    const char* const noteNames[numNotes] = { "1/32", "1/16 T", "1/16", "1/16 \xc2\xb7", "1/8 T", "1/8", "1/8 \xc2\xb7", "1/4 T", "1/4", "1/4 \xc2\xb7", "1/2 T", "1/2", "1/2 \xc2\xb7", "1/1" };
+    const char* const noteNames[numNotes] = { "1/32", "1/16 T", "1/16", "1/16 dot", "1/8 T", "1/8", "1/8 dot", "1/4 T", "1/4", "1/4 dot", "1/2 T", "1/2", "1/2 dot", "1/1" };
     int noteOf (float v) { return juce::jlimit (0, numNotes - 1, juce::roundToInt (v * (numNotes - 1))); }
     float delayTone (float v) { return expRange (800.0f, 16000.0f, v); }
 
@@ -97,7 +97,13 @@ juce::StringArray typeNames()
     return names;
 }
 
-juce::String paramId (const char* what, int slot) { return juce::String (what) + juce::String (slot); }
+juce::String paramId (const char* what, int slot)
+{
+    if (slot < numSlots)
+        return juce::String (what) + juce::String (slot);
+    const int s = slot - numSlots;
+    return juce::String (s < numSendSlots ? "sendA" : "sendB") + what + juce::String (s % numSendSlots);
+}
 
 bool isStepped (int type, int knob)
 {
@@ -133,11 +139,13 @@ juce::String knobText (int type, int /*mode*/, int knob, float v)
     }
 }
 
-void addParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params)
+static void addSlotParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params, int from, int to)
 {
-    for (int s = 0; s < numSlots; ++s)
+    for (int s = from; s < to; ++s)
     {
-        const juce::String name = "FX " + juce::String (s + 1) + " ";
+        const int inSends = s - numSlots;
+        const juce::String name = inSends < 0 ? "FX " + juce::String (s + 1) + " "
+                                              : juce::String (inSends < numSendSlots ? "Send A FX " : "Send B FX ") + juce::String (inSends % numSendSlots + 1) + " ";
         params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (paramId ("fxType", s), 1), name + "Effect", typeNames(), 0));
         params.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID (paramId ("fxOn", s), 1), name + "On", true));
         params.push_back (std::make_unique<juce::AudioParameterInt> (juce::ParameterID (paramId ("fxMode", s), 1), name + "Mode", 0, maxModes - 1, 0));
@@ -151,14 +159,15 @@ void addParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& pa
     }
 }
 
+void addParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params) { addSlotParameters (params, 0, numSlots); }
+void addSendParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params) { addSlotParameters (params, numSlots, numAllSlots); }
+
 // Every effect once, made at the sample rate
 struct Rack::Engines
 {
     explicit Engines (float sr)
         : diodeE (sr), chorusE (sr), delayE (sr), reverbE (sr), phaserE (sr)
     {
-        diodeE.setQuality (odddiode::HIGH); // the plugin's default, the sound the user loves
-
         // PHASER's signature, its plugin's defaults (as ALIAS has them): 8 stages, Space and Orbit
         // at 50 %, Iron, Round and Dark Top on, Hits sensitivity -12 dB
         auto& c = phaserC;
@@ -202,6 +211,9 @@ struct Rack::Engines
         }
     }
 
+    std::array<float, 5> trimFor { -1.0f }; // the pair and knobs trimNow was worked out for
+    float trimNow = 1.0f;
+
     // The slot's knobs into the effect's controls; prepares the engines that want it
     void controls (int type, int mode, const std::array<float, numKnobs>& k, float mix, double beatSeconds, bool fresh)
     {
@@ -223,7 +235,12 @@ struct Rack::Engines
                 c.mix = mix;
                 c.output = dbToGain (-3.0f);
                 diodeE.prepare (c);
-                diodeE.setTrim (odddiode::autogain::autoGain (pairs[pair][0], pairs[pair][1], driveDb, odd, capNf, capNf, biasPct, 12.0f), fresh ? 0 : 32);
+                if (const std::array<float, 5> knobs { (float) pair, k[0], k[1], k[2], k[3] }; knobs != trimFor)
+                {
+                    trimFor = knobs;
+                    trimNow = odddiode::autogain::autoGain (pairs[pair][0], pairs[pair][1], driveDb, odd, capNf, capNf, biasPct, 12.0f);
+                }
+                diodeE.setTrim (trimNow, fresh ? 0 : 32);
                 break;
             }
             case chorus:
@@ -283,37 +300,56 @@ struct Rack::Engines
         }
     }
 
-    void process (int type, const float* x, float* y)
+    // n frames, 32 at most, in blocks that start where controls() was called
+    void process (int type, float* const* x, int n, float (&y)[2][32], const Transport& transport, int start, double bpm, double rate)
     {
         switch (type)
         {
-            case diode: diodeE.process (x, 2, diodeC, y); break;
-            case chorus: chorusE.process (x, 2, chorusC, y); break;
-            case delay: delayE.process (x, 2, delayC, y); break;
-            case reverb: reverbE.process (x, 2, reverbC, y); break;
-            case phaser: phaserE.process (x, 2, phaserC, phaserT, y); break;
-            default: y[0] = x[0]; y[1] = x[1]; break;
+            case diode: diodeE.process (x, n, diodeC, y); return;
+            case reverb: reverbE.process (x, n, reverbC, y); return;
+            case phaser:
+                phaserT.tempo = (float) bpm;
+                phaserT.playing = transport.playing;
+                break;
+            default: break;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const float in[2] = { x[0][i], x[1][i] };
+            float out[2];
+            switch (type)
+            {
+                case chorus: chorusE.process (in, 2, chorusC, out); break;
+                case delay: delayE.process (in, 2, delayC, out); break;
+                case phaser:
+                    phaserT.beat = transport.beat + (double) (start + i) * bpm / 60.0 / rate;
+                    phaserE.process (in, 2, phaserC, phaserT, out);
+                    break;
+                default: out[0] = in[0]; out[1] = in[1]; break;
+            }
+            y[0][i] = out[0];
+            y[1][i] = out[1];
         }
     }
 
     int latencyOf (int) const { return 0; }
 };
 
-Rack::Rack() = default;
+Rack::Rack (int firstSlot, int slotCount, bool isSend) : first (firstSlot), count (slotCount), send (isSend) { jassert (count <= (int) slots.size()); }
 Rack::~Rack() = default;
 
 void Rack::connect (juce::AudioProcessorValueTreeState& state)
 {
-    for (int s = 0; s < numSlots; ++s)
+    for (int s = 0; s < count; ++s)
     {
         auto& slot = slots[(size_t) s];
-        slot.type = state.getRawParameterValue (paramId ("fxType", s));
-        slot.on = state.getRawParameterValue (paramId ("fxOn", s));
-        slot.mode = state.getRawParameterValue (paramId ("fxMode", s));
+        slot.type = state.getRawParameterValue (paramId ("fxType", first + s));
+        slot.on = state.getRawParameterValue (paramId ("fxOn", first + s));
+        slot.mode = state.getRawParameterValue (paramId ("fxMode", first + s));
         const char* ids[] = { "fxA", "fxB", "fxC", "fxD" };
         for (int k = 0; k < numKnobs; ++k)
-            slot.knob[(size_t) k] = state.getRawParameterValue (paramId (ids[k], s));
-        slot.mix = state.getRawParameterValue (paramId ("fxMix", s));
+            slot.knob[(size_t) k] = state.getRawParameterValue (paramId (ids[k], first + s));
+        slot.mix = state.getRawParameterValue (paramId ("fxMix", first + s));
     }
 }
 
@@ -366,7 +402,7 @@ void Rack::process (juce::AudioBuffer<float>& buffer, const Transport& transport
     std::array<bool, numSlots> wanted {};
     std::array<bool, numTypes> taken {};
     int newLatency = 0;
-    for (int s = 0; s < numSlots; ++s)
+    for (int s = 0; s < count; ++s)
     {
         auto& slot = slots[(size_t) s];
         int type = juce::jlimit (0, numTypes - 1, juce::roundToInt (slot.type->load()));
@@ -401,11 +437,19 @@ void Rack::process (juce::AudioBuffer<float>& buffer, const Transport& transport
     }
     latency.store (newLatency);
 
+    // Nothing to do: the kit's rack leaves the sound as it is, a send's has nothing to give back
+    if (std::all_of (slots.begin(), slots.end(), [] (const Slot& slot) { return slot.shownType == none || slot.idle; }))
+    {
+        if (send)
+            buffer.clear();
+        return;
+    }
+
     for (int start = 0; start < n; start += block)
     {
         const int len = juce::jmin (block, n - start);
 
-        for (int s = 0; s < numSlots; ++s)
+        for (int s = 0; s < count; ++s)
         {
             auto& slot = slots[(size_t) s];
             const int type = run[(size_t) s];
@@ -421,32 +465,49 @@ void Rack::process (juce::AudioBuffer<float>& buffer, const Transport& transport
             engines->controls (type, juce::roundToInt (slot.mode->load()), slot.smooth, slot.smoothMix, beatSeconds, false);
         }
 
-        for (int i = start; i < start + len; ++i)
+        // One slot after the other, each for the whole piece: they don't feed back into each other
+        float x[2][block], y[2][block], through[block] = {};
+        float* const io[2] = { x[0], x[1] };
+        std::copy_n (left + start, len, x[0]);
+        std::copy_n ((right != nullptr ? right : left) + start, len, x[1]);
+        for (int s = 0; s < count; ++s)
         {
-            engines->phaserT.tempo = (float) bpm;
-            engines->phaserT.playing = transport.playing;
-            engines->phaserT.beat = transport.beat + (double) i * bpm / 60.0 / sampleRate;
-            float x[2] = { left[i], right != nullptr ? right[i] : left[i] };
-            for (int s = 0; s < numSlots; ++s)
+            auto& slot = slots[(size_t) s];
+            const int type = run[(size_t) s];
+            const bool want = wanted[(size_t) s];
+            if (type == none || (! want && slot.gain <= 0.0f))
+                continue;
+            // Switched off, it runs to the very frame its fade ends on; from there the sound passes it by
+            int frames = len;
+            if (! want)
             {
-                auto& slot = slots[(size_t) s];
-                const int type = run[(size_t) s];
-                const bool want = wanted[(size_t) s];
-                if (type == none || (! want && slot.gain <= 0.0f))
-                    continue;
-                float y[2];
-                engines->process (type, x, y);
-                y[0] *= slot.makeup;
-                y[1] *= slot.makeup;
-                slot.gain = want ? juce::jmin (1.0f, slot.gain + fadeStep) : juce::jmax (0.0f, slot.gain - fadeStep);
-                x[0] += (y[0] - x[0]) * slot.gain;
-                x[1] += (y[1] - x[1]) * slot.gain;
+                float gain = slot.gain;
+                for (frames = 0; frames < len && gain > 0.0f; ++frames)
+                    gain = juce::jmax (0.0f, gain - fadeStep);
             }
-            left[i] = x[0];
+            engines->process (type, io, frames, y, transport, start, bpm, sampleRate);
+            for (int i = 0; i < frames; ++i)
+            {
+                slot.gain = want ? juce::jmin (1.0f, slot.gain + fadeStep) : juce::jmax (0.0f, slot.gain - fadeStep);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const float wet = y[ch][i] * slot.makeup; // on its own line: one rounding more, and the sound is the old one's exactly
+                    x[ch][i] += (wet - x[ch][i]) * slot.gain;
+                }
+                through[i] = juce::jmax (through[i], slot.gain);
+            }
+        }
+        for (int i = 0; i < len; ++i)
+        {
+            if (send)
+            {
+                // Nothing of the pads comes back by itself: no effect on, no sound
+                x[0][i] *= through[i];
+                x[1][i] *= through[i];
+            }
+            left[start + i] = right != nullptr ? x[0][i] : 0.5f * (x[0][i] + x[1][i]);
             if (right != nullptr)
-                right[i] = x[1];
-            else
-                left[i] = 0.5f * (x[0] + x[1]);
+                right[start + i] = x[1][i];
         }
     }
 }

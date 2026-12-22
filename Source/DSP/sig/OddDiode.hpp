@@ -65,38 +65,57 @@ struct Clipper {
 	// process() for two channels side by side, each with exactly its own steps (a channel that has
 	// settled stops while the other goes on): the same sound as two process() calls, faster.
 	static void process2(Clipper& a, Clipper& b, const float vin[2], const Side& up, const Side& down, float dt, float out[2]) {
-		float is_p, n_p, is_n, n_n;
-		model(up.kind, is_p, n_p);
-		model(down.kind, is_n, n_n);
-		Clipper* cl[2] = {&a, &b};
-		float vp[2] = {a.v, b.v};
-		float c[2], rc[2], x[2];
-		bool go[2] = {true, true};
-		for (int k = 0; k < 2; k++) {
-			c[k] = vp[k] >= 0.f ? up.cap : down.cap;
-			rc[k] = R * c[k];
-			x[k] = vp[k];
-		}
-		for (int it = 0; it < 8; it++) {
+		solve2(a, b, vin, Pair(up, down, dt), out);
+	}
+	// What the steps need of the diodes, worked out once for a block (Granular Drums).
+	struct Pair {
+		float is_p, nv_p, is_n, nv_n, cap[2], rc[2], r[2], dt;
+		Pair(const Side& up, const Side& down, float dt_) : dt(dt_) {
+			float n_p, n_n;
+			model(up.kind, is_p, n_p);
+			model(down.kind, is_n, n_n);
+			nv_p = n_p * VT;
+			nv_n = n_n * VT;
+			cap[0] = up.cap;
+			cap[1] = down.cap;
 			for (int k = 0; k < 2; k++) {
-				if (!go[k]) continue;
-				float ep = std::exp(std::min(x[k] / (n_p * VT), 80.f));
-				float en = std::exp(std::min(-x[k] / (n_n * VT), 80.f));
-				float i = is_p * (ep - 1.f) - is_n * (en - 1.f);
-				float di = is_p * ep / (n_p * VT) + is_n * en / (n_n * VT);
-				float f = (x[k] - vp[k]) - dt * ((vin[k] - x[k]) / rc[k] - i / c[k]);
-				float df = 1.f + dt * (1.f / rc[k] + di / c[k]);
-				float step = f / df;
-				x[k] -= step;
-				if (std::fabs(step) < 1e-7f) go[k] = false;
+				rc[k] = R * cap[k];
+				r[k] = 1.f / rc[k];
 			}
+		}
+	};
+	static void solve2(Clipper& a, Clipper& b, const float vin[2], const Pair& p, float out[2]) {
+		const float vp[2] = {a.v, b.v};
+		const int side[2] = {vp[0] >= 0.f ? 0 : 1, vp[1] >= 0.f ? 0 : 1};
+		const float c[2] = {p.cap[side[0]], p.cap[side[1]]}, rc[2] = {p.rc[side[0]], p.rc[side[1]]}, r[2] = {p.r[side[0]], p.r[side[1]]};
+		float x[2] = {vp[0], vp[1]}, ep[2] = {1.f, 1.f}, en[2] = {1.f, 1.f};
+		bool go[2] = {true, true};
+		for (int it = 0; it < 8; it++) {
+			for (int k = 0; k < 2; k++)
+				if (go[k]) {
+					ep[k] = std::exp(std::min(x[k] / p.nv_p, 80.f));
+					en[k] = std::exp(std::min(-x[k] / p.nv_n, 80.f));
+				}
+			// Both at once; the one that has settled keeps what it has
+			float step[2];
+			for (int k = 0; k < 2; k++) {
+				float i = p.is_p * (ep[k] - 1.f) - p.is_n * (en[k] - 1.f);
+				float di = p.is_p * ep[k] / p.nv_p + p.is_n * en[k] / p.nv_n;
+				float f = (x[k] - vp[k]) - p.dt * ((vin[k] - x[k]) / rc[k] - i / c[k]);
+				float df = 1.f + p.dt * (r[k] + di / c[k]);
+				step[k] = f / df;
+			}
+			for (int k = 0; k < 2; k++)
+				if (go[k]) {
+					x[k] -= step[k];
+					go[k] = !(std::fabs(step[k]) < 1e-7f);
+				}
 			if (!go[0] && !go[1]) break;
 		}
-		for (int k = 0; k < 2; k++) {
-			if (!std::isfinite(x[k])) x[k] = 0.f;
-			cl[k]->v = x[k];
-			out[k] = x[k];
-		}
+		if (!std::isfinite(x[0])) x[0] = 0.f;
+		if (!std::isfinite(x[1])) x[1] = 0.f;
+		a.v = out[0] = x[0];
+		b.v = out[1] = x[1];
 	}
 };
 
@@ -284,7 +303,7 @@ struct Engine {
 	float dcR = 0.f;
 	float toneHz = 0.f;
 	float norm = 1.f;
-	Quality quality = LOW;
+	Quality quality = HIGH; // the plugin's default; process() is made for its eight steps a frame
 	// Auto-gain: scales the fuzzed sound only (1 = as it is), before Mix (OddDiodeAutogain.hpp).
 	float trim = 1.f, trimStep = 0.f;
 	int trimLeft = 0;
@@ -302,12 +321,8 @@ struct Engine {
 	}
 	void reset() {
 		for (auto& c : ch) c.reset();
-	}
-	void setQuality(Quality q) {
-		if (q != quality) {
-			quality = q;
-			for (auto& c : ch) c.os.init(q);
-		}
+		std::memset(upPast, 0, sizeof(upPast));
+		std::memset(downPast, 0, sizeof(downPast));
 	}
 	void prepare(const Controls& c) {
 		if (std::fabs(c.tone - toneHz) > 1.f) {
@@ -331,59 +346,103 @@ struct Engine {
 			trimLeft = over;
 		}
 	}
-	void process(const float x[2], int n, const Controls& c, float y[2]) {
-		if (trimLeft > 0) {
-			trim += trimStep;
-			trimLeft--;
+	// Granular Drums: up to 32 frames of both channels at a time. Every sum has its terms in the order
+	// the frame by frame engine had them, so the samples are the same, bit for bit; side by side they
+	// take a fraction of the time.
+	static const int BLOCK = 32, OS = 8, TAPS = 16 * OS + 1, PAST = 16;
+	float upPast[2][PAST + BLOCK] = {};        // the input, oldest first
+	float downPast[2][OS][PAST + BLOCK] = {};  // the oversampled sound, a row for each of its eight phases
+
+	void process(float* const x[2], int n, const Controls& c, float y[2][BLOCK]) {
+		const Oversampler& filter = ch[0].os;
+		const float dt = 1.f / (sr * (float) OS);
+
+		float hi[2][BLOCK][OS] = {};
+		for (int k = 0; k < 2; k++) {
+			for (int i = 0; i < n; i++) upPast[k][PAST + i] = x[k][i] * (float) OS;
+			for (int q = 0; q <= PAST; q++)
+				for (int i = 0; i < n; i++)
+					for (int j = 0; j < OS; j++) hi[k][i][j] += filter.poly[q][j] * upPast[k][PAST + i - q];
+			std::memmove(upPast[k], upPast[k] + n, PAST * sizeof(float));
 		}
-		int os = ch[0].os.os;
-		float dt = 1.f / (sr * (float) os);
-		int chans = std::min(n, 2);
-		float outs[2][MAX_OS] = {};
-		float wets[2] = {0.f, 0.f};
-		if (chans == 2) {
-			// Both channels' solvers side by side (each exactly as alone).
-			Channel& a = ch[0];
-			Channel& b = ch[1];
-			float hi[2][MAX_OS];
-			a.os.up(x[0], hi[0]);
-			b.os.up(x[1], hi[1]);
-			for (int j = 0; j < os; j++) {
-				float s[2] = {hi[0][j], hi[1][j]};
-				float vin[2] = {s[0] * c.drive * 0.5f + c.bias, s[1] * c.drive * 0.5f + c.bias};
-				float d[2];
-				Clipper::process2(a.clip, b.clip, vin, c.up, c.down, dt, d);
-				for (int k = 0; k < 2; k++) {
-					float dk = d[k] * norm;
-					float h = 0.5f * harmonics(s[k] * c.hDrive, c.levels);
-					outs[k][j] = dk * (1.f - c.blend) + h * c.blend;
+
+		const Clipper::Pair pair(c.up, c.down, dt);
+		static const float TOP = std::tanh(1.3f);
+		float levels = 0.f;
+		for (int i = 0; i < 5; i++) levels += c.levels[i];
+		for (int i = 0; i < n; i++) {
+			float d[2][OS], u[2][OS], h[2][OS];
+			for (int j = 0; j < OS; j++) {
+				const float vin[2] = {hi[0][i][j] * c.drive * 0.5f + c.bias, hi[1][i][j] * c.drive * 0.5f + c.bias};
+				float v[2];
+				Clipper::solve2(ch[0].clip, ch[1].clip, vin, pair, v);
+				d[0][j] = v[0];
+				d[1][j] = v[1];
+			}
+			for (int k = 0; k < 2; k++)
+				for (int j = 0; j < OS; j++) u[k][j] = std::tanh(1.3f * (hi[k][i][j] * c.hDrive)) / TOP;
+			// harmonics() for all of them at once: the odd Chebyshev polynomials, each from the two before it
+			for (int k = 0; k < 2; k++) {
+				float a[OS], b[OS], sum[OS];
+				for (int j = 0; j < OS; j++) {
+					u[k][j] = std::max(-1.f, std::min(1.f, u[k][j]));
+					a[j] = 1.f;
+					b[j] = u[k][j];
+					sum[j] = 0.5f * u[k][j];
 				}
+				for (int m = 0; m < 5; m++)
+					for (int j = 0; j < OS; j++) {
+						float even = 2.f * u[k][j] * b[j] - a[j];
+						float odd = 2.f * u[k][j] * even - b[j];
+						a[j] = even;
+						b[j] = odd;
+						sum[j] += c.levels[m] * odd;
+					}
+				for (int j = 0; j < OS; j++) h[k][j] = 0.5f * (sum[j] / (0.5f + levels));
 			}
-			Oversampler::down2(a.os, b.os, outs[0], outs[1], wets);
-		} else {
-			Channel& k = ch[0];
-			float hi[MAX_OS];
-			k.os.up(x[0], hi);
-			for (int j = 0; j < os; j++) {
-				float s = hi[j];
-				float d = k.clip.process(s * c.drive * 0.5f + c.bias, c.up, c.down, dt) * norm;
-				float h = 0.5f * harmonics(s * c.hDrive, c.levels);
-				outs[0][j] = d * (1.f - c.blend) + h * c.blend;
-			}
-			wets[0] = k.os.down(outs[0]);
+			for (int k = 0; k < 2; k++)
+				for (int j = 0; j < OS; j++) {
+					float dk = d[k][j] * norm;
+					downPast[k][j][PAST + i] = dk * (1.f - c.blend) + h[k][j] * c.blend;
+				}
 		}
-		y[0] = y[1] = 0.f;
-		for (int i = 0; i < chans; i++) {
-			Channel& k = ch[i];
-			float wet = wets[i];
-			float b = wet - k.dcX + dcR * k.dcY;
-			k.dcX = wet;
-			k.dcY = std::fabs(b) < 1e-20f ? 0.f : b;
-			wet = k.tone.run(b) * trim;
-			float late = k.dry[k.pos];
-			k.dry[k.pos] = x[i];
-			k.pos = (k.pos + 1) % LATENCY;
-			y[i] = (late * (1.f - c.mix) + wet * c.mix) * c.output;
+
+		float wet[2][BLOCK];
+		for (int k = 0; k < 2; k++) {
+			for (int i = 0; i < n; i++) wet[k][i] = -0.f;
+			for (int from = 0; from < n; from += 8) {
+				// Newest tap first: the last phase down to the first, then the sample before
+				float s[8];
+				for (int i = 0; i < 8; i++) s[i] = -0.f;
+				for (int t = 0; t < TAPS; t++) {
+					const float* past = downPast[k][OS - 1 - (t & (OS - 1))] + PAST + from - t / OS;
+					for (int i = 0; i < 8; i++) {
+						const float term = filter.h[t] * past[i]; // rounded by itself, then added: never one fused step
+						s[i] += term;
+					}
+				}
+				for (int i = from; i < std::min(n, from + 8); i++) wet[k][i] = s[i - from];
+			}
+			for (int j = 0; j < OS; j++) std::memmove(downPast[k][j], downPast[k][j] + n, PAST * sizeof(float));
+		}
+
+		for (int i = 0; i < n; i++) {
+			if (trimLeft > 0) {
+				trim += trimStep;
+				trimLeft--;
+			}
+			for (int j = 0; j < 2; j++) {
+				Channel& k = ch[j];
+				float w = wet[j][i];
+				float b = w - k.dcX + dcR * k.dcY;
+				k.dcX = w;
+				k.dcY = std::fabs(b) < 1e-20f ? 0.f : b;
+				w = k.tone.run(b) * trim;
+				float late = k.dry[k.pos];
+				k.dry[k.pos] = x[j][i];
+				k.pos = (k.pos + 1) % LATENCY;
+				y[j][i] = (late * (1.f - c.mix) + w * c.mix) * c.output;
+			}
 		}
 	}
 };

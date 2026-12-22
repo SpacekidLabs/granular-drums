@@ -58,11 +58,15 @@ public:
 
     // Any thread
     void triggerPad (int pad) { pendingTriggers.fetch_or (1u << pad); }
+    // A pad's peak after its Level since the last call, 0.., for the mixer's meters
+    float takePadPeak (int pad) { return padPeaks[(size_t) pad].exchange (0.0f); }
     bool isPadPlaying (int pad) const { return ((playingPads.load (std::memory_order_relaxed) >> pad) & 1u) != 0; }
 
     // Audio thread, or while no audio runs
     void prepare (double sampleRate);
-    void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&);
+    // sent, if there are effects to send to, gets what the pads send: channels 0 and 1 to A,
+    // 2 and 3 to B, added like the output
+    void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&, juce::AudioBuffer<float>* sent = nullptr);
     void allSoundOff();
     void restartHits() { hitCount.fill (0); } // for a loop whose every pass sounds the same
 
@@ -70,7 +74,7 @@ private:
     void takePendingSounds();
     void trigger (const PadEvent&, const KitSettings&);
     PadVoice& findFreeVoice();
-    void renderVoices (float* left, float* right, int numSamples, const KitSettings&);
+    void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&);
 
     std::array<PadVoice, 48> voices;
     std::array<PadSound::Ptr, numPads> current;         // audio thread
@@ -87,8 +91,15 @@ private:
     double sampleRate = 44100.0;
     std::array<juce::uint32, numPads> hitCount {};
 
-    // Takes up the step left by a voice that had to be stolen
-    float residual[2] = {};
+    // Each voice is rendered here first, then added to the output and to the sends
+    static constexpr int pieceSize = 512;
+    std::array<std::array<float, pieceSize>, 2> voiceOut;
+    std::array<std::array<float, 2>, numPads> sendGain {}; // as they are now: a move takes about 5 ms
+    bool freshSends = true;
+    std::array<std::atomic<float>, numPads> padPeaks {};
+
+    // Takes up the step left by a voice that had to be stolen: left and right, then the same for the sends
+    float residual[6] = {};
     float residualDecay = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadEngine)

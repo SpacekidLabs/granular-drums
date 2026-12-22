@@ -82,10 +82,11 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
 
     sound = soundToPlay;
     pad = padIndex;
-    active = sound != nullptr && sound->audio.getNumSamples() > 1;
+    active = sound != nullptr && sound->audio().getNumSamples() > 1;
     if (! active)
         return;
 
+    applyCharacter (s);
     character.seed ((juce::uint32) sound->seed);
     random.seed (hitSeed);
     variation = s.variation * 2.0f;
@@ -97,6 +98,7 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     attackPhase = holdPhase = decayPhase = densityPhase = filterPhase = 0.0;
     punch = 1.0;
     bodyPhase = 0.0;
+    partialPhase.fill (0.0);
     bodyLevel = s.body;
     panGains (s, outputGain);
     direct = s.directToGrains;
@@ -126,6 +128,33 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     activeGrains = 0;
 }
 
+// The knobs keep their meaning: the cutoff moves by as much as the source moved the role's own
+void PadVoice::applyCharacter (PadSettings& s) const
+{
+    if (! sound->isSource)
+        return;
+    s.cutoff = juce::jlimit (20.0f, 20000.0f, s.cutoff * sound->cutoffRatio);
+    s.body = SourceCharacter::bodyLevel (sound->shape.role, s.body);
+}
+
+// The slice's own partials in place of the sine
+double PadVoice::sourceBody() const
+{
+    double sum = 0.0;
+    for (size_t k = 0; k < (size_t) sound->body.size; ++k)
+        sum += sound->body.level[k] * std::sin (juce::MathConstants<double>::twoPi * partialPhase[k]);
+    return sum;
+}
+
+void PadVoice::advanceSourceBody()
+{
+    for (size_t k = 0; k < (size_t) sound->body.size; ++k)
+    {
+        partialPhase[k] += bodyStep * sound->body.ratio[k];
+        partialPhase[k] -= std::floor (partialPhase[k]);
+    }
+}
+
 void PadVoice::fadeOut()
 {
     if (active && ! fading)
@@ -143,7 +172,7 @@ void PadVoice::stop()
 
 void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
 {
-    const int sourceLength = sound->audio.getNumSamples();
+    const int sourceLength = sound->audio().getNumSamples();
 
     // The first free grain
     const auto freeGrains = ~activeGrains;
@@ -194,8 +223,9 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
 
     auto s = padSettings;
     locks.apply (s);
+    applyCharacter (s);
 
-    const auto& source = sound->audio;
+    const auto& source = sound->audio();
     const int sourceLength = source.getNumSamples();
     const float* sourceL = source.getReadPointer (0);
     const float* sourceR = source.getNumChannels() > 1 ? source.getReadPointer (1) : nullptr;
@@ -222,6 +252,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const bool highPass = shape.filter == PadFilter::highPass;
     const float level = sound->gain * velocityGain;
     const bool mono = s.mono;
+    const bool ownBody = sound->isSource && sound->body.size > 0;
 
     auto curve = [this] (double length, double power)
     {
@@ -230,25 +261,12 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     };
     auto cube = [] (double x) { return x * x * x; };
 
-    for (int i = 0; i < numSamples; ++i)
+    // A few samples at a time, in steps that each run through all of them: the envelopes, the sample
+    // itself, one grain after the other, the filter and what follows. Nothing in a piece reaches back
+    // from a later step to an earlier one, so every sample comes out as if made on its own.
+    for (int done = 0; done < numSamples;)
     {
-        double directMix = 1.0;
-        if (phase >= transientEndFade)
-        {
-            directMix = 0.0;
-        }
-        else if (phase >= transientStartFade)
-        {
-            const double p = (double) (phase - transientStartFade) / (transientEndFade - transientStartFade);
-            directMix = 1.0 - p * p * (3.0 - 2.0 * p);
-        }
-
-        // Hold the playhead near the end, so the tail stays granular
-        mainPlayhead = juce::jmin (mainPlayhead, maxPlayhead);
-
-        const double densityCurve = cube (1.0 - densityPhase) * (1.0 - densityPhase);
-        const double density = s.grainDensity * (sparsest + (1.0 - sparsest) * densityCurve);
-
+        // Pitch and filter move here only: a piece never runs past a step
         if (phase % controlInterval == 0)
         {
             const double semitones = s.pitch + s.pitchMacro + hitPitchJitter + curve (hitPitchSweepLength, 6.0) * startPitch;
@@ -273,157 +291,257 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 filterA1[stage] = 1.0 / (1.0 + g * (g + damping));
             }
         }
-        const double g = filterG;
 
-        // Up to the middle the grains fade in, from there the sample's start fades out;
-        // below it the sample carries on under the grains
-        direct += (s.directToGrains - direct) * smoothing;
-        const float d = (float) direct;
-        const float directStart = juce::jmin (1.0f, 2.0f - 2.0f * d), directTail = juce::jmax (0.0f, 1.0f - 2.0f * d);
-        const float grainStart = juce::jmax (0.0f, 2.0f * d - 1.0f), grainTail = juce::jmin (1.0f, 2.0f * d);
-
-        const bool attacking = attackPhase < 1.0;
-        const bool holding = ! attacking && holdPhase < 1.0 && s.holdMs > 0.0f;
-        const double amp = attacking ? attackPhase : (punchFloor + (1.0 - punchFloor) * punch) * cube (1.0 - decayPhase);
-
-        if (decayPhase >= 1.0 || (decayPhase > 0.0 && amp <= 0.0005) || (fading && fadeGain <= 0.0f))
+        const auto levelNow = [&] (double attack, double decay, double punchNow)
+        {
+            return attack < 1.0 ? attack : (punchFloor + (1.0 - punchFloor) * punchNow) * cube (1.0 - decay);
+        };
+        const auto isOver = [&] (double decay, double amp, float fade) { return decay >= 1.0 || (decay > 0.0 && amp <= 0.0005) || (fading && fade <= 0.0f); };
+        if (isOver (decayPhase, levelNow (attackPhase, decayPhase, punch), fadeGain))
         {
             stop();
             return;
         }
 
+        // A new grain starts a new piece
         if (samplesUntilNextGrain <= 0.0)
         {
-            spawnGrain (mainPlayhead, pitch, s);
+            // The playhead is held near the end, so the tail stays granular
+            const double densityCurve = cube (1.0 - densityPhase) * (1.0 - densityPhase);
+            const double density = s.grainDensity * (sparsest + (1.0 - sparsest) * densityCurve);
+            spawnGrain (juce::jmin (mainPlayhead, maxPlayhead), pitch, s);
             samplesUntilNextGrain = (sampleRate / density) * (1.0 + vary (0.1));
         }
-        samplesUntilNextGrain -= 1.0;
 
-        const float directGain = directTail + (directStart - directTail) * (float) directMix;
-        const float grainGain = grainTail + (grainStart - grainTail) * (float) directMix;
+        double amps[controlInterval] = {};
+        float directGains[controlInterval] = {}, grainGains[controlInterval] = {}, grainAmps[controlInterval] = {}, fades[controlInterval] = {};
 
-        float directL = 0.0f, directR = 0.0f;
-        if (directGain > 0.0f)
+        // Up to the next step, the next grain or the end of the hit
+        const int most = juce::jmin (numSamples - done, controlInterval - phase % controlInterval);
+        bool ended = false;
+        int count = 0;
         {
+            double playhead = mainPlayhead, density = densityPhase, filter = filterPhase, attack = attackPhase, hold = holdPhase, decay = decayPhase, punchNow = punch,
+                   directNow = direct, untilGrain = samplesUntilNextGrain;
+            float fade = fadeGain;
+            for (; count < most; ++count)
+            {
+                const double amp = levelNow (attack, decay, punchNow);
+                if (count > 0)
+                {
+                    if (untilGrain <= 0.0)
+                        break;
+                    if (isOver (decay, amp, fade))
+                    {
+                        ended = true;
+                        break;
+                    }
+                }
+                untilGrain -= 1.0;
+
+                const int at = phase + count;
+                double directMix = 1.0;
+                if (at >= transientEndFade)
+                {
+                    directMix = 0.0;
+                }
+                else if (at >= transientStartFade)
+                {
+                    const double p = (double) (at - transientStartFade) / (transientEndFade - transientStartFade);
+                    directMix = 1.0 - p * p * (3.0 - 2.0 * p);
+                }
+
+                // Up to the middle the grains fade in, from there the sample's start fades out;
+                // below it the sample carries on under the grains
+                directNow += (s.directToGrains - directNow) * smoothing;
+                const float d = (float) directNow;
+                const float directStart = juce::jmin (1.0f, 2.0f - 2.0f * d), directTail = juce::jmax (0.0f, 1.0f - 2.0f * d);
+                const float grainStart = juce::jmax (0.0f, 2.0f * d - 1.0f), grainTail = juce::jmin (1.0f, 2.0f * d);
+
+                amps[count] = amp;
+                directGains[count] = directTail + (directStart - directTail) * (float) directMix;
+                grainGains[count] = grainTail + (grainStart - grainTail) * (float) directMix;
+                // Sparse grains are boosted, so the texture doesn't thin out with the density
+                const double densityCurve = cube (1.0 - density) * (1.0 - density);
+                grainAmps[count] = (float) (amp * (1.0 + (1.0 - densityCurve) * 1.5));
+                if (fading)
+                {
+                    fade = juce::jmax (0.0f, fade - fadeStep);
+                    fades[count] = fade * fade * (3.0f - 2.0f * fade);
+                }
+
+                playhead = juce::jmin (playhead, maxPlayhead) + sourceStep;
+                filter = juce::jmin (1.0, filter + filterStep);
+                density = juce::jmin (1.0, density + densityStep);
+                if (attack < 1.0)
+                    attack += attackStep;
+                else if (hold < 1.0 && s.holdMs > 0.0f)
+                    hold += holdStep;
+                else
+                {
+                    decay = juce::jmin (1.0, decay + decayStep);
+                    punchNow *= punchCoeff;
+                }
+            }
+            mainPlayhead = playhead;
+            densityPhase = density;
+            filterPhase = filter;
+            attackPhase = attack;
+            holdPhase = hold;
+            decayPhase = decay;
+            punch = punchNow;
+            direct = directNow;
+            samplesUntilNextGrain = untilGrain;
+            fadeGain = fade;
+            phase += count;
+        }
+
+        float directL[controlInterval] = {}, directR[controlInterval] = {};
+        for (int i = 0; i < count; ++i)
+        {
+            if (directGains[i] <= 0.0f)
+                continue;
             const int index = (int) directPlayhead;
             if (index + 1 < sourceLength)
             {
                 const float frac = (float) (directPlayhead - index);
-                directL = readSource (sourceL, sourceLength, index, frac);
-                directR = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : directL;
+                float l = readSource (sourceL, sourceLength, index, frac);
+                float r = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
                 if (mono)
-                    directL = directR = (directL + directR) * 0.5f * 0.7071f;
-                directL *= (float) amp;
-                directR *= (float) amp;
+                    l = r = (l + r) * 0.5f * 0.7071f;
+                directL[i] = l * (float) amps[i];
+                directR[i] = r * (float) amps[i];
             }
             directPlayhead += pitch;
         }
 
-        // Sparse grains are boosted, so the texture doesn't thin out with the density
-        const float grainAmp = (float) (amp * (1.0 + (1.0 - densityCurve) * 1.5));
-        float grainL = 0.0f, grainR = 0.0f;
+        float grainL[controlInterval] = {}, grainR[controlInterval] = {};
         for (auto playing = activeGrains; playing != 0; playing &= playing - 1)
         {
             const int grainIndex = std::countr_zero (playing);
             auto& grain = grains[(size_t) grainIndex];
+            double position = grain.position, windowPhase = grain.windowPhase;
+            const double rate = grain.rate, windowInc = grain.windowInc;
+            const float grainLevel = grain.amp, panL = grain.panL, panR = grain.panR;
 
-            const int index = (int) grain.position;
-            if (index >= 0 && index + 1 < sourceLength)
+            for (int i = 0; i < count; ++i)
             {
-                const float window = hann (grain.windowPhase);
-                const float frac = (float) (grain.position - index);
-                float l = readSource (sourceL, sourceLength, index, frac);
-                float rr = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
-                const float gainNow = window * grain.amp * grainAmp;
-                if (mono)
+                const int index = (int) position;
+                if (index >= 0 && index + 1 < sourceLength)
                 {
-                    const float m = (l + rr) * 0.5f * 0.7071f * gainNow;
-                    grainL += m;
-                    grainR += m;
+                    const float window = hann (windowPhase);
+                    const float frac = (float) (position - index);
+                    const float l = readSource (sourceL, sourceLength, index, frac);
+                    const float rr = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
+                    const float gainNow = window * grainLevel * grainAmps[i];
+                    if (mono)
+                    {
+                        const float m = (l + rr) * 0.5f * 0.7071f * gainNow;
+                        grainL[i] += m;
+                        grainR[i] += m;
+                    }
+                    else
+                    {
+                        grainL[i] += l * gainNow * panL;
+                        grainR[i] += rr * gainNow * panR;
+                    }
                 }
-                else
+
+                position += rate;
+                windowPhase += windowInc;
+                if (windowPhase >= 1.0 || position >= sourceLength || position < 0.0)
                 {
-                    grainL += l * gainNow * grain.panL;
-                    grainR += rr * gainNow * grain.panR;
+                    activeGrains &= ~(juce::uint64 (1) << grainIndex);
+                    break;
+                }
+            }
+            grain.position = position;
+            grain.windowPhase = windowPhase;
+        }
+
+        // What carries over from sample to sample stays in locals for the piece, where the next one finds it sooner
+        const double g = filterG;
+        double s1[2][2], s2[2][2], low[2] = { tone[0], tone[1] }, gains[2] = { outputGain[0], outputGain[1] };
+        std::copy_n (&filterS1[0][0], 4, &s1[0][0]);
+        std::copy_n (&filterS2[0][0], 4, &s2[0][0]);
+        double bodyNow = bodyLevel, bodyAt = bodyPhase;
+        for (int i = 0; i < count; ++i)
+        {
+            double out[2] = { (double) ((directL[i] * directGains[i] + grainL[i] * grainGains[i]) * level),
+                              (double) ((directR[i] * directGains[i] + grainR[i] * grainGains[i]) * level) };
+
+            for (int stage = 0; stage < filterStages; ++stage)
+            {
+                const double dampingPlusG = filterDampingPlusG[stage];
+                const double a1 = filterA1[stage];
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const double hp = (out[ch] - dampingPlusG * s1[stage][ch] - s2[stage][ch]) * a1;
+                    const double bp = g * hp + s1[stage][ch];
+                    const double lp = g * bp + s2[stage][ch];
+                    s1[stage][ch] = 2.0 * bp - s1[stage][ch];
+                    s2[stage][ch] = 2.0 * lp - s2[stage][ch];
+                    out[ch] = highPass ? hp : lp;
                 }
             }
 
-            grain.position += grain.rate;
-            grain.windowPhase += grain.windowInc;
-            if (grain.windowPhase >= 1.0 || grain.position >= sourceLength || grain.position < 0.0)
-                activeGrains &= ~(juce::uint64 (1) << grainIndex);
-        }
-
-        double out[2] = { (double) ((directL * directGain + grainL * grainGain) * level),
-                          (double) ((directR * directGain + grainR * grainGain) * level) };
-
-        for (int stage = 0; stage < filterStages; ++stage)
-        {
-            const double dampingPlusG = filterDampingPlusG[stage];
-            const double a1 = filterA1[stage];
             for (int ch = 0; ch < 2; ++ch)
             {
-                const double hp = (out[ch] - dampingPlusG * filterS1[stage][ch] - filterS2[stage][ch]) * a1;
-                const double bp = g * hp + filterS1[stage][ch];
-                const double lp = g * bp + filterS2[stage][ch];
-                filterS1[stage][ch] = 2.0 * bp - filterS1[stage][ch];
-                filterS2[stage][ch] = 2.0 * lp - filterS2[stage][ch];
-                out[ch] = highPass ? hp : lp;
+                low[ch] += (out[ch] - low[ch]) * toneCoeff;
+                out[ch] = low[ch];
             }
+
+            // The body goes past the filter and follows the pad's own pitch, not the sample's
+            bodyNow += (s.body - bodyNow) * smoothing;
+            if (bodyNow > 0.0001)
+            {
+                const double wave = ownBody ? sourceBody() : std::sin (juce::MathConstants<double>::twoPi * bodyAt);
+                const double body = wave * bodyNow * bodyGain * amps[i] * velocityGain;
+                out[0] += body;
+                out[1] += body;
+            }
+            bodyAt += bodyStep;
+            if (bodyAt >= 1.0 || bodyAt < 0.0) // floor is 0 in between
+                bodyAt -= std::floor (bodyAt);
+            if (ownBody)
+                advanceSourceBody();
+
+            driveStage.process (out);
+
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                gains[ch] += (targetGain[ch] - gains[ch]) * smoothing;
+                out[ch] *= gains[ch];
+            }
+
+            if (fading)
+            {
+                out[0] *= fades[i];
+                out[1] *= fades[i];
+            }
+
+            lastLeft = (float) out[0];
+            lastRight = (float) out[1];
+            left[done + i] += lastLeft;
+            if (right != nullptr)
+                right[done + i] += lastRight;
         }
 
+        std::copy_n (&s1[0][0], 4, &filterS1[0][0]);
+        std::copy_n (&s2[0][0], 4, &filterS2[0][0]);
         for (int ch = 0; ch < 2; ++ch)
         {
-            tone[ch] += (out[ch] - tone[ch]) * toneCoeff;
-            out[ch] = tone[ch];
+            tone[ch] = low[ch];
+            outputGain[ch] = gains[ch];
         }
+        bodyLevel = bodyNow;
+        bodyPhase = bodyAt;
 
-        // The body goes past the filter and follows the pad's own pitch, not the sample's
-        bodyLevel += (s.body - bodyLevel) * smoothing;
-        if (bodyLevel > 0.0001)
+        if (ended)
         {
-            const double body = std::sin (juce::MathConstants<double>::twoPi * bodyPhase) * bodyLevel * bodyGain * amp * velocityGain;
-            out[0] += body;
-            out[1] += body;
+            stop();
+            return;
         }
-        bodyPhase += bodyStep;
-        if (bodyPhase >= 1.0 || bodyPhase < 0.0) // floor is 0 in between
-            bodyPhase -= std::floor (bodyPhase);
-
-        driveStage.process (out);
-
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            outputGain[ch] += (targetGain[ch] - outputGain[ch]) * smoothing;
-            out[ch] *= outputGain[ch];
-        }
-
-        if (fading)
-        {
-            fadeGain = juce::jmax (0.0f, fadeGain - fadeStep);
-            const float smooth = fadeGain * fadeGain * (3.0f - 2.0f * fadeGain);
-            out[0] *= smooth;
-            out[1] *= smooth;
-        }
-
-        lastLeft = (float) out[0];
-        lastRight = (float) out[1];
-        left[i] += lastLeft;
-        if (right != nullptr)
-            right[i] += lastRight;
-
-        mainPlayhead += sourceStep;
-        filterPhase = juce::jmin (1.0, filterPhase + filterStep);
-        densityPhase = juce::jmin (1.0, densityPhase + densityStep);
-        if (attacking)
-            attackPhase += attackStep;
-        else if (holding)
-            holdPhase += holdStep;
-        else
-        {
-            decayPhase = juce::jmin (1.0, decayPhase + decayStep);
-            punch *= punchCoeff;
-        }
-        ++phase;
+        done += count;
     }
 }

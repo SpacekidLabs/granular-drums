@@ -23,7 +23,7 @@ public:
             g.drawRoundedRectangle (area.reduced (3.5f), 7.0f, 3.0f);
         }
 
-        auto inside = getLocalBounds().reduced (9, 6);
+        auto inside = getLocalBounds().reduced (10, 6).withTrimmedBottom (3); // clear of the chosen pad's ring
         g.setColour (colour);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
         g.drawText (juce::String (index + 1) + " " + roleName (index), inside.removeFromTop (18), juce::Justification::centredLeft, false);

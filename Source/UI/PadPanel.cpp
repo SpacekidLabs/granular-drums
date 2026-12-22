@@ -36,7 +36,7 @@ namespace
         return -1;
     }
 
-    const char* const drawnIds[] = { "attack", "hold", "decay", "cutoff", "resonance", "grainSize", "grainSpray", "grainDensity", "drive", "grainReverse" };
+    const char* const drawnIds[] = { "attack", "hold", "decay", "cutoff", "resonance", "grainSize", "grainSpray", "grainDensity", "drive", "grainReverse", "pitch", "body" };
 }
 
 PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
@@ -75,11 +75,6 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     chokeLabel.setFont (theme::font (12.0f));
     chokeLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (chokeLabel);
-    chokeValue.setBorderSize ({});
-    chokeValue.setFont (theme::font (13.0f, theme::Weight::demi));
-    chokeValue.setJustificationType (juce::Justification::centred);
-    chokeValue.setInterceptsMouseClicks (false, false);
-    addAndMakeVisible (chokeValue);
     for (int i = 0; i <= numChokeGroups; ++i)
     {
         auto* b = chokeButtons.add (new juce::TextButton (i == 0 ? "Off" : juce::String (i)));
@@ -121,7 +116,6 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
         const int group = juce::roundToInt (v);
         for (int i = 0; i < chokeButtons.size(); ++i)
             chokeButtons[i]->setToggleState (i == group, juce::dontSendNotification);
-        chokeValue.setText (group == 0 ? juce::String ("Off") : "Group " + juce::String (group), juce::dontSendNotification);
     });
     chokeAttachment->sendInitialUpdate();
 
@@ -132,8 +126,99 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     for (auto* b : chokeButtons)
         b->setEnabled (! locking);
     chokeLabel.setAlpha (locking ? 0.4f : 1.0f);
-    chokeValue.setAlpha (locking ? 0.4f : 1.0f);
+    refreshSound();
     repaint();
+}
+
+void PadPanel::refreshSound()
+{
+    shownSound = processor.getPlayedSound (pad);
+    spectrum.clear();
+    if (shownSound == nullptr || ! shownSound->isSource)
+        return;
+
+    constexpr int order = 13, n = 1 << order, bands = 60;
+    std::vector<float> data ((size_t) n * 2, 0.0f);
+    const auto& audio = shownSound->audio();
+    const int length = juce::jmin (n, audio.getNumSamples());
+    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+        juce::FloatVectorOperations::add (data.data(), audio.getReadPointer (ch), length);
+    for (int i = 0; i < length; ++i)
+        data[(size_t) i] *= 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) length);
+    juce::dsp::FFT (order).performFrequencyOnlyForwardTransform (data.data());
+
+    // The strongest bin near each band, so that the narrow low bands have one too
+    float peak = -200.0f;
+    for (int b = 0; b < bands; ++b)
+    {
+        auto bin = [&] (double place) { return 20.0 * std::pow (1000.0, place / bands) * n / shownSound->sampleRate; };
+        float strongest = 0.0f;
+        for (int i = juce::jmax (1, (int) std::floor (bin (b))); i <= juce::jmin (n / 2 - 1, (int) std::ceil (bin (b + 1))); ++i)
+            strongest = juce::jmax (strongest, data[(size_t) i]);
+        spectrum.push_back (juce::Decibels::gainToDecibels (strongest, -200.0f));
+        peak = juce::jmax (peak, spectrum.back());
+    }
+    for (auto& v : spectrum)
+        v -= peak;
+}
+
+double PadPanel::pitchRatio() const
+{
+    auto& state = processor.getAPVTS();
+    return std::pow (2.0, (state.getParameter ("pitch" + juce::String (pad))->convertFrom0to1 (norm ("pitch"))
+                           + state.getRawParameterValue ("globalPitch")->load()) / 12.0);
+}
+
+juce::Path PadPanel::makeSpectrum (juce::Rectangle<float> a) const
+{
+    juce::Path p;
+    const float shift = (float) (std::log (pitchRatio()) / std::log (1000.0));
+    for (size_t b = 0; b < spectrum.size(); ++b)
+    {
+        const juce::Point<float> at (a.getX() + a.getWidth() * ((float) b / (float) (spectrum.size() - 1) + shift),
+                                     a.getBottom() - a.getHeight() * 0.85f * juce::jmax (0.0f, 1.0f + spectrum[b] / 48.0f));
+        if (b == 0)
+            p.startNewSubPath (at);
+        else
+            p.lineTo (at);
+    }
+    return p;
+}
+
+// One bar per partial of the body, low to high
+void PadPanel::drawBodyNotes (juce::Graphics& g) const
+{
+    const auto& body = shownSound->body;
+    const float level = SourceCharacter::bodyLevel (roleShape (pad).role, norm ("body"));
+    const float alpha = level > 0.0f ? 1.0f : 0.4f; // silent with Body at 0
+
+    auto area = notes;
+    const auto value = area.removeFromBottom (16), name = area.withTop (area.getBottom() - 18).withHeight (16);
+    const auto face = notes.withBottom (name.getY() - 4).toFloat();
+    g.setColour (theme::well);
+    g.fillRoundedRectangle (face, 6.0f);
+
+    const double base = roleShape (pad).bodyHz * pitchRatio();
+    const double strongest = body.size > 0 ? *std::max_element (body.level.begin(), body.level.begin() + body.size) : 1.0;
+    const double low = roleShape (pad).bodyHz * 0.6, high = low * 24.0;
+    for (size_t k = 0; k < (size_t) body.size; ++k)
+    {
+        const float x = face.getX() + 6.0f + (face.getWidth() - 12.0f) * (float) juce::jlimit (0.0, 1.0, std::log (base * body.ratio[k] / low) / std::log (high / low));
+        const float h = (face.getHeight() - 5.0f) * (float) (body.level[k] / strongest);
+        const juce::Rectangle<float> bar (x - 3.0f, face.getBottom() - h, 6.0f, h);
+        g.setColour (roleColour (pad).withMultipliedAlpha (alpha));
+        g.fillRect (bar);
+        g.setColour (theme::ink.withMultipliedAlpha (alpha));
+        g.drawRect (bar, 1.5f);
+    }
+
+    g.setColour (theme::ink.withMultipliedAlpha (alpha));
+    g.setFont (theme::font (12.0f));
+    g.drawText ("Body notes", name, juce::Justification::centred, false);
+    g.setFont (theme::font (13.0f, theme::Weight::demi));
+    const int from = body.size > 0 ? juce::roundToInt (base * body.ratio[0]) : 0, to = body.size > 0 ? juce::roundToInt (base * body.ratio[(size_t) body.size - 1]) : 0;
+    g.drawText (body.size == 0 ? juce::String ("None") : from == to ? juce::String (from) + " Hz" : juce::String (from) + juce::String::fromUTF8 ("\xe2\x80\x93") + juce::String (to) + " Hz",
+                value, juce::Justification::centred, false);
 }
 
 float PadPanel::norm (const char* id) const
@@ -158,14 +243,28 @@ void PadPanel::update()
         clearLocksButton.setEnabled (processor.getSequencerStep (pad, step).ownLocks (hit).any());
     }
 
-    std::array<float, 10> now {};
-    for (size_t i = 0; i < now.size(); ++i)
+    // Another sound, or the kit's character switched
+    if (processor.getPlayedSound (pad) != shownSound)
+    {
+        refreshSound();
+        for (auto* group : groups)
+            for (auto* s : group->sliders)
+                s->refreshCharacter();
+        for (auto* s : outputs)
+            s->refreshCharacter();
+        repaint();
+    }
+
+    std::array<float, 13> now {};
+    for (size_t i = 0; i < std::size (drawnIds); ++i)
         now[i] = norm (drawnIds[i]);
+    now.back() = processor.getAPVTS().getRawParameterValue ("globalPitch")->load();
     if (now != drawn)
     {
         drawn = now;
         for (auto* group : groups)
             repaint (group->picture);
+        repaint (notes);
     }
 }
 
@@ -187,7 +286,8 @@ juce::Path PadPanel::makeGraph (Graph graph, juce::Rectangle<float> a) const
     else if (graph == Graph::filter)
     {
         const bool high = roleShape (pad).filter == PadFilter::highPass;
-        const float cutoff = norm ("cutoff"), peak = 0.42f - 0.36f * norm ("resonance");
+        const bool source = shownSound != nullptr && shownSound->isSource;
+        const float cutoff = juce::jlimit (0.0f, 1.0f, norm ("cutoff") + (source ? std::log (shownSound->cutoffRatio) / std::log (1000.0f) : 0.0f)), peak = 0.42f - 0.36f * norm ("resonance");
         auto x = [&] (float offset) { return cutoff + (high ? -offset : offset); };
         const float far = high ? 1.1f : -0.1f;
         p.startNewSubPath (at (far, 1.2f));
@@ -195,7 +295,7 @@ juce::Path PadPanel::makeGraph (Graph graph, juce::Rectangle<float> a) const
         p.lineTo (at (high ? juce::jmax (far, x (-0.12f)) : juce::jmin (far, x (-0.12f)), 0.42f));
         p.lineTo (at (x (-0.12f), 0.42f));
         p.quadraticTo (at (x (-0.01f), peak), at (x (0.04f), juce::jmin (0.5f, peak + 0.1f)));
-        p.lineTo (at (x (0.26f), 1.2f));
+        p.lineTo (at (x (source ? 0.48f : 0.26f), 1.2f)); // one stage in Source, so half as steep
         p.closeSubPath();
     }
     return p;
@@ -219,7 +319,7 @@ void PadPanel::drawGrainDots (juce::Graphics& g, juce::Rectangle<float> a) const
     for (int i = 0; i < count; ++i)
     {
         const float t = (float) i / (float) juce::jmax (1, count - 1);
-        const float x = a.getX() + radius + 2.0f + t * (a.getWidth() - 2.0f * radius - 4.0f);
+        const float x = a.getX() + radius + 8.0f + t * (a.getWidth() - 2.0f * radius - 16.0f);
         const float y = midY + (r.nextFloat() * 2.0f - 1.0f) * spread;
         const bool back = (i * 7) % count < reversed;
         const float alpha = 1.0f - 0.55f * t;
@@ -260,15 +360,33 @@ void PadPanel::paint (juce::Graphics& g)
             drawGrainDots (g, group->picture.toFloat());
             continue;
         }
+        juce::Path behind;
+        if (group->graph == Graph::filter && ! spectrum.empty())
+        {
+            behind = makeSpectrum (group->picture.toFloat());
+            auto filled = behind;
+            filled.lineTo (filled.getCurrentPosition().withY ((float) group->picture.getBottom()));
+            filled.lineTo (behind.getBounds().getX(), (float) group->picture.getBottom());
+            filled.closeSubPath();
+            g.setColour (juce::Colour (0xffa9b2be));
+            g.fillPath (filled);
+        }
         const auto path = makeGraph (group->graph, group->picture.toFloat());
         g.setColour (roleColour (pad));
         g.fillPath (path);
+        if (! behind.isEmpty())
+        {
+            g.setColour (theme::ink.withAlpha (0.45f));
+            g.strokePath (behind, juce::PathStrokeType (1.2f));
+        }
         g.setColour (theme::ink);
         g.strokePath (path, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
     }
 
     g.setColour (theme::ink);
     g.fillRect (12, dividerY, getWidth() - 24, 2);
+    if (shownSound != nullptr && shownSound->isSource)
+        drawBodyNotes (g);
 }
 
 void PadPanel::resized()
@@ -298,7 +416,7 @@ void PadPanel::resized()
     const int columnW = (area.getWidth() - 36) / 3;
     for (auto* group : groups)
     {
-        auto column = area.removeFromLeft (columnW);
+        auto column = group == groups.getLast() ? area : area.removeFromLeft (columnW); // the last ends where the line does
         area.removeFromLeft (18);
         group->title = column.removeFromTop (20);
         auto knobs = column.removeFromBottom (knobRow);
@@ -316,21 +434,23 @@ void PadPanel::resized()
         outputs[i]->setBounds (foot.withX (envelope[i]->getX()).withWidth (envelope[i]->getWidth()));
     outputs[3]->setBounds (foot.withX (groups[1]->sliders[0]->getX()).withWidth (groups[1]->sliders[0]->getWidth()));
 
+    // The body's notes under Resonance and Drive
+    notes = foot.withX (groups[1]->sliders[1]->getX()).withRight (groups[1]->sliders[2]->getRight()).reduced (12, 0);
+
     // Choke: one joined control across the Grains column, its edges on the graph's,
     // with a name and a value on the knobs' lines
     const auto grains = groups[2]->picture;
     const auto face = foot.withX (grains.getX()).withWidth (grains.getWidth()).withTrimmedBottom (34);
     const int n = chokeButtons.size(), overlap = 2;
-    const int segment = (grains.getWidth() + overlap * (n - 1)) / n;
+    const int segment = (grains.getWidth() + overlap * (n - 1) + n - 1) / n;
     const int controlW = segment * n - overlap * (n - 1);
-    const int left = grains.getCentreX() - controlW / 2, top = face.getCentreY() - 14;
+    const int left = grains.getRight() - controlW, top = face.getCentreY() - 14;
     for (int i = 0; i < n; ++i)
     {
         chokeButtons[i]->setBounds (left + i * (segment - overlap), top, segment, 28);
         chokeButtons[i]->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i + 1 < n ? juce::Button::ConnectedOnRight : 0));
     }
     chokeLabel.setBounds (left, foot.getBottom() - 34, controlW, 16);
-    chokeValue.setBounds (left, foot.getBottom() - 16, controlW, 16);
 }
 
 LockStrip::LockStrip (GranularDrumsProcessor& p) : processor (p)
@@ -362,6 +482,12 @@ void LockStrip::showStep (int newPad, int newStep, int newHit)
 
 void LockStrip::update()
 {
+    if (const auto sound = processor.getPlayedSound (pad); sound != shownSound)
+    {
+        shownSound = sound;
+        for (auto* s : sliders)
+            s->refreshCharacter();
+    }
     for (auto* s : sliders)
         s->refreshLock();
     clearButton.setEnabled (processor.getSequencerStep (pad, step).ownLocks (hit).any());

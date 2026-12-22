@@ -32,7 +32,7 @@ private:
     juce::Rectangle<float> flag (int pad) const;
     int flagAt (juce::Point<float>) const;
     Edge edgeAt (juce::Point<float>) const;
-    void drawFlag (juce::Graphics&, int pad);
+    void drawFlag (juce::Graphics&, int pad, bool line);
 
     SampleData::Ptr sample;
     WavePeaks peaks;

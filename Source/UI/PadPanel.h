@@ -28,6 +28,16 @@ private:
     juce::Path makeGraph (Graph, juce::Rectangle<float>) const;
     void drawGrainDots (juce::Graphics&, juce::Rectangle<float>) const;
 
+    // Character: Source (mockup C, 2026-12-22): the slice's spectrum behind the filter, and the
+    // notes that stand in for the body's sine
+    void refreshSound();
+    double pitchRatio() const;
+    juce::Path makeSpectrum (juce::Rectangle<float>) const;
+    void drawBodyNotes (juce::Graphics&) const;
+    PadSound::Ptr shownSound;    // what the pad plays now
+    std::vector<float> spectrum; // of a Source sound, dB below its peak, in bands from 20 Hz to 20 kHz
+    juce::Rectangle<int> notes;
+
     GranularDrumsProcessor& processor;
     int pad = 0, step = -1, hit = 0;
     juce::OwnedArray<Group> groups;
@@ -35,10 +45,10 @@ private:
     juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" },
                      clearRowButton { "Clear steps" };
     juce::OwnedArray<juce::TextButton> chokeButtons;
-    juce::Label chokeLabel, chokeValue;
+    juce::Label chokeLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttachment;
     std::unique_ptr<juce::ParameterAttachment> chokeAttachment;
-    std::array<float, 10> drawn {};
+    std::array<float, 13> drawn {};
     juce::Rectangle<int> nameBox, note;
     int dividerY = 0;
 
@@ -61,6 +71,7 @@ private:
     int pad = 0, step = 0, hit = 0;
     juce::OwnedArray<ValueSlider> sliders;
     std::vector<StepLock> locks; // of each slider
+    PadSound::Ptr shownSound;
     static constexpr int columnWidth = 170;
     juce::TextButton clearButton { "Clear locks" };
 

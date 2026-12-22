@@ -1,7 +1,6 @@
 #pragma once
 
-#include "../PluginProcessor.h"
-#include "Theme.h"
+#include "FxSlot.h"
 
 // The Effects page (mockup "GRANULAR DRUMS · effects page", 1 Kit rack + a ink, 2026-12-17):
 // five slots of kit effects in a row where the pads and the pad panel are. Empty by default;
@@ -16,16 +15,9 @@ public:
     void resized() override;
     void update(); // on the editor's timer: what the host or an undo changed
 
-    // Tests: open slot's add menu
-    void showAddMenu (int slot);
-
 private:
-    class Slot;
     GranularDrumsProcessor& processor;
-    juce::OwnedArray<Slot> slots;
+    juce::OwnedArray<FxSlot> slots;
     juce::Rectangle<int> caption;
     juce::String captionText;
-
-    int typeOf (int slot) const;
-    void setEffect (int slot, int type);
 };

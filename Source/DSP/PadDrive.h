@@ -24,13 +24,18 @@ public:
 
     void setDrive (float newDrive) { drive = newDrive; }
 
-    void process (double* out)
+    // False: process() would leave the sound as it is
+    bool isOn()
     {
         if (drive <= 0.0 && amount < 0.0001)
-        {
             amount = 0.0;
+        return drive > 0.0 || amount > 0.0;
+    }
+
+    void process (double* out)
+    {
+        if (! isOn())
             return;
-        }
 
         amount += (drive - amount) * amountSmoothing;
         const double k = 1.0 + 30.0 * amount * amount;

@@ -30,20 +30,20 @@ static const bool FRONT = true;
 // ---------------------------------------------------------------- building blocks
 
 struct Delay {
-	std::vector<float> buf;
+	phaser::Zeroed buf;
 	size_t mask = 0, w = 0;
 	Delay() {}
 	explicit Delay(size_t max) { init(max); }
 	void init(size_t max) {
 		size_t n = phaser::nextPow2(max + 4);
-		buf.assign(n, 0.f);
+		buf.init(n);
 		mask = n - 1;
 		w = 0;
 	}
-	void reset() { std::fill(buf.begin(), buf.end(), 0.f); }
+	void reset() { buf.clear(w); }
 	size_t maxTap() const { return mask - 2; }
 	void push(float x) {
-		buf[w] = x;
+		buf.write(w, x);
 		w = (w + 1) & mask;
 	}
 	float tap(size_t d) const { return buf[(w - d) & mask]; }
@@ -53,6 +53,15 @@ struct Delay {
 		float f = d - (float) i;
 		float a = tap(i);
 		return a + (tap(i + 1) - a) * f;
+	}
+	// The same, `ahead` pushes from now; d must reach further back than that
+	float tapAhead(size_t d, size_t ahead) const { return buf[(w + ahead - d) & mask]; }
+	float fracAhead(float d, size_t ahead) const {
+		d = std::min(std::max(d, 1.f), (float) (mask - 2));
+		size_t i = (size_t) d;
+		float f = d - (float) i;
+		float a = tapAhead(i, ahead);
+		return a + (tapAhead(i + 1, ahead) - a) * f;
 	}
 };
 
@@ -157,7 +166,18 @@ struct Fdn {
 		for (auto& a : inner) a.reset();
 		for (int i = 0; i < MAX_LINES; i++) lp[i] = lo[i] = 0.f;
 	}
+	float prepared[5] = {-1.f, -1.f, -1.f, -1.f, -1.f}; // what the numbers below were worked out for
 	void prepare(float rt60, float dampHz, float modHz, float breathHz) {
+		const float now[5] = {rt60, dampHz, modHz, breathHz, size};
+		if (std::equal(now, now + 5, prepared)) {
+			for (int i = 0; i < n; i++) {
+				osc[i].renorm();
+				osc2[i].renorm();
+			}
+			breathOsc.renorm();
+			return;
+		}
+		std::copy(now, now + 5, prepared);
 		float rt = std::max(rt60, 0.05f) * sr;
 		for (int i = 0; i < n; i++) {
 			gain[i] = std::pow(10.f, -3.f * base[i] * size / rt);
@@ -236,7 +256,10 @@ struct Early {
 		for (auto& c : smear)
 			for (auto& a : c) a.reset();
 	}
+	float sizeNow = -1.f;
 	void setSize(float size) {
+		if (size == sizeNow) return;
+		sizeNow = size;
 		for (int k = 0; k < 18; k++) {
 			size_t dd = std::max((size_t) (tT[k] * size * sr), (size_t) 1);
 			atA[k] = dd;
@@ -264,15 +287,10 @@ struct Early {
 
 // One spring: stretched allpass chirps in a loop, high chirps in a shorter, quieter loop.
 struct Spring {
-	size_t k, mLf;
-	std::vector<float> xs, ys;
-	size_t p = 0;
 	float aLf = -0.6f;
 	Biquad lp;
 	Delay looped;
 	float td, gLf = -0.75f;
-	std::vector<float> st;
-	float aHf;
 	Delay loop2;
 	size_t d2;
 	float gHf, drift = 0.f, wob;
@@ -281,14 +299,10 @@ struct Spring {
 	float hfLp = 0.f, hfA = 0.f, hfMix = 0.12f;
 	bool cleanIn = false;
 
-	Spring(float sr_, float td_, int k_, int mLf_, float aHf_, int mHf, float gHf_, float tdHf, float fc_, float wob_, uint32_t seed)
-		: k(std::max((size_t) std::round((float) k_ * sr_ / REF_SR), (size_t) 1)), mLf(mLf_), aHf(aHf_), gHf(gHf_), wob(wob_), rng(seed), sr(sr_), fc(fc_) {
-		xs.assign(mLf * k, 0.f);
-		ys.assign(mLf * k, 0.f);
+	Spring(float sr_, float td_, float gHf_, float tdHf, float fc_, float wob_, uint32_t seed) : gHf(gHf_), wob(wob_), rng(seed), sr(sr_), fc(fc_) {
 		lp = Biquad(phaser::LP, sr, fc, 0.8f, 0.f);
 		looped.init((size_t) ((td_ * sr) + 60.f));
 		td = td_ * sr;
-		st.assign(mHf, 0.f);
 		loop2.init((size_t) (tdHf * sr) + 4);
 		d2 = std::max((size_t) (tdHf * sr), (size_t) 1);
 	}
@@ -298,9 +312,6 @@ struct Spring {
 	}
 	void reset() {
 		hfLp = 0.f;
-		std::fill(xs.begin(), xs.end(), 0.f);
-		std::fill(ys.begin(), ys.end(), 0.f);
-		std::fill(st.begin(), st.end(), 0.f);
 		looped.reset();
 		loop2.reset();
 		lp.reset();
@@ -308,35 +319,107 @@ struct Spring {
 	}
 	void setTone(float tone) { lp.set(phaser::LP, sr, std::min(std::max(fc * tone, 1200.f), 9000.f), 0.8f, 0.f); }
 	void setDecay(float rt60) { gLf = -std::min(std::pow(10.f, -3.f * td / (std::max(rt60, 0.05f) * sr)), 0.9f); }
-	float run(float x) {
-		drift = 0.9995f * drift + 0.0005f * rng.bipolar();
-		float fb = looped.frac(td + wob * drift * 40.f * sr / REF_SR);
-		float v = (cleanIn ? x : std::tanh(x * 1.2f)) + gLf * fb;
-		float a = aLf;
-		for (size_t s = 0; s < mLf; s++) {
-			size_t i = s * k + p;
-			float y = a * v + xs[i] - a * ys[i];
-			xs[i] = v;
-			ys[i] = y;
-			v = y;
+};
+
+// The springs of a tank, alike but for their lengths. Granular Drums: their chains of allpasses, by far
+// the longest work here, run side by side, and four frames at a time: a low chain hears itself k frames
+// back and the loops are far longer, so those frames don't wait for each other. Each spring's samples
+// are the ones it made alone.
+struct SpringBank {
+	static const int LANES = 4, FRAMES = 4;
+	std::vector<Spring> springs;
+	size_t k, mLf, mHf, p = 0;
+	float aHf;
+	std::vector<float> xs, ys, st; // a lane for each spring
+
+	SpringBank(float sr, int k_, int mLf_, float aHf_, int mHf_) : k(std::max((size_t) std::round((float) k_ * sr / REF_SR), (size_t) 1)), mLf((size_t) mLf_), mHf((size_t) mHf_), aHf(aHf_) {
+		xs.assign(mLf * k * LANES, 0.f);
+		ys.assign(mLf * k * LANES, 0.f);
+		st.assign(mHf * LANES, 0.f);
+	}
+	void reset() {
+		for (Spring& s : springs) s.reset();
+		std::fill(xs.begin(), xs.end(), 0.f);
+		std::fill(ys.begin(), ys.end(), 0.f);
+		std::fill(st.begin(), st.end(), 0.f);
+	}
+	int most() const { return k >= (size_t) FRAMES ? FRAMES : 1; }
+
+	// n is FRAMES (if most() allows it) or 1; out[frame][spring]
+	void run(const float* x, int n, float out[][LANES]) {
+		if (n == FRAMES) go<FRAMES>(x, out);
+		else go<1>(x, out);
+	}
+
+private:
+	template <int N>
+	void go(const float* x, float out[][LANES]) {
+		const int lanes = (int) springs.size();
+		float fb[N][LANES] = {}, v[N][LANES] = {}, fb2[N][LANES] = {}, u[N][LANES] = {}, a[LANES] = {};
+		for (int l = 0; l < lanes; l++) {
+			Spring& s = springs[(size_t) l];
+			a[l] = s.aLf;
+			for (int f = 0; f < N; f++) {
+				s.drift = 0.9995f * s.drift + 0.0005f * s.rng.bipolar();
+				fb[f][l] = s.looped.fracAhead(s.td + s.wob * s.drift * 40.f * s.sr / REF_SR, (size_t) f);
+				v[f][l] = (s.cleanIn ? x[f] : std::tanh(x[f] * 1.2f)) + s.gLf * fb[f][l];
+			}
 		}
-		p = p + 1 == k ? 0 : p + 1;
-		float y = lp.run(v);
-		looped.push(y);
-		float fb2 = loop2.tap(d2);
-		if (hfA > 0.f) {
-			hfLp = (1.f - hfA) * fb2 + hfA * hfLp;
-			fb2 = hfLp;
+
+		float* xAt[N];
+		float* yAt[N];
+		for (int f = 0; f < N; f++) {
+			size_t at = (p + (size_t) f) % k * (size_t) LANES;
+			xAt[f] = xs.data() + at;
+			yAt[f] = ys.data() + at;
 		}
-		float u = x + gHf * fb2;
-		float ah = aHf;
-		for (float& s : st) {
-			float yk = ah * u + s;
-			s = u - ah * yk;
-			u = yk;
+		const size_t stride = k * (size_t) LANES;
+		for (size_t s = 0; s < mLf; s++)
+			for (int f = 0; f < N; f++) {
+				float* const xi = xAt[f] + s * stride;
+				float* const yi = yAt[f] + s * stride;
+				float y[LANES];
+				for (int l = 0; l < LANES; l++) y[l] = a[l] * v[f][l] + xi[l] - a[l] * yi[l];
+				for (int l = 0; l < LANES; l++) xi[l] = v[f][l];
+				for (int l = 0; l < LANES; l++) yi[l] = y[l];
+				for (int l = 0; l < LANES; l++) v[f][l] = y[l];
+			}
+		p = (p + (size_t) N) % k;
+
+		for (int l = 0; l < lanes; l++) {
+			Spring& s = springs[(size_t) l];
+			for (int f = 0; f < N; f++) {
+				s.looped.push(s.lp.run(v[f][l]));
+				float echo = s.loop2.tapAhead(s.d2, (size_t) f);
+				if (s.hfA > 0.f) {
+					s.hfLp = (1.f - s.hfA) * echo + s.hfA * s.hfLp;
+					echo = s.hfLp;
+				}
+				fb2[f][l] = echo;
+				u[f][l] = x[f] + s.gHf * echo;
+			}
 		}
-		loop2.push(u);
-		return fb + hfMix * fb2;
+
+		// The high chain hears itself one frame back: each frame follows one allpass behind the one before
+		const float ah = aHf;
+		auto allpass = [&](size_t stage, float* in) {
+			float* const z = st.data() + stage * (size_t) LANES;
+			float yk[LANES];
+			for (int l = 0; l < LANES; l++) yk[l] = ah * in[l] + z[l];
+			for (int l = 0; l < LANES; l++) z[l] = in[l] - ah * yk[l];
+			for (int l = 0; l < LANES; l++) in[l] = yk[l];
+		};
+		for (size_t step = 0; step < mHf + (size_t) N - 1; step++)
+			for (int f = 0; f < N; f++)
+				if (step >= (size_t) f && step - (size_t) f < mHf) allpass(step - (size_t) f, u[f]);
+
+		for (int l = 0; l < lanes; l++) {
+			Spring& s = springs[(size_t) l];
+			for (int f = 0; f < N; f++) {
+				s.loop2.push(u[f][l]);
+				out[f][l] = fb[f][l] + s.hfMix * fb2[f][l];
+			}
+		}
 	}
 };
 
@@ -423,7 +506,7 @@ struct Hall {
 };
 
 struct Springs {
-	std::vector<Spring> tanks, spreadTanks;
+	SpringBank bank; // Spring B: only its spread tank, the one it has played since SpringFix
 	bool spread = false;
 	// SpringFix: ALL for Spring B, none for Spring A.
 	bool fNoPost = false, fSoftHf = false, fDark = false, fSpread = false, fCleanIn = false;
@@ -432,16 +515,14 @@ struct Springs {
 	bool dense = false, three;
 	float sr;
 
-	Springs(float sr_, bool b) : three(b), sr(sr_) {
+	Springs(float sr_, bool b) : bank(b ? SpringBank(sr_, 5, 90, 0.58f, 120) : SpringBank(sr_, 6, 100, 0.6f, 140)), three(b), sr(sr_) {
 		if (!b) {
-			tanks.push_back(Spring(sr, 0.056f, 6, 100, 0.6f, 140, 0.55f, 0.019f, 4300.f, 1.0f, 1));
-			tanks.push_back(Spring(sr, 0.061f, 6, 100, 0.6f, 140, 0.55f, 0.021f, 4200.f, 1.0f, 2));
+			bank.springs.push_back(Spring(sr, 0.056f, 0.55f, 0.019f, 4300.f, 1.0f, 1));
+			bank.springs.push_back(Spring(sr, 0.061f, 0.55f, 0.021f, 4200.f, 1.0f, 2));
 		}
 		else {
-			const float t[3][2] = {{0.033f, 3800.f}, {0.041f, 3500.f}, {0.047f, 3300.f}};
-			for (int k = 0; k < 3; k++) tanks.push_back(Spring(sr, t[k][0], 5, 90, 0.58f, 120, 0.4f, t[k][0] * 0.33f, t[k][1], 1.5f, k + 7));
 			const float u[3][3] = {{0.0337f, 3800.f, 0.29f}, {0.0443f, 3500.f, 0.37f}, {0.0529f, 3300.f, 0.31f}};
-			for (int k = 0; k < 3; k++) spreadTanks.push_back(Spring(sr, u[k][0], 5, 90, 0.58f, 120, 0.4f, u[k][0] * u[k][2], u[k][1], 1.5f, k + 17));
+			for (int k = 0; k < 3; k++) bank.springs.push_back(Spring(sr, u[k][0], 0.4f, u[k][0] * u[k][2], u[k][1], 1.5f, (uint32_t) k + 17));
 		}
 		for (int c = 0; c < 2; c++) {
 			outHp[c] = Biquad(phaser::HP, sr, b ? 120.f : 90.f, 0.707f, 0.f);
@@ -454,14 +535,18 @@ struct Springs {
 				post[c][j].init(len + 2, len, 0.55f);
 			}
 	}
+	float prepared[3] = {-1.f, -1.f, -1.f};
 	void prepare(const Settings& s) {
+		const float now[3] = {s.tone, s.drip, s.decay};
+		if (std::equal(now, now + 3, prepared)) return;
+		std::copy(now, now + 3, prepared);
 		float tone = std::sqrt(s.tone / 6500.f) / std::pow(std::max(WARM, 1.f), 0.3f);
 		float drip = 0.45f + 0.27f * s.drip;
 		dense = DENSE;
 		bool all = three;
 		if (all != spread) {
 			spread = all;
-			for (auto& t : spreadTanks) t.reset();
+			bank.reset();
 		}
 		fNoPost = fSoftHf = fDark = fSpread = fCleanIn = all;
 		float lpHz = fDark ? 3400.f : 4500.f, lpQ = fDark ? 0.55f : 0.707f;
@@ -469,7 +554,7 @@ struct Springs {
 			for (auto& b : outLp) b.set(phaser::LP, sr, lpHz, lpQ, 0.f);
 		float hp = (three ? 120.f : 90.f) / std::max(WARM, 1.f);
 		for (auto& b : outHp) b.set(phaser::HP, sr, hp, 0.707f, 0.f);
-		std::vector<Spring>& ts = spread ? spreadTanks : tanks;
+		std::vector<Spring>& ts = bank.springs;
 		for (size_t k = 0; k < ts.size(); k++) {
 			Spring& t = ts[k];
 			const float spreadWob[3] = {1.2f, 1.9f, 1.5f};
@@ -485,8 +570,7 @@ struct Springs {
 		}
 	}
 	void reset() {
-		for (auto& t : tanks) t.reset();
-		for (auto& t : spreadTanks) t.reset();
+		bank.reset();
 		for (int c = 0; c < 2; c++) {
 			outHp[c].reset();
 			outLp[c].reset();
@@ -494,22 +578,24 @@ struct Springs {
 		for (auto& c : post)
 			for (auto& a : c) a.reset();
 	}
-	void run(float x, float o[2]) {
-		if (three) {
-			std::vector<Spring>& t = spread ? spreadTanks : tanks;
-			float s0 = t[0].run(x), s1 = t[1].run(x), s2 = t[2].run(x);
-			o[0] = s0 + 0.7f * s1 + 0.4f * s2;
-			o[1] = 0.4f * s0 + 0.7f * s1 + s2;
+	void run(const float* x, int n, float o[][2]) {
+		float s[SpringBank::FRAMES][SpringBank::LANES];
+		bank.run(x, n, s);
+		for (int f = 0; f < n; f++) {
+			if (three) {
+				o[f][0] = s[f][0] + 0.7f * s[f][1] + 0.4f * s[f][2];
+				o[f][1] = 0.4f * s[f][0] + 0.7f * s[f][1] + s[f][2];
+			}
+			else {
+				o[f][0] = s[f][0];
+				o[f][1] = s[f][1];
+			}
+			o[f][0] = outLp[0].run(outHp[0].run(o[f][0]));
+			o[f][1] = outLp[1].run(outHp[1].run(o[f][1]));
+			if (dense && !fNoPost)
+				for (int c = 0; c < 2; c++)
+					for (auto& a : post[c]) o[f][c] = a.run(o[f][c]);
 		}
-		else {
-			o[0] = tanks[0].run(x);
-			o[1] = tanks[1].run(x);
-		}
-		o[0] = outLp[0].run(outHp[0].run(o[0]));
-		o[1] = outLp[1].run(outHp[1].run(o[1]));
-		if (dense && !fNoPost)
-			for (int c = 0; c < 2; c++)
-				for (auto& a : post[c]) o[c] = a.run(o[c]);
 	}
 };
 
@@ -557,6 +643,7 @@ struct Modes {
 	float early = 0.8f;
 	Early front;
 	bool frontOn = false;
+	float driveNow = 0.f, driveTanh = 1.f;
 
 	Modes(float sr_)
 		: sr(sr_), room(sr_), hall(sr_, 0.031f, 0.097f, MAX_SIZE), rhRoom(sr_), rhHall(sr_, 0.031f, 0.097f, MAX_SIZE),
@@ -608,6 +695,29 @@ struct Modes {
 				break;
 		}
 	}
+	int most(int m) const { return m == SPRING_A ? springA.bank.most() : m == SPRING_B ? springB.bank.most() : 1; }
+	void springs(int m, const float* x, int n, float drive, float o[][2]) {
+		float g = 1.f + 9.f * drive * drive;
+		if (std::memcmp(&g, &driveNow, sizeof(g)) != 0) {
+			driveNow = g;
+			driveTanh = std::tanh(g);
+		}
+		float xd[SpringBank::FRAMES];
+		for (int f = 0; f < n; f++) xd[f] = std::tanh(x[f] * g) / driveTanh;
+		(m == SPRING_A ? springA : springB).run(xd, n, o);
+		for (int f = 0; f < n; f++) {
+			o[f][0] *= WET[m];
+			o[f][1] *= WET[m];
+		}
+	}
+	// n frames; the springs take most() of them at a time
+	void run(int m, const float* x, int n, float drive, float o[][2]) {
+		const int step = most(m);
+		int f = 0;
+		if (step > 1)
+			for (; f + step <= n; f += step) springs(m, x + f, step, drive, o + f);
+		for (; f < n; f++) run(m, x[f], drive, o[f]);
+	}
 	void run(int m, float x, float drive, float o[2]) {
 		switch (m) {
 			case ROOM: {
@@ -631,10 +741,11 @@ struct Modes {
 			}
 			case SPRING_A:
 			case SPRING_B: {
-				float g = 1.f + 9.f * drive * drive;
-				float xd = std::tanh(x * g) / std::tanh(g);
-				(m == SPRING_A ? springA : springB).run(xd, o);
-				break;
+				float one[1][2];
+				springs(m, &x, 1, drive, one);
+				o[0] = one[0][0];
+				o[1] = one[0][1];
+				return; // with its level
 			}
 			case BLOOM: bloom.run(x, o); break;
 			default: moving.run(x, o); break;
@@ -930,12 +1041,24 @@ struct Engine {
 		if (old >= 0) modes.prepare(old, c.s);
 		preLen = std::max(std::min(std::max(c.predelay, 0.f), MAX_PREDELAY) * sr, 1.f);
 	}
-	void process(const float x[2], int channels, const Controls& c, float out[2]) {
-		float mono = channels > 1 ? 0.5f * (x[0] + x[1]) : x[0];
-		pre.push(mono);
-		float d = pre.frac(preLen);
-		float wet[2];
-		modes.run(now, d, c.s.drive, wet);
+	// Granular Drums: n frames of both channels, 32 at most
+	void process(float* const x[2], int n, const Controls& c, float y[2][32]) {
+		float d[32], wet[32][2];
+		for (int i = 0; i < n; i++) {
+			pre.push(0.5f * (x[0][i] + x[1][i]));
+			d[i] = pre.frac(preLen);
+		}
+		modes.run(now, d, n, c.s.drive, wet);
+		for (int i = 0; i < n; i++) {
+			const float in[2] = {x[0][i], x[1][i]};
+			float out[2];
+			finish(in, 2, d[i], wet[i], c, out);
+			y[0][i] = out[0];
+			y[1][i] = out[1];
+		}
+	}
+	// What follows the tail: the mode fading out, the tone, the levels and Mix
+	void finish(const float x[2], int channels, float d, float wet[2], const Controls& c, float out[2]) {
 		if (old >= 0) {
 			float w[2];
 			modes.run(old, d, c.s.drive, w);

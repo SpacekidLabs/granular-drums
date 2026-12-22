@@ -88,6 +88,18 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
         return;
     }
 
+    if (icon == "previous" || icon == "next")
+    {
+        const auto c = area.getCentre();
+        const float side = icon == "next" ? 1.0f : -1.0f;
+        juce::Path chevron;
+        chevron.startNewSubPath (c.x - 2.0f * side, c.y - 4.5f);
+        chevron.lineTo (c.x + 2.5f * side, c.y);
+        chevron.lineTo (c.x - 2.0f * side, c.y + 4.5f);
+        g.strokePath (chevron, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        return;
+    }
+
     g.setFont (theme::font (button.getProperties()["small"] ? 11.0f : 13.0f, theme::Weight::demi));
     const auto text = button.getButtonText();
     const float textW = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
@@ -130,6 +142,13 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
     g.drawText (text, area, juce::Justification::centred, false);
 }
 
+// With Character: Source a control can stand elsewhere than its parameter (ValueSlider), 0..1
+static float shownPosition (const juce::Slider& slider, float position)
+{
+    const auto& properties = slider.getProperties();
+    return juce::jlimit ((float) properties.getWithDefault ("floor", 0.0f), 1.0f, position + (float) properties.getWithDefault ("shift", 0.0f));
+}
+
 void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float, float,
                                                  juce::Slider::SliderStyle style, juce::Slider& slider)
 {
@@ -165,6 +184,9 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
         return;
     }
 
+    if (width > 0)
+        position = (float) x + (float) width * shownPosition (slider, (position - (float) x) / (float) width);
+
     const float middle = (float) y + (float) height * 0.5f;
     const auto left = (float) x, right = (float) (x + width);
     const juce::Rectangle<float> track (left, middle - 2.0f, right - left, 4.0f);
@@ -185,9 +207,14 @@ void GranularDrumsLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y
 void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
                                                  float startAngle, float endAngle, juce::Slider& slider)
 {
+    position = shownPosition (slider, position);
+
     const float size = juce::jmin ((float) width, (float) height) - 4.0f;
     const auto centre = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).getCentre();
-    const float radius = size * 0.5f - 2.0f;
+    // The Mixer's knobs are half the size: thinner lines, and the cap closer to the arc
+    const bool small = slider.getProperties()["small"];
+    const float arcW = small ? 3.0f : 4.0f, capLine = small ? 1.75f : 2.0f;
+    const float radius = small ? size * 0.5f + 0.5f : size * 0.5f - 2.0f;
     const float angle = startAngle + position * (endAngle - startAngle);
     const float alpha = slider.isEnabled() ? 1.0f : 0.4f;
 
@@ -196,7 +223,7 @@ void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y
         juce::Path p;
         p.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, from, to, true);
         g.setColour (colour.withMultipliedAlpha (alpha));
-        g.strokePath (p, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (p, juce::PathStrokeType (arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     };
     arc (startAngle, endAngle, theme::well);
     // Values around zero fill from the top
@@ -205,18 +232,32 @@ void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y
     if (std::abs (angle - zero) > 0.01f)
         arc (juce::jmin (zero, angle), juce::jmax (zero, angle), slider.findColour (juce::Slider::rotarySliderFillColourId));
 
-    const float cap = radius - 6.0f;
-    g.setColour (theme::panel);
+    const float cap = radius - (small ? 3.75f : 6.0f);
+    // Under the mouse it greys, as the buttons do
+    g.setColour (slider.isEnabled() && (slider.isMouseOverOrDragging() || slider.getProperties()["hover"]) ? theme::well : theme::panel);
     g.fillEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre));
     g.setColour (theme::ink.withAlpha (alpha));
-    g.drawEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre), 2.0f);
+    g.drawEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre), capLine);
     const auto direction = juce::Point<float> (std::sin (angle), -std::cos (angle));
-    g.drawLine ({ centre + direction * (cap * 0.25f), centre + direction * (cap - 1.0f) }, 2.5f);
+    g.drawLine ({ centre + direction * (cap * 0.25f), centre + direction * (cap - 1.0f) }, small ? 2.0f : 2.5f);
 }
 
 // A tall slider has its value above the track, at the right; a knob has it below
 juce::Slider::SliderLayout GranularDrumsLookAndFeel::getSliderLayout (juce::Slider& slider)
 {
+    if (slider.getProperties()["small"])
+    {
+        // The Mixer's: the value at the foot, over it room for a name if it has one, and a
+        // fader in its own column, beside a meter
+        juce::Slider::SliderLayout layout;
+        auto area = slider.getLocalBounds();
+        layout.textBoxBounds = area.removeFromBottom (14);
+        area.removeFromBottom ((int) slider.getProperties()["nameHeight"]);
+        if (slider.isVertical())
+            area = area.reduced (0, 5).withX (area.getX() + (int) slider.getProperties()["faderX"]).withWidth ((int) slider.getProperties()["faderWidth"]);
+        layout.sliderBounds = area;
+        return layout;
+    }
     if (slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag)
     {
         juce::Slider::SliderLayout layout;
@@ -241,8 +282,9 @@ juce::Slider::SliderLayout GranularDrumsLookAndFeel::getSliderLayout (juce::Slid
 
 juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
+    slider.setRepaintsOnMouseActivity (true);
     auto* label = LookAndFeel_V4::createSliderTextBox (slider);
-    const bool bar = slider.getSliderStyle() == juce::Slider::LinearBar || slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag;
+    const bool bar = slider.getProperties()["small"] || slider.getSliderStyle() == juce::Slider::LinearBar || slider.getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag;
     label->setJustificationType (bar ? juce::Justification::centred : juce::Justification::centredRight);
     label->setBorderSize ({});
     label->setMinimumHorizontalScale (0.8f);
@@ -256,7 +298,9 @@ juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider
 
 juce::Font GranularDrumsLookAndFeel::getLabelFont (juce::Label& label)
 {
-    return dynamic_cast<juce::Slider*> (label.getParentComponent()) != nullptr ? theme::font (13.0f, theme::Weight::demi) : label.getFont();
+    if (auto* slider = dynamic_cast<juce::Slider*> (label.getParentComponent()))
+        return theme::font ((float) slider->getProperties().getWithDefault ("textSize", 13.0f), theme::Weight::demi);
+    return label.getFont();
 }
 
 // ---- Menus and tooltips ----

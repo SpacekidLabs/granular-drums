@@ -60,6 +60,11 @@ private:
     double vary (double amount) { return amount * variation * random.nextBipolar(); }
     float varied (float fixedValue, float otherValue) const { return fixedValue + (otherValue - fixedValue) * juce::jmin (1.0f, variation); }
 
+    // What the pad says, in its sound's character
+    void applyCharacter (PadSettings&) const;
+    double sourceBody() const;
+    void advanceSourceBody();
+
     void spawnGrain (double startPos, double rate, const PadSettings&);
 
     std::array<Grain, 64> grains;
@@ -91,6 +96,7 @@ private:
 
     double bodyPhase = 0.0; // starts at 0 with every hit
     double bodyLevel = 0.0;
+    std::array<double, SourceBody::maxPartials> partialPhase {}; // the body of a Source sound
     double outputGain[2] = { 1.0, 1.0 };
     double direct = 0.5;
     double cutoffNow = 1000.0;

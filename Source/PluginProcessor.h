@@ -6,6 +6,7 @@
 #include "DSP/PatternTools.h"
 #include "DSP/MackityProcessor.h"
 #include "DSP/FxRack.h"
+#include "DSP/Sends.h"
 #include <optional>
 
 class GranularDrumsProcessor  : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorParameter::Listener
@@ -81,7 +82,13 @@ public:
 
     // Copies, safe on any thread but the audio thread
     SampleData::Ptr getSample() const;
-    RegionMarker getPadRegion (int padIndex) const; // zero length if the pad is empty
+    RegionMarker getPadRegion (int padIndex) const; // what it plays in the character chosen now; zero length if the pad is empty
+
+    // Classic: the pads shape every sound the same. Source: the sound decides more of it itself
+    // (SourceCharacter.h). Every hit picks its sound, so switching is instant and exact.
+    bool isSourceCharacter() const { return character->load() > 0.5f; }
+    // The pad's sound for the character chosen now, or null
+    PadSound::Ptr getPlayedSound (int padIndex) const;
     juce::String getLoadError() const;
 
     // Goes up whenever the sample or the pads change
@@ -117,6 +124,9 @@ public:
     void setOwnClock (bool own) { ownClock = own; _stateChanged(); }
     // The output's peak since the last call, 0..; channel 0 or 1
     float takeOutputPeak (int channel) { return outputPeaks[(size_t) channel].exchange (0.0f); }
+    // The same for a pad after its Level, and for a send's return
+    float takePadPeak (int pad) { return padEngine.takePadPeak (pad); }
+    float takeReturnPeak (int send, int channel) { return sends.takePeak (send, channel); }
     bool isSequencerRunning() const { return sequencerPlaying && (! isSyncedToHostCached || hostPlayingCached); }
     double getHostBpm() const { return hostBPMCached.load(); }
     
@@ -173,11 +183,18 @@ public:
     void setPadMuted (int pad, bool);
     void setPadSoloed (int pad, bool);
     bool isPadAudible (int pad) const;
+    bool isAnyPadSoloed() const;
+    // The returns' own
+    bool isReturnMuted (int send) const;
+    bool isReturnSoloed (int send) const;
+    void setReturnMuted (int send, bool);
+    void setReturnSoloed (int send, bool);
     float getPatternDensity() const { return patternDensity; }
     void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); _stateChanged(); }
 
     // One pad's hit at full velocity with its whole tail, as it plays before the master section
-    juce::AudioBuffer<float> renderPad (int padIndex) const;
+    // (sent, if given, gets what it sends to A and B, as long as the hit)
+    juce::AudioBuffer<float> renderPad (int padIndex, juce::AudioBuffer<float>* sent = nullptr) const;
 
     // Written into a folder, for dragging out
     juce::File exportMidi (const juce::File& folder) const;
@@ -199,6 +216,8 @@ private:
         RegionMarker region; // what the pad plays
         RegionMarker home;   // what it was given by loading or randomising; the selection may keep it away for a while
         int seed = 0;
+        bool automatic = false; // the region is the one the file gave it, not a roll or a kit's
+        RegionMarker source;    // what the pad plays with Character: Source; the region, or if automatic the slice that suits its role
     };
 
     // What an undo puts back
@@ -261,6 +280,8 @@ private:
     void _setNoSample();
     void _clearPads();
     void _assignSliceToPad (int padIndex);
+    RegionMarker _insideSample (RegionMarker) const;
+    std::array<bool, numPads> _updateSourceRegions(); // the pads whose region moved
     int _createPadSoundSeed();
     void _restoreSampleState (const juce::ValueTree& state);
     void _writeSampleState (juce::ValueTree& state) const;
@@ -280,11 +301,15 @@ private:
     MackityProcessor mackityProcessor;
     fx::Rack fxRack;
     double ownBeat = 0.0; // the beat count fxRack follows with INT
+    Sends sends; // the mixer's A and B, before Mackity
+    juce::AudioBuffer<float> sentAudio; // what the pads send in this block
     std::unique_ptr<fx::Rack> _makeExportEffects (double rate) const;
+    std::unique_ptr<Sends> _makeExportSends (double rate) const;
     std::array<std::atomic<float>, 2> outputPeaks {};
     std::atomic<bool> masterBypassForTests { false };
     std::atomic<float>* distortionDrive;
     std::atomic<float>* distortionOutput;
+    std::atomic<float>* character;
     
     // Guards what follows; never taken on the audio thread
     juce::CriticalSection kitLock;

@@ -6,17 +6,27 @@ namespace
 constexpr float maxBoost = 30.0f;
 }
 
-PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRate, int startSample, int numSamples, int seedToUse, int pad)
+PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRate, int startSample, int numSamples, int seedToUse, int pad,
+                    const SourceProfile* profile)
     : sampleRate (fileSampleRate > 0.0 ? fileSampleRate : 44100.0), seed (seedToUse != 0 ? seedToUse : 1), shape (roleShape (pad))
 {
     startSample = juce::jlimit (0, source.getNumSamples(), startSample);
     numSamples = juce::jlimit (0, source.getNumSamples() - startSample, numSamples);
 
     const int channels = juce::jmin (2, source.getNumChannels());
+    auto& audio = *samples;
     audio.setSize (channels, numSamples);
 
     for (int ch = 0; ch < channels; ++ch)
         audio.copyFrom (ch, 0, source, ch, startSample, numSamples);
+
+    if (profile != nullptr)
+    {
+        isSource = true;
+        shape = SourceCharacter::shapeFor (pad, *profile);
+        cutoffRatio = shape.cutoff / roleShape (pad).cutoff;
+        body = SourceCharacter::findBody (audio, sampleRate, shape.bodyHz);
+    }
 
     gain = measureGain();
 
@@ -24,6 +34,12 @@ PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRat
     const int fadeOut = juce::jmin (juce::roundToInt (sampleRate * 0.015), numSamples / 5);
     audio.applyGainRamp (0, fadeIn, 0.0f, 1.0f);
     audio.applyGainRamp (numSamples - fadeOut, fadeOut, 1.0f, 0.0f);
+}
+
+void PadSound::shareAudioOf (const PadSound& other)
+{
+    jassert (audio().getNumSamples() == other.audio().getNumSamples() && audio().getNumChannels() == other.audio().getNumChannels());
+    samples = other.samples;
 }
 
 // Peak near 0.8 of what the role's filter lets through, with the boost capped
@@ -34,13 +50,13 @@ float PadSound::measureGain() const
     const auto coefficients = shape.filter == PadFilter::highPass ? juce::IIRCoefficients::makeHighPass (sampleRate, cutoff)
                                                                   : juce::IIRCoefficients::makeLowPass (sampleRate, cutoff);
     float peak = 0.0f;
-    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+    for (int ch = 0; ch < audio().getNumChannels(); ++ch)
     {
         juce::IIRFilter filters[2];
         for (auto& f : filters)
             f.setCoefficients (coefficients);
-        const auto* data = audio.getReadPointer (ch);
-        for (int i = 0; i < audio.getNumSamples(); ++i)
+        const auto* data = audio().getReadPointer (ch);
+        for (int i = 0; i < audio().getNumSamples(); ++i)
         {
             float v = data[i];
             for (int stage = 0; stage < shape.filterStages; ++stage)

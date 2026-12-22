@@ -22,6 +22,7 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.level = param ("level" + n);
         p.pan = param ("pan" + n);
         p.choke = param ("choke" + n);
+        p.send = { param ("sendA" + n), param ("sendB" + n) };
         p.grainSize = param ("grainSize" + n);
         p.grainSpray = param ("grainSpray" + n);
         p.grainDensity = param ("grainDensity" + n);
@@ -37,6 +38,7 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
     directToGrains = param ("directToGrains");
     filterSweepTime = param ("globalFilterSweepTime");
     pitchSweepDepth = param ("globalPitchSweepDepth");
+    character = param ("character");
 }
 
 KitSettings KitSettingsReader::read() const
@@ -56,6 +58,7 @@ KitSettings KitSettingsReader::read() const
         s.level = juce::Decibels::decibelsToGain (pads[i].level->load(), silentLevelDb);
         s.pan = pads[i].pan->load();
         s.choke = juce::roundToInt (pads[i].choke->load());
+        s.send = { pads[i].send[0]->load(), pads[i].send[1]->load() };
         s.grainSizeMs = pads[i].grainSize->load();
         s.grainSprayMs = pads[i].grainSpray->load();
         s.grainDensity = pads[i].grainDensity->load();
@@ -67,6 +70,7 @@ KitSettings KitSettingsReader::read() const
         s.directToGrains = directToGrains->load();
         s.filterSweepTime = filterSweepTime->load();
         s.pitchSweepDepth = pitchSweepDepth->load();
+        s.source = character->load() > 0.5f;
     }
     return kit;
 }

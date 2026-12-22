@@ -8,6 +8,27 @@ constexpr int firstPadNote = 36;
 constexpr float silentLevelDb = -60.0f;
 constexpr int numChokeGroups = 4;
 
+// A pan as text: C, L20, R15
+inline juce::AudioParameterFloatAttributes panAttributes()
+{
+    return juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+    {
+        const int percent = juce::roundToInt (std::abs (v) * 100.0f);
+        return percent == 0 ? juce::String ("C") : (v < 0.0f ? "L" : "R") + juce::String (percent);
+    }).withValueFromStringFunction ([] (const juce::String& text)
+    {
+        const float v = text.retainCharacters ("0123456789.").getFloatValue() * 0.01f;
+        return text.trim().startsWithIgnoreCase ("L") || text.trim().startsWith ("-") ? -v : v;
+    });
+}
+
+// Keeps the loudest peak until a meter takes it
+inline void holdPeak (std::atomic<float>& held, float peak)
+{
+    float was = held.load (std::memory_order_relaxed);
+    while (peak > was && ! held.compare_exchange_weak (was, peak, std::memory_order_relaxed)) {}
+}
+
 // Everything a voice reads while it plays, copied from the parameters once per block
 struct PadSettings
 {
@@ -22,6 +43,7 @@ struct PadSettings
     float level = 1.0f; // gain
     float pan = 0.0f;   // -1 to 1
     int choke = 0;      // 0: none
+    std::array<float, 2> send {}; // to the mixer's A and B, a gain after level and pan
     float grainSizeMs = 30.0f;
     float grainSprayMs = 10.0f;
     float grainDensity = 150.0f; // grains per second at the start
@@ -33,6 +55,7 @@ struct PadSettings
     float directToGrains = 0.5f; // 0: only the sample; 1: only grains
     float filterSweepTime = 0.3f;
     float pitchSweepDepth = 18.0f;
+    bool source = false;         // Character: Source rather than Classic, for the hits that start now
 };
 
 // What one sequencer step can set for its hit, in place of the pad's own setting.
@@ -119,6 +142,7 @@ private:
         std::atomic<float>* level = nullptr;
         std::atomic<float>* pan = nullptr;
         std::atomic<float>* choke = nullptr;
+        std::array<std::atomic<float>*, 2> send {};
         std::atomic<float>* grainSize = nullptr;
         std::atomic<float>* grainSpray = nullptr;
         std::atomic<float>* grainDensity = nullptr;
@@ -135,4 +159,5 @@ private:
     std::atomic<float>* directToGrains;
     std::atomic<float>* filterSweepTime;
     std::atomic<float>* pitchSweepDepth;
+    std::atomic<float>* character;
 };

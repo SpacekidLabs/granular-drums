@@ -11,12 +11,14 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p) : processor (p
 {
     struct Setting { const char* id; const char* name; const char* unit; };
     for (const auto& s : { Setting { "globalPitch", "Pitch", " st" }, Setting { "globalDecay", "Decay", "x" }, Setting { "variation", "Variation", "%" },
-                           Setting { "directToGrains", "Direct / grains", "%" }, Setting { "globalFilterSweepTime", "Sweep time", " s" },
-                           Setting { "globalPitchSweepDepth", "Sweep depth", " st" }, Setting { "distortionDrive", "Drive", "%" } })
+                           Setting { "directToGrains", "Direct / grains", "%" }, Setting { "globalFilterSweepTime", "Time", " s" },
+                           Setting { "globalPitchSweepDepth", "Depth", " st" }, Setting { "distortionDrive", "Drive", "%" } })
     {
         auto* slider = sliders.add (new ValueSlider (p, s.id, s.name, s.unit, ValueSlider::Style::knob));
         slider->showParameter();
         slider->setAccent (theme::ink);
+        if (juce::String (s.id).containsIgnoreCase ("sweep")) // under the heading Sweep; said in full to a screen reader
+            slider->setSpokenName ("Sweep " + juce::String (s.name).toLowerCase());
         addAndMakeVisible (slider);
     }
     level.setTitle ("Level");
@@ -25,6 +27,25 @@ GranularDrumsEditor::Globals::Globals (GranularDrumsProcessor& p) : processor (p
     level.onValueChange = [this] { repaint (levelValue); };
     levelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.getAPVTS(), "distortionOutput", level);
     addAndMakeVisible (level);
+
+    const char* const tips[] = { "Every pad shapes any sound into its drum: kick, snare, hat, tom",
+                                 "The sound decides more itself: its own pitch, its own filter points, and its own notes under the kick" };
+    const juce::StringArray characters { "Classic", "Source" };
+    for (int i = 0; i < characters.size(); ++i)
+    {
+        auto* b = characterButtons.add (new juce::TextButton (characters[i]));
+        b->setTitle ("Character " + characters[i]);
+        b->setTooltip (tips[i]);
+        b->setConnectedEdges (i == 0 ? juce::Button::ConnectedOnRight : juce::Button::ConnectedOnLeft);
+        b->onClick = [this, i] { characterAttachment->setValueAsCompleteGesture ((float) i); };
+        addAndMakeVisible (b);
+    }
+    characterAttachment = std::make_unique<juce::ParameterAttachment> (*p.getAPVTS().getParameter ("character"), [this] (float v)
+    {
+        for (int i = 0; i < characterButtons.size(); ++i)
+            characterButtons[i]->setToggleState (i == juce::roundToInt (v), juce::dontSendNotification);
+    });
+    characterAttachment->sendInitialUpdate();
 }
 
 // The meter falls back slowly, about 20 dB a second
@@ -74,10 +95,11 @@ void GranularDrumsEditor::Globals::paint (juce::Graphics& g)
             g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * share), 3.0f);
         }
     }
-    // Named and valued like the knobs beside it
+    // Named and valued like the knobs beside them
     g.setColour (theme::ink);
     g.setFont (theme::font (12.0f));
     g.drawText ("Level", levelName, juce::Justification::centred, false);
+    g.drawText ("Character", characterName, juce::Justification::centred, false);
     g.setFont (theme::font (13.0f, theme::Weight::demi));
     g.drawText (juce::String (juce::roundToInt (level.getValue() * 100.0)) + "%", levelValue, juce::Justification::centred, false);
 }
@@ -99,8 +121,18 @@ void GranularDrumsEditor::Globals::resized()
         return s;
     };
     auto kit = section (4 * knobW, kitTitle);
+    // The kit's four knobs stand closer, so that Character fits beside them
+    constexpr int characterW = 124, overlap = 2;
+    auto choice = kit.removeFromRight (characterW);
+    const int kitKnobW = (kit.getWidth() - 4) / 4;
     for (int i = 0; i < 4; ++i)
-        sliders[i]->setBounds (kit.removeFromLeft (knobW));
+        sliders[i]->setBounds (kit.removeFromLeft (kitKnobW));
+    choice.removeFromBottom (18); // the switch says its value itself
+    characterName = choice.removeFromBottom (16);
+    const auto face2 = choice.withSizeKeepingCentre (characterW, 28);
+    const int half = (characterW + overlap) / 2;
+    characterButtons[0]->setBounds (face2.withWidth (half));
+    characterButtons[1]->setBounds (face2.withLeft (face2.getX() + half - overlap));
     divider = area.getX() + divide / 2 - 1;
     area.removeFromLeft (divide);
     auto sweep = section (2 * knobW, sweepTitle);
@@ -114,7 +146,7 @@ void GranularDrumsEditor::Globals::resized()
     levelValue = column.removeFromBottom (16);
     column.removeFromBottom (2);
     levelName = column.removeFromBottom (16);
-    auto face = column.reduced (0, 4);
+    auto face = column.withTop (outBox.getY() + 14).withTrimmedBottom (4);
     face = face.withSizeKeepingCentre (52, face.getHeight());
     meterArea = face.removeFromLeft (20);
     face.removeFromLeft (6);
@@ -122,7 +154,7 @@ void GranularDrumsEditor::Globals::resized()
 }
 
 GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), effectsPage (p), sequencer (p), lockStrip (p)
+    : AudioProcessorEditor (&p), audioProcessor (p), globals (p), padGrid (p), padPanel (p), effectsPage (p), mixerPage (p), sequencer (p), lockStrip (p)
 {
     setLookAndFeel (&lookAndFeel);
     addAndMakeVisible (content);
@@ -132,24 +164,18 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     title.setFont (juce::Font (juce::FontOptions (titleFace).withPointHeight (19.0f)));
     title.setText ("Granular Drums", juce::dontSendNotification);
     title.setBorderSize ({});
-    soundLabel.setFont (theme::font (11.0f, theme::Weight::demi));
-    soundLabel.setText ("SOUND", juce::dontSendNotification);
-    soundLabel.setJustificationType (juce::Justification::centredRight);
-    soundLabel.setColour (juce::Label::textColourId, theme::mute);
-    soundLabel.setBorderSize ({});
 
     // Mockup T2 "Family browser" (2026-12-11): ‹ kit › and Play | BPM | clock are
     // joined controls, the Sound menu names the sound, Undo is an arrow
     previousKitButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     kitButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     nextKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    previousKitButton.setButtonText (juce::String::fromUTF8 ("\xe2\x80\xb9"));
-    nextKitButton.setButtonText (juce::String::fromUTF8 ("\xe2\x80\xba"));
+    previousKitButton.getProperties().set ("icon", "previous");
+    nextKitButton.getProperties().set ("icon", "next");
     playButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     playButton.getProperties().set ("icon", "play");
     bpmSlider.getProperties().set ("joined", true);
     clockButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    clockButton.getProperties().set ("small", true);
     clockButton.setTooltip ("Click to switch. DAW: follows the DAW's tempo and transport. INT: the plugin's own tempo, with Play");
     clockButton.onClick = [this] { audioProcessor.setOwnClock (! audioProcessor.isOwnClock()); };
     undoButton.getProperties().set ("icon", "undo");
@@ -205,23 +231,30 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     sequencer.onViewChanged = [this]
     {
         if (sequencer.isShowingAllPads())
-            showingEffects = false; // all pads takes the room the effects were in
+            page = Page::pads; // all pads takes the room the other pages were in
         layout();
         updatePadPanel();
     };
 
-    // Effects page (2026-12-17): Pads | Effects beside Random
+    // Effects page (2026-12-17) and Mixer (2026-12-22): Pads | Mixer | Effects beside Random
     padsButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    mixerButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     effectsButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    padsButton.onClick = [this] { showEffects (false); };
-    effectsButton.onClick = [this] { showEffects (true); };
+    padsButton.onClick = [this] { showPage (Page::pads); };
+    mixerButton.onClick = [this] { showPage (Page::mixer); };
+    effectsButton.onClick = [this] { showPage (Page::effects); };
     padsButton.setTooltip ("The pads and the chosen pad's settings");
+    mixerButton.setTooltip ("Every pad's level, pan and sends, and two send channels with effects of their own");
     effectsButton.setTooltip ("Kit effects: up to five signature effects on the whole kit, after Out");
     content.addAndMakeVisible (padsButton);
+    content.addAndMakeVisible (mixerButton);
     content.addAndMakeVisible (effectsButton);
     content.addChildComponent (effectsPage);
+    content.addChildComponent (mixerPage);
+    mixerPage.onPadClicked = hit;
+    mixerPage.onPadSelected = [this] (int pad) { selectPad (pad); };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &soundLabel, &bpmSlider,
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmSlider,
                                                                         &clockButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
@@ -293,9 +326,9 @@ void GranularDrumsEditor::layout()
     title.setBounds (head.removeFromLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (title.getFont(), title.getText())) + 14));
     logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
     // Right to left; a space of -2 joins two segments (their outlines overlap)
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 12 }, { &clockButton, 42, -2 }, { &bpmSlider, 76, -2 }, { &playButton, 66, 14 },
-                                        { &soundsButton, 108, 6 }, { &soundLabel, 40, 12 }, { &effectsButton, 62, -2 }, { &padsButton, 50, 12 },
-                                        { &randomKitButton, 66, 6 }, { &saveKitButton, 48, 10 },
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 10 }, { &clockButton, 42, -2 }, { &bpmSlider, 76, -2 }, { &playButton, 66, 10 },
+                                        { &soundsButton, 108, 10 }, { &effectsButton, 60, -2 }, { &mixerButton, 56, -2 }, { &padsButton, 50, 10 },
+                                        { &randomKitButton, 66, 10 }, { &saveKitButton, 48, 10 },
                                         { &nextKitButton, 24, -2 }, { &kitButton, 94, -2 }, { &previousKitButton, 24, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
@@ -308,16 +341,20 @@ void GranularDrumsEditor::layout()
     area.removeFromTop (gap);
     waveform.setBounds (area.removeFromTop (96));
     area.removeFromTop (gap);
+    auto underWaveform = area;
     globals.setBounds (area.removeFromTop (112));
     area.removeFromTop (gap);
 
     const bool all = sequencer.isShowingAllPads();
     const bool locks = all && sequencer.getEditMode() == SequencerGridComponent::EditMode::locks;
-    padGrid.setVisible (! all && ! showingEffects);
-    padPanel.setVisible (! all && ! showingEffects);
-    effectsPage.setVisible (! all && showingEffects);
-    padsButton.setToggleState (! showingEffects, juce::dontSendNotification);
-    effectsButton.setToggleState (showingEffects, juce::dontSendNotification);
+    globals.setVisible (page != Page::mixer);
+    padGrid.setVisible (! all && page == Page::pads);
+    padPanel.setVisible (! all && page == Page::pads);
+    effectsPage.setVisible (! all && page == Page::effects);
+    mixerPage.setVisible (! all && page == Page::mixer);
+    padsButton.setToggleState (page == Page::pads, juce::dontSendNotification);
+    mixerButton.setToggleState (page == Page::mixer, juce::dontSendNotification);
+    effectsButton.setToggleState (page == Page::effects, juce::dontSendNotification);
     lockStrip.setVisible (locks);
     if (locks)
     {
@@ -329,6 +366,7 @@ void GranularDrumsEditor::layout()
         auto middle = area.removeFromTop (area.getHeight() - 132 - gap);
         area.removeFromTop (gap);
         effectsPage.setBounds (middle);
+        mixerPage.setBounds (underWaveform.withBottom (middle.getBottom()));
         padGrid.setBounds (middle.removeFromLeft (400));
         middle.removeFromLeft (gap);
         padPanel.setBounds (middle);
@@ -343,7 +381,7 @@ void GranularDrumsEditor::timerCallback()
 {
     globals.updateMeter();
     waveform.setAnalysisState (audioProcessor.isAnalyzing(), audioProcessor.getAnalysisProgress());
-    if (audioProcessor.getKitVersion() != shownKitVersion)
+    if (audioProcessor.getKitVersion() != shownKitVersion || audioProcessor.isSourceCharacter() != shownSource)
         updateSound();
 
     const bool synced = audioProcessor.isSyncedToHost();
@@ -374,6 +412,8 @@ void GranularDrumsEditor::timerCallback()
         padPanel.update();
     if (effectsPage.isVisible())
         effectsPage.update();
+    if (mixerPage.isVisible())
+        mixerPage.update (globals.meter);
     if (lockStrip.isVisible())
         lockStrip.update();
 }
@@ -395,7 +435,7 @@ void GranularDrumsEditor::updateHitPictures()
     {
         static const char* const padIds[] = { "pitch", "attack", "hold", "decay", "body", "grainSize", "grainSpray", "grainDensity",
                                               "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono" };
-        static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth" };
+        static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth", "character" };
         static_assert (std::size (padIds) + std::size (globalIds) == numHitSettings);
         auto& state = audioProcessor.getAPVTS();
         for (int pad = 0; pad < numPads; ++pad)
@@ -449,20 +489,23 @@ void GranularDrumsEditor::updateHitPictures()
     peaksToFind = 0;
 }
 
-void GranularDrumsEditor::showEffects (bool effects)
+void GranularDrumsEditor::showPage (Page newPage)
 {
-    showingEffects = effects;
-    if (effects && sequencer.isShowingAllPads())
+    page = newPage;
+    if (page != Page::pads && sequencer.isShowingAllPads())
         sequencer.setAllPads (false); // calls layout
     layout();
-    if (effects)
+    if (page == Page::effects)
         effectsPage.update();
+    if (page == Page::mixer)
+        mixerPage.update (globals.meter);
 }
 
 void GranularDrumsEditor::selectPad (int pad)
 {
     selectedPad = pad;
     padGrid.setSelectedPad (pad);
+    mixerPage.setSelectedPad (pad);
     waveform.setSelectedPad (pad);
     sequencer.setSelectedPad (pad);
     updatePadPanel();
@@ -478,6 +521,7 @@ void GranularDrumsEditor::updatePadPanel()
 void GranularDrumsEditor::updateSound()
 {
     shownKitVersion = audioProcessor.getKitVersion();
+    shownSource = audioProcessor.isSourceCharacter(); // the pads may play other slices
     const auto sample = audioProcessor.getSample();
     auto& state = audioProcessor.getAPVTS();
     waveform.setSelectionRatios (state.getRawParameterValue ("selectionStart")->load(), state.getRawParameterValue ("selectionEnd")->load());

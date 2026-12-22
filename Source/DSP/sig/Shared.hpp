@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <vector>
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <new>
 
 namespace phaser {
 
@@ -80,6 +84,18 @@ struct Biquad {
 	void reset() { z1 = z2 = 0.f; }
 };
 
+// Granular Drums: sum + a * b in one rounding where the processor has it (Apple silicon), else in two:
+// what the compiler made of these sums before they were written for several at once. Spelled out, so
+// that no compiler setting changes a sample.
+inline float fused(float sum, float a, float b) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+	return std::fma(a, b, sum);
+#else
+	const float term = a * b;
+	return sum + term;
+#endif
+}
+
 inline float coef(float sr, float seconds) { return 1.f - std::exp(-1.f / (sr * std::max(seconds, 1e-5f))); }
 
 inline size_t nextPow2(size_t n) {
@@ -87,6 +103,39 @@ inline size_t nextPow2(size_t n) {
 	while (p < n) p <<= 1;
 	return p;
 }
+
+// Granular Drums: a long delay's memory. It comes zeroed from the system, which gives out the pages
+// only as they are written, so an effect that isn't used takes none; and clearing it touches only
+// what was written since the last time.
+struct Zeroed {
+	void init(size_t size) {
+		p.reset((float*) std::calloc(size, sizeof(float)));
+		if (p == nullptr) throw std::bad_alloc();
+		n = size;
+		written = 0;
+	}
+	size_t size() const { return n; }
+	float operator[](size_t i) const { return p[i]; }
+	// The next one in the ring: at must follow the last one written
+	void write(size_t at, float v) {
+		p[at] = v;
+		written++;
+	}
+	// next: where the next sample would go
+	void clear(size_t next) {
+		size_t count = std::min(written, n), first = (next + n - count) % n, toEnd = std::min(count, n - first);
+		if (n > 0) {
+			std::memset(p.get() + first, 0, toEnd * sizeof(float));
+			std::memset(p.get(), 0, (count - toEnd) * sizeof(float));
+		}
+		written = 0;
+	}
+
+private:
+	struct Free { void operator()(float* f) const { std::free(f); } };
+	std::unique_ptr<float[], Free> p;
+	size_t n = 0, written = 0;
+};
 
 inline double rem1(double p) {
 	double r = std::fmod(p, 1.0);

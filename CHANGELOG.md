@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+A Mixer with two send channels, and a Source mode that lets the recording decide more of the sound.
+
+- **Mixer.** A new tab between Pads and Effects: a strip for every pad (Level, Pan, a meter, mute and solo), the Out section, and **two send channels, A and B**, with three places each for the five free effects. Every pad has its own amount for A and for B, after its Level. What comes back has a Return level, Pan, mute and solo, and goes through Out with the pads. DELAY and REVERB start at 100% Mix in a send.
+- Both sends start empty. A send with no effect on is silent. Sends are saved with sessions and kits, and are in dragged-out loops and one-shots. Sessions and kits from before sound the same.
+- **Character: Classic | Source**, a new switch in the Kit row. Classic is the sound as it was. In **Source** the recording decides more of it itself: no fixed transpose per pad, filters that rest where the recording's own low, middle and high ends are, and a body made of the slice's own notes in place of one sine.
+- With Source and a sound of your own, the darkest slices go to the kicks and the brightest to the hats. Classic puts them back as they were. Kits and pads you rolled keep their slices.
+- In Source the pad panel shows the slice's spectrum behind the filter, the cutoff you hear, and the notes of the body.
+- Sessions and kits from before open as Classic and sound the same.
+- **Lighter, for the same sound, bit for bit.** REVERB's springs, DELAY's BBD, Dub and Reverse, DIODE and the pads use less CPU. Effects you don't use take next to no memory, and All pads redraws only the steps that change while it plays.
+- **Small fixes to the window.** Pad flags over the sample no longer cover each other, and pads that share a slice each show theirs. The two end handles are whole, buttons and rows line up, the effect cards have the mode beside the name, dotted times read "1/8 dot", and the knob under the mouse turns grey like the buttons do.
+- The AU no longer crashes when a host asks it for a setting's current value as text.
+
 ## 0.7.0
 
 Kit effects, and a lighter, smoother plug-in.

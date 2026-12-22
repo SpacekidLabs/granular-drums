@@ -17,6 +17,11 @@ namespace fx
     // The add menu's order, MULTI's
     constexpr int menuOrder[] = { diode, phaser, chorus, delay, reverb };
     constexpr int numSlots = 5;
+    // The mixer's two send channels have racks of their own (DSP/Sends.h), numbered on after the kit's slots
+    constexpr int numSends = 2;
+    constexpr int numSendSlots = 3;
+    constexpr int numAllSlots = numSlots + numSends * numSendSlots;
+    constexpr int sendSlot (int send, int slot) { return numSlots + send * numSendSlots + slot; }
     constexpr int numKnobs = 4; // the big one, then three small
     constexpr int maxModes = 8;
 
@@ -37,14 +42,16 @@ namespace fx
     // Notes: these jump from step to step, unsmoothed
     bool isStepped (int type, int knob);
 
+    // fxType0..4 for the kit's slots, sendAfxType0..2 and sendBfxType0..2 for the sends'
     juce::String paramId (const char* what, int slot);
 
     // The level makeup an effect gets at a Mix (0..1), as a gain; the tests can turn it off
     float makeupGain (int type, float mix);
     void setMakeupForTests (bool on);
 
-    // The parameters of all five slots
+    // The parameters of the kit's five slots, and of the sends'
     void addParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params);
+    void addSendParameters (std::vector<std::unique_ptr<juce::RangedAudioParameter>>& params);
 
     struct Transport
     {
@@ -56,7 +63,10 @@ namespace fx
     class Rack
     {
     public:
-        Rack();
+        // The kit's five slots. A send's rack has three of its own and gives back only what its
+        // effects make: with none on it is silent, where the kit's passes the sound as it is
+        Rack() : Rack (0, numSlots, false) {}
+        Rack (int firstSlot, int slotCount, bool isSend);
         ~Rack();
 
         void connect (juce::AudioProcessorValueTreeState&); // once, before prepare
@@ -84,7 +94,9 @@ namespace fx
             bool idle = true;           // silent and not running
             float makeup = 1.0f;
         };
-        std::array<Slot, numSlots> slots;
+        int first = 0, count = numSlots;
+        bool send = false;
+        std::array<Slot, numSlots> slots; // the first count of them
         std::unique_ptr<Engines> engines;
         double sampleRate = 0.0;
         std::atomic<int> latency { 0 };
