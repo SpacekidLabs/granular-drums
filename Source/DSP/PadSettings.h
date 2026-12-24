@@ -29,6 +29,11 @@ inline void holdPeak (std::atomic<float>& held, float peak)
     while (peak > was && ! held.compare_exchange_weak (was, peak, std::memory_order_relaxed)) {}
 }
 
+struct PadModulation;
+
+// A one-shot of the pad's own, with Hold all the way up, plays until its end
+constexpr float longestHoldMs = 500.0f;
+
 // Everything a voice reads while it plays, copied from the parameters once per block
 struct PadSettings
 {
@@ -56,6 +61,14 @@ struct PadSettings
     float filterSweepTime = 0.3f;
     float pitchSweepDepth = 18.0f;
     bool source = false;         // Character: Source rather than Classic, for the hits that start now
+
+    // Of a one-shot of the pad's own (PadSound::isOwn)
+    float sampleStart = 0.0f; // shares of the file
+    float sampleEnd = 1.0f;
+    float sampleFadeMs = 5.0f;
+    float sampleGrains = 0.0f; // in place of directToGrains
+
+    const PadModulation* modulation = nullptr; // null: nothing moves
 };
 
 // What one sequencer step can set for its hit, in place of the pad's own setting.
@@ -150,6 +163,10 @@ private:
         std::atomic<float>* cutoff = nullptr;
         std::atomic<float>* resonance = nullptr;
         std::atomic<float>* drive = nullptr;
+        std::atomic<float>* sampleStart = nullptr;
+        std::atomic<float>* sampleEnd = nullptr;
+        std::atomic<float>* sampleFade = nullptr;
+        std::atomic<float>* sampleGrains = nullptr;
     };
 
     std::array<PadParams, numPads> pads;

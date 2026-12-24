@@ -1,0 +1,107 @@
+#pragma once
+
+#include "PadSettings.h"
+
+// Movement for a pad's knobs: five sources, each with an amount for every knob a step can lock.
+// An amount is a share of the knob's whole travel, -1 to 1, so the ring around the knob shows
+// just where it goes.
+enum class ModSource { envelope, lfo1, lfo2, random, velocity };
+constexpr int numModSources = 5;
+constexpr int numModTargets = numStepLocks; // a target is a StepLock
+
+inline juce::String modSourceName (ModSource s)
+{
+    const char* names[] = { "Envelope", "LFO 1", "LFO 2", "Random", "Velocity" };
+    return names[(int) s];
+}
+
+// The LFOs and the random go both ways from the knob, the others only up from it
+inline bool modSourceIsBipolar (ModSource s) { return s == ModSource::lfo1 || s == ModSource::lfo2 || s == ModSource::random; }
+
+// The sources' own controls. Saved by name, so new ones go at the end
+enum class ModKnob { envShape, envLength, envCurve, lfo1Shape, lfo1Rate, lfo1Fade, lfo2Shape, lfo2Rate, lfo2Smooth,
+                     randomMode, randomRange, randomLean, velocityCurve, velocityFloor };
+constexpr int numModKnobs = 14;
+
+struct ModKnobInfo
+{
+    const char* id;
+    float defaultValue;
+    int choices; // 0: a knob from 0 to 1; otherwise the value is one of 0 .. choices - 1
+};
+const ModKnobInfo& modKnobInfo (ModKnob);
+juce::String modKnobText (ModKnob, float value);
+
+// The LFOs' rates, in beats per cycle
+constexpr int numLfoRates = 12;
+double lfoBeats (int rate);
+const char* lfoRateName (int rate);
+
+enum class LfoShape { sine, triangle, saw, square, steps };
+constexpr int numLfoShapes = 5;
+const char* lfoShapeName (int shape);
+constexpr int numLfoSteps = 16; // the Steps shape repeats after this many
+
+// Of a cycle count that keeps rising; -1 to 1. smooth, 0 to 1, rounds off the jumps
+float lfoValue (LfoShape, double cycles, float smooth, int seed);
+
+// What a source gives at a time after the hit's start
+float modEnvelope (bool rises, double seconds, float length, float curve);
+float modVelocity (float velocity, float curve, float floor);
+double modEnvelopeSeconds (float length);
+double modFadeSeconds (float fade);
+
+// A target's knob position, 0 to 1, and back: the parameters' own ranges, without their steps
+float modToKnob (StepLock target, float value);
+float modFromKnob (StepLock target, float position);
+
+struct PadModulation
+{
+    std::array<std::array<float, numModTargets>, numModSources> amount {};
+    std::array<float, numModKnobs> knob = defaultKnobs();
+
+    static std::array<float, numModKnobs> defaultKnobs();
+    float& of (ModSource s, StepLock t) { return amount[(size_t) s][(size_t) t]; }
+    float of (ModSource s, StepLock t) const { return amount[(size_t) s][(size_t) t]; }
+    float operator[] (ModKnob k) const { return knob[(size_t) k]; }
+    bool any() const;
+    bool operator== (const PadModulation&) const = default;
+
+    // Moves the settings by what the sources give now
+    using Values = std::array<float, numModSources>;
+    void apply (PadSettings&, const Values&) const;
+
+    // The furthest up a knob can be moved, or down, as a value
+    float highest (StepLock target, float value) const;
+    float lowest (StepLock target, float value) const;
+};
+
+using KitModulation = std::array<PadModulation, numPads>;
+
+// Written by the interface and read by the audio thread
+class ModulationStore
+{
+public:
+    ModulationStore() { set ({}); }
+
+    void setPad (int pad, const PadModulation&);
+    PadModulation getPad (int pad) const;
+    void set (const KitModulation&);
+    KitModulation get() const;
+
+    // Copies into kit if anything changed since `version`
+    void refresh (KitModulation& kit, juce::uint32& version) const;
+    juce::uint32 getVersion() const { return changes.load (std::memory_order_acquire); }
+
+private:
+    static constexpr size_t perPad = numModSources * numModTargets + numModKnobs;
+    std::array<std::array<std::atomic<float>, perPad>, numPads> values;
+    std::atomic<juce::uint32> changes { 1 };
+};
+
+// The song's position for the LFOs: at a block's first sample, and how fast it moves
+struct ModClock
+{
+    double beat = 0.0;
+    double beatsPerSample = 120.0 / 60.0 / 44100.0;
+};

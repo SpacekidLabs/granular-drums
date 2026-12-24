@@ -82,6 +82,20 @@ public:
         label.setText (held ? name + " *" : name, juce::dontSendNotification);
     }
 
+    // Of a one-shot of the pad's own: Start and End in time, and Hold up to its end. 0: a slice
+    void setOwnSeconds (double seconds)
+    {
+        ownSeconds = seconds;
+        slider.updateText();
+    }
+
+    // Right-click on the knob
+    void setRightClick (std::function<void()> f) { slider.onRightClick = std::move (f); }
+
+    // Where the knob is drawn, for what goes around it (Style::knob)
+    juce::Point<float> getKnobCentre() const { return { (float) getWidth() * 0.5f, (float) (getHeight() - 34) * 0.5f }; }
+    float getKnobRadius() const { return (float) juce::jmin (getWidth(), getHeight() - 34) * 0.5f - 2.0f; }
+
     // Call when the pad's sound or the kit's character may have changed: with Character: Source
     // the cutoff follows the recording and a snare's body never goes to nothing, and the knob
     // says what is heard
@@ -98,6 +112,7 @@ public:
         slider.repaint();
     }
 
+    void setTooltip (const juce::String& tip) { slider.setTooltip (tip); }
     void setSpokenName (const juce::String& full) { slider.setTitle (full); }
 
     // The knob's arc
@@ -133,7 +148,18 @@ public:
 private:
     struct ClickableSlider : juce::Slider
     {
-        std::function<void()> onDoubleClick;
+        std::function<void()> onDoubleClick, onRightClick;
+        bool rightClicked = false;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            rightClicked = e.mods.isPopupMenu() && onRightClick;
+            if (rightClicked)
+                onRightClick();
+            else
+                juce::Slider::mouseDown (e);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override { if (! rightClicked) juce::Slider::mouseDrag (e); }
+        void mouseUp (const juce::MouseEvent& e) override { if (! rightClicked) juce::Slider::mouseUp (e); }
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
             if (onDoubleClick)
@@ -163,6 +189,26 @@ private:
             slider.textFromValueFunction = [this, p] (double v) { return p->getText (p->convertTo0to1 (juce::jlimit (20.0f, 20000.0f, (float) v * cutoffRatio)), 0); };
             slider.valueFromTextFunction = [this, p] (const juce::String& t) { return p->convertFrom0to1 (p->getValueForText (t)) / cutoffRatio; };
         }
+        else if (parameter == "hold")
+        {
+            // All the way up a one-shot of the pad's own plays to its end
+            auto* p = processor.getAPVTS().getParameter (parameter + juce::String (pad));
+            slider.textFromValueFunction = [this, p] (double v) { return ownSeconds > 0.0 && v >= longestHoldMs ? juce::String ("Full") : p->getText (p->convertTo0to1 ((float) v), 0) + unit; };
+            slider.valueFromTextFunction = [] (const juce::String& t) { return t.trim().equalsIgnoreCase ("full") ? (double) longestHoldMs : t.getDoubleValue(); };
+        }
+        else if (parameter == "sampleStart" || parameter == "sampleEnd")
+        {
+            slider.textFromValueFunction = [this] (double v)
+            {
+                const double seconds = v * ownSeconds;
+                return seconds < 0.9995 ? juce::String (juce::roundToInt (seconds * 1000.0)) + " ms" : juce::String (seconds, 2) + " s";
+            };
+            slider.valueFromTextFunction = [this] (const juce::String& t)
+            {
+                const double seconds = t.getDoubleValue() * (t.containsIgnoreCase ("s") && ! t.containsIgnoreCase ("ms") ? 1.0 : 0.001);
+                return ownSeconds > 0.0 ? seconds / ownSeconds : 0.0;
+            };
+        }
         else
         {
             slider.setTextValueSuffix (unit);
@@ -190,6 +236,7 @@ private:
     ClickableSlider slider;
     juce::Label label;
     int shownPad = -1;
+    double ownSeconds = 0.0;
     float cutoffRatio = 1.0f, bodyFloor = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 

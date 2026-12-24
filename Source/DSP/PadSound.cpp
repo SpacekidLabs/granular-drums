@@ -36,6 +36,29 @@ PadSound::PadSound (const juce::AudioBuffer<float>& source, double fileSampleRat
     audio.applyGainRamp (numSamples - fadeOut, fadeOut, 1.0f, 0.0f);
 }
 
+PadSound::Ptr PadSound::makeOwn (const juce::AudioBuffer<float>& file, double fileSampleRate, int seedToUse, int pad)
+{
+    Ptr sound (new PadSound());
+    sound->isOwn = true;
+    sound->sampleRate = fileSampleRate > 0.0 ? fileSampleRate : 44100.0;
+    sound->seed = seedToUse != 0 ? seedToUse : 1;
+
+    // The role keeps its filter's kind and its body's note; what it does to a slice by itself goes
+    sound->shape = roleShape (pad);
+    sound->shape.pitch = 0.0;
+    sound->shape.pitchSweepScale = 0.0;
+    sound->shape.pitchSweepSeconds = 0.0;
+    sound->shape.sweepOctaves = 0.0f;
+
+    auto& audio = *sound->samples;
+    const int channels = juce::jmin (2, file.getNumChannels());
+    audio.setSize (channels, file.getNumSamples());
+    for (int ch = 0; ch < channels; ++ch)
+        audio.copyFrom (ch, 0, file, ch, 0, file.getNumSamples());
+    sound->gain = juce::jmin (maxBoost, 0.8f / juce::jmax (0.0001f, audio.getMagnitude (0, audio.getNumSamples())));
+    return sound;
+}
+
 void PadSound::shareAudioOf (const PadSound& other)
 {
     jassert (audio().getNumSamples() == other.audio().getNumSamples() && audio().getNumChannels() == other.audio().getNumChannels());

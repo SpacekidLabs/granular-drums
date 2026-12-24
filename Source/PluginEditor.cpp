@@ -3,6 +3,7 @@
 
 namespace
 {
+    const juce::String exportFolder = "Granular Drums export"; // where pads and loops dragged out are written
     constexpr int minWidth = 900, maxWidth = 1600;
     constexpr double aspect = (double) theme::width / (double) theme::height;
 }
@@ -227,11 +228,33 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     };
     padGrid.onPadClicked = hit;
     sequencer.onPadClicked = hit;
+    auto& strip = sequencer.getModStrip();
+    strip.onSourceChosen = [this] { showModulation(); };
+    padPanel.onSourceUsed = [this] (int source)
+    {
+        if (sequencer.getEditMode() == SequencerGridComponent::EditMode::mod)
+            sequencer.getModStrip().setSource (source);
+    };
+    strip.onDragged = [this] (int source, const juce::MouseEvent& e, bool dropped)
+    {
+        auto& modStrip = sequencer.getModStrip();
+        const int target = padPanel.isVisible() ? padPanel.targetAt (padPanel.getLocalPoint (&modStrip, e.getPosition())) : -1;
+        padPanel.setDropTarget (dropped ? -1 : target);
+        dragOverlay.source = dropped ? -1 : source;
+        dragOverlay.from = content.getLocalPoint (&modStrip, modStrip.pillBounds (source).toFloat().getCentre());
+        dragOverlay.to = content.getLocalPoint (&modStrip, e.position);
+        dragOverlay.repaint();
+        if (dropped && target >= 0)
+        {
+            showModulation(); // to this pad or the whole kit, as chosen now
+            padPanel.connect (source, target);
+        }
+    };
     sequencer.onStepPressed = [this] (int pad) { selectPad (pad); };
     sequencer.onViewChanged = [this]
     {
-        if (sequencer.isShowingAllPads())
-            page = Page::pads; // all pads takes the room the other pages were in
+        if (sequencer.isShowingAllPads() || sequencer.getEditMode() == SequencerGridComponent::EditMode::mod)
+            page = Page::pads; // all pads takes the room the other pages were in; the modulation needs the knobs
         layout();
         updatePadPanel();
     };
@@ -258,6 +281,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
                                                                         &clockButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
+    content.addAndMakeVisible (dragOverlay);
     content.addChildComponent (updateBanner); // shows itself when a newer version is out
 
     sendLookAndFeelChange(); // the sliders made their text boxes before they had a parent
@@ -340,6 +364,7 @@ void GranularDrumsEditor::layout()
 
     area.removeFromTop (gap);
     waveform.setBounds (area.removeFromTop (96));
+    dragOverlay.setBounds (content.getLocalBounds());
     area.removeFromTop (gap);
     auto underWaveform = area;
     globals.setBounds (area.removeFromTop (112));
@@ -434,7 +459,7 @@ void GranularDrumsEditor::updateHitPictures()
     if (hitParameters[0][0] == nullptr)
     {
         static const char* const padIds[] = { "pitch", "attack", "hold", "decay", "body", "grainSize", "grainSpray", "grainDensity",
-                                              "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono" };
+                                              "grainReverse", "cutoff", "resonance", "drive", "level", "pan", "mono", "sampleStart", "sampleEnd", "sampleFade", "sampleGrains" };
         static const char* const globalIds[] = { "globalPitch", "globalDecay", "variation", "directToGrains", "globalFilterSweepTime", "globalPitchSweepDepth", "character" };
         static_assert (std::size (padIds) + std::size (globalIds) == numHitSettings);
         auto& state = audioProcessor.getAPVTS();
@@ -448,17 +473,30 @@ void GranularDrumsEditor::updateHitPictures()
         }
     }
 
+    if (audioProcessor.getModulationVersion() != drawnModulationVersion)
+    {
+        drawnModulationVersion = audioProcessor.getModulationVersion();
+        for (int pad = 0; pad < numPads; ++pad)
+            if (const auto m = audioProcessor.getModulation (pad); ! (m == drawnModulation[(size_t) pad]))
+            {
+                // A source's own controls change nothing while it isn't connected
+                if (m.any() || drawnModulation[(size_t) pad].any())
+                    settingsDrawn[(size_t) pad] = false;
+                drawnModulation[(size_t) pad] = m;
+            }
+    }
+
     int rendered = 0;
     for (int pad = 0; pad < numPads; ++pad)
     {
         HitSettings now;
         for (size_t i = 0; i < now.size(); ++i)
             now[i] = hitParameters[(size_t) pad][i]->load();
-        if ((settingsDrawn[(size_t) pad] && now == drawnSettings[(size_t) pad]) || audioProcessor.getPadRegion (pad).lengthInSamples <= 0)
+        if ((settingsDrawn[(size_t) pad] && now == drawnSettings[(size_t) pad]) || ! audioProcessor.hasPadSound (pad))
             continue;
         drawnSettings[(size_t) pad] = now;
         settingsDrawn[(size_t) pad] = true;
-        hits[(size_t) pad] = audioProcessor.renderPad (pad);
+        hits[(size_t) pad] = audioProcessor.renderPad (pad, nullptr, 2.0); // no more is drawn
         peaksToFind |= juce::uint32 (1) << pad;
         ++rendered;
     }
@@ -516,6 +554,13 @@ void GranularDrumsEditor::updatePadPanel()
     const bool locks = sequencer.getEditMode() == SequencerGridComponent::EditMode::locks;
     padPanel.showPad (selectedPad, locks ? sequencer.getLockStep() : -1, sequencer.getLockHit());
     lockStrip.showStep (selectedPad, sequencer.getLockStep(), sequencer.getLockHit());
+    showModulation();
+}
+
+void GranularDrumsEditor::showModulation()
+{
+    const auto& strip = sequencer.getModStrip();
+    padPanel.showModulation (sequencer.getEditMode() == SequencerGridComponent::EditMode::mod ? strip.getSource() : -1, strip.isWholeKit());
 }
 
 void GranularDrumsEditor::updateSound()
@@ -532,9 +577,9 @@ void GranularDrumsEditor::updateSound()
     for (int pad = 0; pad < numPads; ++pad)
     {
         const auto region = audioProcessor.getPadRegion (pad);
-        const auto sound = region.lengthInSamples > 0 ? sample : nullptr;
         waveform.setPadRegion (pad, region);
-        if (sound == nullptr)
+        padGrid.setOwnName (pad, audioProcessor.getOwnSoundName (pad));
+        if (! audioProcessor.hasPadSound (pad))
         {
             padGrid.setPadWaveformData (pad, nullptr, 0, 0);
             sequencer.setPadWaveformData (pad, nullptr, 0, 0);
@@ -704,17 +749,99 @@ bool GranularDrumsEditor::isKit (const juce::StringArray& files)
 
 bool GranularDrumsEditor::isInterestedInFileDrag (const juce::StringArray& files) { return isKit (files) || MainWaveformDisplay::canLoad (droppedPaths (files)); }
 
-void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int, int)
+void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int x, int y) { showDropPlace (files, x, y); }
+
+// Which pad a file dropped here is for: the pad under it, or the chosen one over its panel. -1: none
+int GranularDrumsEditor::padForDrop (juce::Point<int> at, bool& overPads) const
 {
-    waveform.setDropHint (isKit (files) ? "Drop to load this kit" : audioProcessor.getSample() != nullptr ? "Drop to replace the sound" : "Drop to load this sound");
+    overPads = false;
+    if (padGrid.isVisible() && padGrid.getBounds().contains (at))
+    {
+        overPads = true;
+        return padGrid.padAt (at - padGrid.getPosition());
+    }
+    if (padPanel.isVisible() && padPanel.getBounds().contains (at))
+    {
+        overPads = true;
+        return selectedPad;
+    }
+    return -1;
 }
 
-void GranularDrumsEditor::fileDragExit (const juce::StringArray&) { waveform.setDropHint ({}); }
+void GranularDrumsEditor::showDropPlace (const juce::StringArray& files, int x, int y)
+{
+    bool overPads = false;
+    const int pad = isKit (files) ? -1 : padForDrop (toContent (x, y), overPads);
+    waveform.setDropHint (overPads ? juce::String() : isKit (files) ? "Drop to load this kit" : audioProcessor.getSample() != nullptr ? "Drop to replace the sound" : "Drop to load this sound");
+    if ((int) (std::exchange (dragOverlay.overPads, overPads) != overPads) + (int) (std::exchange (dragOverlay.pad, pad) != pad) > 0)
+        dragOverlay.repaint();
+}
 
-void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int, int)
+void GranularDrumsEditor::fileDragMove (const juce::StringArray& files, int x, int y) { showDropPlace (files, x, y); }
+
+void GranularDrumsEditor::fileDragExit (const juce::StringArray&)
 {
     waveform.setDropHint ({});
+    dragOverlay.overPads = false;
+    dragOverlay.repaint();
+}
+
+void GranularDrumsEditor::DragOverlay::paint (juce::Graphics& g)
+{
+    if (overPads)
+    {
+        // Two places to drop: a pad, or the recording for the whole kit
+        g.setColour (theme::ground.withAlpha (0.6f));
+        g.fillRect (editor.globals.getBounds().expanded (2));
+        g.fillRect (editor.sequencer.getBounds().expanded (2));
+        const auto wave = editor.waveform.getBounds().toFloat();
+        theme::drawBox (g, wave, theme::panel.withAlpha (0.93f), 10.0f);
+        juce::Path line, dashed;
+        line.addRoundedRectangle (wave.reduced (10.0f), 6.0f);
+        const float dashes[] = { 7.0f, 5.0f };
+        juce::PathStrokeType (2.0f).createDashedStroke (dashed, line, dashes, 2);
+        g.setColour (theme::mute);
+        g.fillPath (dashed);
+        g.setColour (theme::ink);
+        g.setFont (theme::font (20.0f, theme::Weight::demi));
+        g.drawText (editor.audioProcessor.getSample() != nullptr ? "New recording for the whole kit" : "Recording for the whole kit", wave, juce::Justification::centred, false);
+        g.setColour (theme::chosen);
+        g.drawRoundedRectangle (editor.padGrid.getBounds().toFloat().expanded (5.0f), 13.0f, 4.0f);
+        if (pad >= 0)
+        {
+            const auto box = editor.padGrid.padBounds (pad).translated (editor.padGrid.getX(), editor.padGrid.getY()).toFloat();
+            g.setColour (theme::panel.withAlpha (0.55f));
+            g.fillRoundedRectangle (box.reduced (1.0f), 9.0f);
+            g.setColour (theme::chosen);
+            g.drawRoundedRectangle (box, 11.0f, 4.0f);
+            g.setColour (theme::ink);
+            g.setFont (theme::font (15.0f, theme::Weight::bold));
+            g.drawText ("On pad " + juce::String (pad + 1), box, juce::Justification::centred, false);
+        }
+    }
+
+    if (source >= 0)
+    {
+        juce::Path line, dashed;
+        line.startNewSubPath (from);
+        const float rise = juce::jmax (30.0f, std::abs (to.y - from.y) * 0.6f);
+        line.cubicTo (from.translated (0.0f, -rise), to.translated (0.0f, rise * 0.6f), to);
+        const float dashes[] = { 5.0f, 5.0f };
+        juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dashed, line, dashes, 2);
+        g.setColour (theme::mod.withAlpha (0.8f));
+        g.fillPath (dashed);
+        ModStrip::drawPill (g, juce::Rectangle<float> ((float) ModStrip::pillWidth (source), 22.0f).withPosition (to.translated (8.0f, -34.0f)), source, true);
+    }
+}
+
+void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int x, int y)
+{
+    waveform.setDropHint ({});
+    dragOverlay.overPads = false;
+    dragOverlay.repaint();
     const auto files = droppedPaths (dropped);
+    bool overPads = false;
+    const int pad = isKit (files) ? -1 : padForDrop (toContent (x, y), overPads);
     if (isKit (files))
     {
         showKitError (audioProcessor.loadKit (juce::File (files[0])));
@@ -725,7 +852,13 @@ void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int, i
     for (const auto& path : files)
         if (const juce::File file (path); file.existsAsFile() && MainWaveformDisplay::canLoad (juce::StringArray (path)))
         {
-            audioProcessor.startAnalysis (file);
+            if (! overPads)
+                audioProcessor.startAnalysis (file);
+            else if (pad >= 0 && ! path.contains (exportFolder)) // not a pad let go of again over the pads
+            {
+                showKitError (audioProcessor.loadPadSound (pad, file));
+                selectPad (pad);
+            }
             break; // only the first
         }
 }

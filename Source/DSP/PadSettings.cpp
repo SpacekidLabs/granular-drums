@@ -30,6 +30,10 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.cutoff = param ("cutoff" + n);
         p.resonance = param ("resonance" + n);
         p.drive = param ("drive" + n);
+        p.sampleStart = param ("sampleStart" + n);
+        p.sampleEnd = param ("sampleEnd" + n);
+        p.sampleFade = param ("sampleFade" + n);
+        p.sampleGrains = param ("sampleGrains" + n);
     }
 
     globalPitch = param ("globalPitch");
@@ -71,6 +75,10 @@ KitSettings KitSettingsReader::read() const
         s.filterSweepTime = filterSweepTime->load();
         s.pitchSweepDepth = pitchSweepDepth->load();
         s.source = character->load() > 0.5f;
+        s.sampleStart = pads[i].sampleStart->load();
+        s.sampleEnd = pads[i].sampleEnd->load();
+        s.sampleFadeMs = pads[i].sampleFade->load();
+        s.sampleGrains = pads[i].sampleGrains->load();
     }
     return kit;
 }

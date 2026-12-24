@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PadSettings.h"
+#include "Modulation.h"
 #include "PadSound.h"
 #include "PadDrive.h"
 
@@ -28,12 +29,17 @@ private:
 class PadVoice
 {
 public:
-    void start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings&, const StepLocks&, double sampleRate, juce::uint32 hitSeed);
+    void start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings&, const StepLocks&, double sampleRate, juce::uint32 hitSeed,
+                float randomWalk = 0.0f, double beat = 0.0);
     void fadeOut();
     void stop();
 
-    // Adds to the output
-    void render (float* left, float* right, int numSamples, const PadSettings&);
+    // Adds to the output. The clock is at the first of the samples
+    void render (float* left, float* right, int numSamples, const PadSettings&, const ModClock& = {});
+
+    // How long a hit can last at most, with its modulation; ownSeconds is the length of a one-shot
+    // of the pad's own, or 0
+    static double longestSeconds (const PadSettings&, double ownSeconds);
 
     bool isActive() const { return active; }
     bool isFading() const { return fading; }
@@ -55,6 +61,10 @@ private:
         float panL = 1.0f;
         float panR = 1.0f;
     };
+
+    void renderPart (float* left, float* right, int numSamples, PadSettings);
+    PadModulation::Values modulationNow (const PadModulation&, int at, double beat) const; // at: samples since the hit
+    void findRegion (const PadSettings&);
 
     // Scaled by the Variation knob, so it's zero when that is
     double vary (double amount) { return amount * variation * random.nextBipolar(); }
@@ -84,6 +94,13 @@ private:
     double sampleRate = 44100.0;
     double sourceStep = 1.0; // source samples per output sample, unpitched
     int phase = 0;
+
+    // A one-shot of the pad's own plays this stretch of its file
+    int regionStart = 0, regionLength = 0;
+    double ownPlayhead = 0.0; // how far the hit is through it, at the file's own speed
+
+    // What the modulation needs of the hit
+    float hitVelocity = 1.0f, hitRandom = 0.0f, walkRandom = 0.0f;
 
     // Progress through each stage, 0 to 1. Advanced by what the controls say now, so
     // moving them changes the speed and never the level.

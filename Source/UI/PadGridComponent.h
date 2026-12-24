@@ -15,7 +15,10 @@ public:
 
     void setPadWaveformData (int padIndex, SampleData::Ptr sample, int startSample, int numSamples);
     void setPadPeaks (int padIndex, const WavePeaks&); // the hit as it sounds
+    void setOwnName (int padIndex, const juce::String& name); // of a one-shot of the pad's own; empty: a slice
     void setSelectedPad (int padIndex);
+    juce::Rectangle<int> padBounds (int padIndex) const;
+    int padAt (juce::Point<int>) const; // -1: between them
     void update(); // what plays, and the patterns
 
 private:

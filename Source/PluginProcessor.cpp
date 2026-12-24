@@ -12,6 +12,14 @@ constexpr const char* activeMarkersStateName = "ACTIVE_MARKERS";
 constexpr const char* markerStateName = "MARKER";
 constexpr const char* padStateName = "PAD";
 constexpr const char* padAssignmentsStateName = "PAD_ASSIGNMENTS";
+constexpr const char* ownSoundsStateName = "PAD_SOUNDS";
+constexpr const char* ownSoundStateName = "PAD_SOUND";
+constexpr const char* modulationStateName = "MODULATION";
+
+// What a one-shot does to its pad's knobs: nothing between you and the file. The cutoff opens
+// too, by the pad's kind of filter
+constexpr std::pair<const char*, float> openKnobs[] = { { "pitch", 0.0f }, { "attack", 0.1f }, { "hold", longestHoldMs }, { "body", 0.0f },
+                                                        { "resonance", 0.71f }, { "drive", 0.0f }, { "mono", 0.0f } };
 
 void removeChildrenWithName (juce::ValueTree& tree, const juce::Identifier& childName)
 {
@@ -128,8 +136,18 @@ void addMissingSends (juce::ValueTree& state)
     }
 }
 
+// Sessions and kits from before the pads' own one-shots (2026-12-24)
+void addMissingSampleKnobs (juce::ValueTree& state)
+{
+    for (int pad = 0; pad < numPads; ++pad)
+        for (auto [what, value] : { std::pair<const char*, float> { "sampleStart", 0.0f }, { "sampleEnd", 1.0f }, { "sampleFade", 5.0f }, { "sampleGrains", 0.0f } })
+            if (! state.getChildWithProperty ("id", what + juce::String (pad)).isValid())
+                setParam (state, what + juce::String (pad), value);
+}
+
 void migrateState (juce::ValueTree& state)
 {
+    addMissingSampleKnobs (state);
     addMissingEffects (state);
     addMissingSends (state);
     // Everything from before Character sounds as it did
@@ -301,7 +319,7 @@ juce::String GranularDrumsProcessor::getLoadError() const
 RegionMarker GranularDrumsProcessor::getPadRegion (int padIndex) const
 {
     const juce::ScopedLock lock (kitLock);
-    if (sample == nullptr)
+    if (sample == nullptr || padSlots[padIndex].own != nullptr)
         return {};
 
     return _insideSample (isSourceCharacter() ? padSlots[padIndex].source : padSlots[padIndex].region);
@@ -322,6 +340,13 @@ PadSound::Ptr GranularDrumsProcessor::getPlayedSound (int padIndex) const
 void GranularDrumsProcessor::_assignSliceToPad (int padIndex)
 {
     const juce::ScopedLock lock (kitLock);
+    const auto& own = padSlots[padIndex].own;
+    ownSeconds[(size_t) padIndex] = own != nullptr ? (float) (own->buffer.getNumSamples() / own->sampleRate) : 0.0f;
+    if (own != nullptr)
+    {
+        padEngine.setPadSound (padIndex, PadSound::makeOwn (own->buffer, own->sampleRate, padSlots[padIndex].seed, padIndex));
+        return;
+    }
     if (sample == nullptr)
         return;
 
@@ -363,7 +388,154 @@ std::array<bool, numPads> GranularDrumsProcessor::_updateSourceRegions()
 void GranularDrumsProcessor::_clearPads()
 {
     for (int i = 0; i < numPads; ++i)
-        padEngine.setPadSound (i, nullptr);
+        if (padSlots[i].own == nullptr)
+        {
+            padEngine.setPadSound (i, nullptr);
+            ownSeconds[(size_t) i] = 0.0f;
+        }
+}
+
+bool GranularDrumsProcessor::canLoadSound (const juce::String& path)
+{
+    for (auto* extension : { ".wav", ".aif", ".aiff", ".mp3", ".flac" })
+        if (path.endsWithIgnoreCase (extension))
+            return true;
+    return false;
+}
+
+juce::Array<juce::File> GranularDrumsProcessor::getSoundsIn (const juce::File& folder)
+{
+    juce::Array<juce::File> sounds;
+    if (folder.isDirectory())
+        for (const auto& file : folder.findChildFiles (juce::File::findFiles | juce::File::ignoreHiddenFiles, false))
+            if (canLoadSound (file.getFileName()))
+                sounds.add (file);
+    std::sort (sounds.begin(), sounds.end(), [] (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    return sounds;
+}
+
+SampleData::Ptr GranularDrumsProcessor::getOwnSound (int padIndex) const
+{
+    const juce::ScopedLock lock (kitLock);
+    return juce::isPositiveAndBelow (padIndex, numPads) ? padSlots[padIndex].own : nullptr;
+}
+
+juce::String GranularDrumsProcessor::getOwnSoundName (int padIndex) const
+{
+    const auto own = getOwnSound (padIndex);
+    if (own == nullptr)
+        return {};
+    return canLoadSound (own->name) ? own->name.upToLastOccurrenceOf (".", false, false) : own->name;
+}
+
+bool GranularDrumsProcessor::hasOwnSounds() const
+{
+    const juce::ScopedLock lock (kitLock);
+    return std::any_of (std::begin (padSlots), std::end (padSlots), [] (const PadSlot& s) { return s.own != nullptr; });
+}
+
+juce::String GranularDrumsProcessor::loadPadSound (int padIndex, const juce::File& file)
+{
+    if (! juce::isPositiveAndBelow (padIndex, numPads))
+        return {};
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->numChannels == 0 || ! (reader->sampleRate > 0.0))
+        return "Can't read " + file.getFileName();
+    if (reader->lengthInSamples <= 1)
+        return file.getFileName() + " is empty";
+
+    auto loaded = std::make_shared<SampleData>();
+    loaded->name = file.getFileName();
+    loaded->path = file.getFullPathName();
+    loaded->sampleRate = reader->sampleRate;
+    const int length = (int) juce::jmin ((juce::int64) (maxOwnSeconds * reader->sampleRate), reader->lengthInSamples);
+    loaded->buffer.setSize ((int) juce::jmin (2u, reader->numChannels), length);
+    if (! reader->read (&loaded->buffer, 0, length, 0, true, true))
+        return "Can't read " + file.getFileName();
+    for (int ch = 0; ch < loaded->buffer.getNumChannels(); ++ch)
+        for (auto* data = loaded->buffer.getWritePointer (ch), *end = data + length; data != end; ++data)
+            if (! std::isfinite (*data))
+                *data = 0.0f;
+    if (loaded->buffer.getMagnitude (0, length) < 1.0e-5f)
+        return file.getFileName() + " is silent";
+    loaded->encoded = SampleCodec::encode (loaded->buffer, loaded->sampleRate);
+
+    const juce::String n (padIndex);
+    untouched = false;
+    beginEdit();
+    auto turn = [&] (const juce::String& id, float value)
+    {
+        auto* p = apvts.getParameter (id + n);
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    if (getOwnSound (padIndex) == nullptr)
+    {
+        // The first one opens the knobs; the next keeps what you made of them
+        std::vector<std::pair<juce::String, float>> before;
+        auto open = [&] (const juce::String& id, float value)
+        {
+            before.emplace_back (id, apvts.getParameter (id + n)->getValue());
+            turn (id, value);
+        };
+        for (auto [id, value] : openKnobs)
+            open (id, value);
+        open ("cutoff", roleShape (padIndex).filter == PadFilter::highPass ? 20.0f : 20000.0f);
+        turn ("sampleFade", 5.0f);
+        turn ("sampleGrains", 0.0f);
+        const juce::ScopedLock lock (kitLock);
+        padSlots[padIndex].knobsBefore = std::move (before);
+    }
+    turn ("sampleStart", 0.0f);
+    turn ("sampleEnd", 1.0f);
+    {
+        const juce::ScopedLock lock (kitLock);
+        auto& slot = padSlots[padIndex];
+        slot.own = std::move (loaded);
+        if (slot.seed == 0)
+            slot.seed = _createPadSoundSeed();
+        loadError.clear();
+        _assignSliceToPad (padIndex);
+    }
+    endEdit();
+    _kitChanged();
+    return {};
+}
+
+void GranularDrumsProcessor::removePadSound (int padIndex)
+{
+    if (getOwnSound (padIndex) == nullptr)
+        return;
+    beginEdit();
+    std::vector<std::pair<juce::String, float>> before;
+    {
+        const juce::ScopedLock lock (kitLock);
+        auto& slot = padSlots[padIndex];
+        slot.own = nullptr;
+        before = std::exchange (slot.knobsBefore, {});
+        padEngine.setPadSound (padIndex, nullptr);
+        _assignSliceToPad (padIndex);
+    }
+    for (const auto& [id, value] : before)
+        if (auto* p = apvts.getParameter (id + juce::String (padIndex)))
+            p->setValueNotifyingHost (value);
+    endEdit();
+    _kitChanged();
+}
+
+juce::String GranularDrumsProcessor::stepPadSound (int padIndex, int delta)
+{
+    const auto own = getOwnSound (padIndex);
+    if (own == nullptr || ! juce::File::isAbsolutePath (own->path))
+        return {};
+    const juce::File file (own->path);
+    const auto sounds = getSoundsIn (file.getParentDirectory());
+    const int count = sounds.size(), now = sounds.indexOf (file);
+    if (count == 0)
+        return "Can't find the folder of " + own->name;
+    return loadPadSound (padIndex, sounds[now < 0 ? 0 : ((now + delta) % count + count) % count]);
 }
 
 int GranularDrumsProcessor::_createPadSoundSeed()
@@ -379,8 +551,10 @@ void GranularDrumsProcessor::randomizeAllPads()
 
 void GranularDrumsProcessor::_randomizeAllPads()
 {
+    // Your own one-shots stay; the others are rolled
     for (int i = 0; i < numPads; ++i)
-        _randomizePad (i);
+        if (getOwnSound (i) == nullptr)
+            _randomizePad (i);
 }
 
 void GranularDrumsProcessor::randomizeKitAndSound()
@@ -422,6 +596,18 @@ void GranularDrumsProcessor::setPadRegion (int padIndex, const RegionMarker& reg
 
 void GranularDrumsProcessor::randomizePad (int padIndex)
 {
+    // A pad with a one-shot takes another from the same folder
+    if (const auto own = getOwnSound (padIndex); own != nullptr)
+    {
+        if (! juce::File::isAbsolutePath (own->path))
+            return;
+        auto others = getSoundsIn (juce::File (own->path).getParentDirectory());
+        others.removeFirstMatchingValue (juce::File (own->path));
+        if (! others.isEmpty())
+            if (const auto error = loadPadSound (padIndex, others[random.nextInt (others.size())]); error.isNotEmpty())
+                showError (error);
+        return;
+    }
     _rememberKit();
     _randomizePad (padIndex);
 }
@@ -487,8 +673,10 @@ bool GranularDrumsProcessor::isMidiEffect() const
 double GranularDrumsProcessor::getTailLengthSeconds() const
 {
     double longest = 0.0;
-    for (const auto& pad : kitSettings.read())
-        longest = juce::jmax (longest, 0.001 * pad.attackMs + 0.001 * pad.holdMs + pad.decay * 1.3); // the decay varies by up to 30%
+    KitModulation storage;
+    const auto kit = _readKit (storage);
+    for (int pad = 0; pad < numPads; ++pad)
+        longest = juce::jmax (longest, _longestHit (kit, pad));
     // A delay's or a reverb's tail in the kit effects, and in the sends before them
     return longest + 0.01 + (fxRack.isEmpty() ? 0.0 : 6.0) + (sends.isEmpty() ? 0.0 : 6.0);
 }
@@ -528,6 +716,7 @@ void GranularDrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     fxRack.prepare (sampleRate);
     sends.prepare (sampleRate);
     ownBeat = 0.0;
+    freeBeat = 0.0;
 }
 
 void GranularDrumsProcessor::releaseResources()
@@ -606,6 +795,15 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     hostPlayingCached.store (hostPlaying);
     hostBPMCached.store (currentHostBPM);
 
+    // The LFOs follow the pattern while it or the DAW plays, and run on by themselves otherwise
+    const double tempo = currentlySynced ? currentHostBPM : sequencerBpm.load();
+    if (currentlySynced && hostPlaying)
+        freeBeat = position.ppq;
+    else if (sequencerPlaying && ! currentlySynced)
+        freeBeat = sequencer.getInternalBeat();
+    const ModClock modClock { freeBeat, tempo / 60.0 / sampleRate };
+    freeBeat += numSamples * modClock.beatsPerSample;
+
     if (sequencerPlaying && currentlySynced && hostPlaying)
         sequencer.processHost (position, numSamples, sampleRate, blockEvents);
     else if (sequencerPlaying && ! currentlySynced)
@@ -636,7 +834,11 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // word on the block size makes this allocate
     sentAudio.setSize (4, juce::jmax (sentAudio.getNumSamples(), numSamples), false, false, true);
     sentAudio.clear (0, numSamples);
-    padEngine.process (buffer, blockEvents, kitSettings.read(), sends.isEmpty() ? nullptr : &sentAudio);
+    modulation.refresh (blockModulation, blockModulationVersion);
+    auto kit = kitSettings.read();
+    for (size_t pad = 0; pad < kit.size(); ++pad)
+        kit[pad].modulation = blockModulation[pad].any() ? &blockModulation[pad] : nullptr;
+    padEngine.process (buffer, blockEvents, kit, sends.isEmpty() ? nullptr : &sentAudio, modClock);
     sends.process (buffer, sentAudio, transport, isAnyPadSoloed());
 
     // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
@@ -797,6 +999,8 @@ juce::ValueTree GranularDrumsProcessor::_createState()
     auto state = apvts.copyState();
     removeChildrenWithName (state, juce::Identifier (sampleStateName));
     removeChildrenWithName (state, juce::Identifier ("SEQUENCER"));
+    removeChildrenWithName (state, juce::Identifier (ownSoundsStateName));
+    removeChildrenWithName (state, juce::Identifier (modulationStateName));
     
     if (apvts.state.hasProperty ("winWidth"))
         state.setProperty ("winWidth", apvts.state.getProperty ("winWidth"), nullptr);
@@ -806,6 +1010,8 @@ juce::ValueTree GranularDrumsProcessor::_createState()
     state.setProperty ("stateVersion", stateVersion, nullptr);
     state.addChild (_createSequencerState(), -1, nullptr);
     _writeSampleState (state);
+    _writeOwnSounds (state);
+    _writeModulation (state);
     return state;
 }
 
@@ -955,19 +1161,23 @@ void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
     
     // A file still loading belongs to the session that is being replaced
     analysisEngine.cancel();
+    _restoreModulation (newState);
     _restoreSampleState (newState);
+    _restoreOwnSounds (newState);
     _kitChanged();
 }
 
 juce::String GranularDrumsProcessor::saveKit (const juce::File& file, bool referToFactorySound)
 {
-    if (getSample() == nullptr)
+    if (getSample() == nullptr && ! hasOwnSounds())
         return "There's no sound to save yet";
 
     auto state = _createState();
     for (auto* property : sessionOnlyProperties)
         state.removeProperty (property, nullptr);
     state.getChildWithName ("SEQUENCER").removeProperty ("playState", nullptr);
+    for (auto pad : state.getChildWithName (ownSoundsStateName)) // where they were on your disk is nobody else's business
+        pad.removeProperty ("path", nullptr);
 
     if (referToFactorySound)
     {
@@ -1102,7 +1312,9 @@ juce::String GranularDrumsProcessor::_loadKitData (const juce::MemoryBlock& cont
 
     auto sampleTree = state.getChildWithName (juce::Identifier (sampleStateName));
     SampleData audio;
-    if (! _restoreEmbeddedAudio (sampleTree, audio))
+    // A kit can be of one-shots alone
+    const bool onlyOneShots = ! sampleTree.isValid() && state.getChildWithName (ownSoundsStateName).getNumChildren() > 0;
+    if (! onlyOneShots && ! _restoreEmbeddedAudio (sampleTree, audio))
     {
         if (sampleTree.hasProperty ("factorySound") && ! getFactorySounds().contains (sampleTree.getProperty ("factorySound").toString()))
             return "Can't find the factory sound " + sampleTree.getProperty ("factorySound").toString() + " for " + kit.name + ". Reinstall Granular Drums";
@@ -1192,6 +1404,131 @@ void GranularDrumsProcessor::_writeSampleState (juce::ValueTree& state) const
     sampleTree.addChild (padTree, -1, nullptr);
 
     state.addChild (sampleTree, -1, nullptr);
+}
+
+void GranularDrumsProcessor::_writeOwnSounds (juce::ValueTree& state) const
+{
+    const juce::ScopedLock lock (kitLock);
+    juce::ValueTree sounds (ownSoundsStateName);
+    for (int i = 0; i < numPads; ++i)
+    {
+        const auto& slot = padSlots[i];
+        if (slot.own == nullptr)
+            continue;
+        juce::ValueTree sound (ownSoundStateName);
+        sound.setProperty ("index", i, nullptr);
+        sound.setProperty ("name", slot.own->name, nullptr);
+        sound.setProperty ("path", slot.own->path, nullptr);
+        sound.setProperty ("seed", slot.seed, nullptr);
+        sound.setProperty ("sampleRate", slot.own->sampleRate, nullptr);
+        sound.setProperty ("numChannels", slot.own->buffer.getNumChannels(), nullptr);
+        sound.setProperty ("numSamples", slot.own->buffer.getNumSamples(), nullptr);
+        sound.setProperty ("format", slot.own->encoded.format, nullptr);
+        sound.setProperty ("audio", juce::var (slot.own->encoded.data), nullptr);
+        for (const auto& [id, value] : slot.knobsBefore)
+        {
+            juce::ValueTree knob ("BEFORE");
+            knob.setProperty ("id", id, nullptr);
+            knob.setProperty ("value", value, nullptr);
+            sound.addChild (knob, -1, nullptr);
+        }
+        sounds.addChild (sound, -1, nullptr);
+    }
+    if (sounds.getNumChildren() > 0)
+        state.addChild (sounds, -1, nullptr);
+}
+
+void GranularDrumsProcessor::_restoreOwnSounds (const juce::ValueTree& state)
+{
+    const juce::ScopedLock lock (kitLock);
+    for (const auto& sound : state.getChildWithName (ownSoundsStateName))
+    {
+        const int index = sound.getProperty ("index", -1);
+        auto restored = std::make_shared<SampleData>();
+        if (! juce::isPositiveAndBelow (index, numPads) || ! _restoreEmbeddedAudio (sound, *restored))
+            continue;
+        restored->name = sound.getProperty ("name").toString();
+        restored->path = sound.getProperty ("path").toString();
+        restored->sampleRate = juce::jmax (1.0, (double) sound.getProperty ("sampleRate", 44100.0));
+        auto& slot = padSlots[index];
+        slot.own = std::move (restored);
+        if (slot.seed == 0)
+            slot.seed = (int) sound.getProperty ("seed", 0);
+        if (slot.seed == 0)
+            slot.seed = _createPadSoundSeed();
+        slot.knobsBefore.clear();
+        for (const auto& knob : sound)
+            if (knob.hasType ("BEFORE"))
+                slot.knobsBefore.emplace_back (knob.getProperty ("id").toString(), (float) (double) knob.getProperty ("value"));
+        _assignSliceToPad (index);
+    }
+}
+
+// Only what isn't as a new pad has it, by name
+void GranularDrumsProcessor::_writeModulation (juce::ValueTree& state) const
+{
+    juce::ValueTree all (modulationStateName);
+    const PadModulation fresh;
+    for (int i = 0; i < numPads; ++i)
+    {
+        const auto m = modulation.getPad (i);
+        if (m == fresh)
+            continue;
+        juce::ValueTree pad (padStateName);
+        pad.setProperty ("index", i, nullptr);
+        for (int k = 0; k < numModKnobs; ++k)
+            pad.setProperty (modKnobInfo ((ModKnob) k).id, m[(ModKnob) k], nullptr);
+        for (int s = 0; s < numModSources; ++s)
+            for (int t = 0; t < numModTargets; ++t)
+                if (const float amount = m.of ((ModSource) s, (StepLock) t); ! juce::exactlyEqual (amount, 0.0f))
+                {
+                    juce::ValueTree route ("ROUTE");
+                    route.setProperty ("source", modSourceName ((ModSource) s), nullptr);
+                    route.setProperty ("target", stepLockName ((StepLock) t), nullptr);
+                    route.setProperty ("amount", amount, nullptr);
+                    pad.addChild (route, -1, nullptr);
+                }
+        all.addChild (pad, -1, nullptr);
+    }
+    if (all.getNumChildren() > 0)
+        state.addChild (all, -1, nullptr);
+}
+
+void GranularDrumsProcessor::_restoreModulation (const juce::ValueTree& state)
+{
+    KitModulation kit;
+    for (const auto& pad : state.getChildWithName (modulationStateName))
+    {
+        const int index = pad.getProperty ("index", -1);
+        if (! juce::isPositiveAndBelow (index, numPads))
+            continue;
+        auto& m = kit[(size_t) index];
+        for (int k = 0; k < numModKnobs; ++k)
+        {
+            const auto& info = modKnobInfo ((ModKnob) k);
+            m.knob[(size_t) k] = juce::jlimit (0.0f, info.choices > 0 ? (float) (info.choices - 1) : 1.0f, (float) (double) pad.getProperty (info.id, info.defaultValue));
+        }
+        for (const auto& route : pad)
+            for (int s = 0; s < numModSources; ++s)
+                for (int t = 0; t < numModTargets; ++t)
+                    if (route.getProperty ("source").toString() == modSourceName ((ModSource) s) && route.getProperty ("target").toString() == stepLockName ((StepLock) t))
+                        m.of ((ModSource) s, (StepLock) t) = juce::jlimit (-1.0f, 1.0f, (float) (double) route.getProperty ("amount"));
+    }
+    modulation.set (kit);
+}
+
+KitSettings GranularDrumsProcessor::_readKit (KitModulation& storage) const
+{
+    storage = modulation.get();
+    auto kit = kitSettings.read();
+    for (size_t pad = 0; pad < kit.size(); ++pad)
+        kit[pad].modulation = storage[pad].any() ? &storage[pad] : nullptr;
+    return kit;
+}
+
+double GranularDrumsProcessor::_longestHit (const KitSettings& kit, int pad) const
+{
+    return PadVoice::longestSeconds (kit[(size_t) pad], ownSeconds[(size_t) pad].load());
 }
 
 void GranularDrumsProcessor::_setNoSample()
@@ -1472,6 +1809,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
     params.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("character", 1), "Character",
                                                                     juce::StringArray { "Classic", "Source" }, 0));
     Sends::addParameters (params);
+
+    // The pads' own one-shots (2026-12-24)
+    for (int i = 0; i < numPads; ++i)
+    {
+        const juce::String n (i);
+        auto addFloat = [&] (const char* id, const char* name, juce::NormalisableRange<float> range, float defaultValue)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id + n, 1),
+                                                                           "Pad " + juce::String (i + 1) + " Sample " + name, range, defaultValue));
+        };
+        addFloat ("sampleStart", "Start", { 0.0f, 1.0f, 0.0001f }, 0.0f);
+        addFloat ("sampleEnd", "End", { 0.0f, 1.0f, 0.0001f }, 1.0f);
+        addFloat ("sampleFade", "Fade", { 0.0f, 2000.0f, 0.1f, 0.3f }, 5.0f);
+        addFloat ("sampleGrains", "Direct to Grains", { 0.0f, 1.0f, 0.01f }, 0.0f);
+    }
     return { params.begin(), params.end() };
 }
 
@@ -1560,7 +1912,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
 
     if (isNewFileLoaded)
         for (int i = 0; i < numPads; ++i)
-            if (auto* param = apvts.getParameter ("decay" + juce::String (i)))
+            if (auto* param = apvts.getParameter ("decay" + juce::String (i)); param != nullptr && getOwnSound (i) == nullptr)
                 param->setValueNotifyingHost (param->getNormalisableRange().convertTo0to1 (roleShape (i).decay));
 
     _kitChanged();
@@ -1616,6 +1968,8 @@ void GranularDrumsProcessor::undo()
 
     if (point.pattern.has_value())
         sequencer.setPattern (*point.pattern);
+    if (point.modulation.has_value())
+        modulation.set (*point.modulation);
 
     for (const auto& [id, value] : point.parameters)
         if (auto* p = apvts.getParameter (id); p != nullptr && p->getValue() != value)
@@ -1675,6 +2029,7 @@ GranularDrumsProcessor::Snapshot GranularDrumsProcessor::_snapshot() const
     }
     snapshot.kitName = apvts.state.getProperty (kitNameProperty);
     snapshot.kitSource = apvts.state.getProperty (kitSourceProperty);
+    snapshot.modulation = modulation.get();
     return snapshot;
 }
 
@@ -1694,6 +2049,8 @@ void GranularDrumsProcessor::endEdit()
     UndoPoint point;
     if (! (now.pattern == editStart.pattern))
         point.pattern = editStart.pattern;
+    if (now.modulation != editStart.modulation)
+        point.modulation = editStart.modulation;
 
     const auto& parameters = getParameters();
     for (int i = 0; i < parameters.size(); ++i)
@@ -1704,7 +2061,7 @@ void GranularDrumsProcessor::endEdit()
     auto sameSlot = [] (const PadSlot& a, const PadSlot& b)
     {
         auto same = [] (const RegionMarker& x, const RegionMarker& y) { return x.sampleIndex == y.sampleIndex && x.lengthInSamples == y.lengthInSamples; };
-        return a.seed == b.seed && a.automatic == b.automatic && same (a.region, b.region) && same (a.home, b.home) && same (a.source, b.source);
+        return a.own == b.own && a.seed == b.seed && a.automatic == b.automatic && same (a.region, b.region) && same (a.home, b.home) && same (a.source, b.source);
     };
     if (now.sample != editStart.sample || ! std::equal (now.slots.begin(), now.slots.end(), editStart.slots.begin(), sameSlot))
     {
@@ -1715,7 +2072,7 @@ void GranularDrumsProcessor::endEdit()
         point.kitSource = editStart.kitSource;
     }
 
-    if (point.pattern.has_value() || point.hasKit || ! point.parameters.empty())
+    if (point.pattern.has_value() || point.modulation.has_value() || point.hasKit || ! point.parameters.empty())
         _remember (std::move (point));
     editStart = {};
 }
@@ -1828,15 +2185,15 @@ void GranularDrumsProcessor::setPadSoloed (int pad, bool on) { setBool (apvts, "
 void GranularDrumsProcessor::setReturnMuted (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnMute", send), on); }
 void GranularDrumsProcessor::setReturnSoloed (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnSolo", send), on); }
 
-juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex, juce::AudioBuffer<float>* sent) const
+juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex, juce::AudioBuffer<float>* sent, double atMostSeconds) const
 {
     const auto sound = padEngine.getPadSound (padIndex);
     if (sound == nullptr || sound->audio().getNumSamples() < 2)
         return {};
 
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
-    const auto kit = kitSettings.read();
-    const auto& s = kit[(size_t) padIndex];
+    KitModulation storage;
+    const auto kit = _readKit (storage);
 
     auto engine = std::make_unique<PadEngine>();
     engine->prepare (rate);
@@ -1844,14 +2201,14 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex, juce::
     PadEventList events;
     events.add ({ 0, padIndex, 1.0f, {} });
 
-    juce::AudioBuffer<float> audio (2, juce::roundToInt (rate * (0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02)));
+    juce::AudioBuffer<float> audio (2, juce::roundToInt (rate * juce::jmin (atMostSeconds, _longestHit (kit, padIndex) + 0.02)));
     audio.clear();
     if (sent != nullptr)
     {
         sent->setSize (4, audio.getNumSamples());
         sent->clear();
     }
-    engine->process (audio, events, kit, sent);
+    engine->process (audio, events, kit, sent, { 0.0, (isSyncedToHost() ? getHostBpm() : getSequencerBpm()) / 60.0 / rate });
 
     int length = audio.getNumSamples();
     while (length > 1 && juce::jmax (std::abs (audio.getSample (0, length - 1)), std::abs (audio.getSample (1, length - 1))) < 1.0e-6f)
@@ -1973,7 +2330,8 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
     const double samplesPerBeat = rate * 60.0 / juce::jlimit (20.0, 999.0, bpm);
     constexpr int bars = 4;
     const int loopLength = juce::roundToInt (bars * numSteps * StepSequencer::beatsPerStep * samplesPerBeat);
-    const auto kit = kitSettings.read();
+    KitModulation storage;
+    const auto kit = _readKit (storage);
     const auto pattern = getPattern();
 
     std::vector<PadEvent> hits;
@@ -1981,8 +2339,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
     double tail = 0.0;
     for (int pad = 0; pad < numPads; ++pad)
     {
-        const auto& s = kit[(size_t) pad];
-        tail = juce::jmax (tail, 0.001 * (s.attackMs + s.holdMs) + s.decay * 1.3 + 0.02);
+        tail = juce::jmax (tail, _longestHit (kit, pad) + 0.02);
         if (! isPadAudible (pad))
             continue;
         for (int bar = 0; bar < bars; ++bar)
@@ -2052,16 +2409,18 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
             }
             juce::AudioBuffer<float> block (pass.getArrayOfWritePointers(), 2, start, n);
             const fx::Transport transport { bpm, (start + (double) p * loopLength) / samplesPerBeat, true };
+            // The LFOs' slowest cycle is the loop's length, so each pass is the same to them
+            const ModClock clock { start / samplesPerBeat, 1.0 / samplesPerBeat };
             if (mixer != nullptr)
             {
                 juce::AudioBuffer<float> sentBlock (sent.getArrayOfWritePointers(), 4, n);
                 sentBlock.clear();
-                engine->process (block, events, kit, &sentBlock);
+                engine->process (block, events, kit, &sentBlock, clock);
                 mixer->process (block, sentBlock, transport, isAnyPadSoloed());
             }
             else
             {
-                engine->process (block, events, kit);
+                engine->process (block, events, kit, nullptr, clock);
             }
             output.processBlock (block, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
             if (effects != nullptr)

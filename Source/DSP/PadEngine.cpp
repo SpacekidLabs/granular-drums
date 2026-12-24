@@ -70,7 +70,7 @@ void PadEngine::prepare (double newSampleRate)
     std::fill (std::begin (residual), std::end (residual), 0.0f);
     freshSends = true;
     residualDecay = (float) std::exp (-1.0 / (sampleRate * 0.001));
-    hitCount.fill (0);
+    restartHits();
     for (auto& v : voices)
         v.stop();
     playingPads = 0;
@@ -117,7 +117,7 @@ PadVoice& PadEngine::findFreeVoice()
     return *quietest;
 }
 
-void PadEngine::trigger (const PadEvent& e, const KitSettings& kit)
+void PadEngine::trigger (const PadEvent& e, const KitSettings& kit, double beat)
 {
     if (e.pad < 0 || e.pad >= numPads)
         return;
@@ -134,10 +134,20 @@ void PadEngine::trigger (const PadEvent& e, const KitSettings& kit)
             v.fadeOut();
 
     const auto hitSeed = (juce::uint32) sound->seed * 2654435761u + (++hitCount[(size_t) e.pad]) * 40503u;
-    findFreeVoice().start (sound, e.pad, e.velocity, kit[(size_t) e.pad], e.locks, sampleRate, hitSeed);
+
+    // Up to a third of the range at a time, turned back at its ends
+    auto& walked = walk[(size_t) e.pad];
+    VoiceRandom chance;
+    chance.seed (hitSeed ^ 0x2545f491u);
+    chance.next();
+    walked += chance.nextBipolar() * 0.67f;
+    if (std::abs (walked) > 1.0f)
+        walked = (walked > 0.0f ? 2.0f : -2.0f) - walked;
+
+    findFreeVoice().start (sound, e.pad, e.velocity, kit[(size_t) e.pad], e.locks, sampleRate, hitSeed, walked, beat);
 }
 
-void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings& kit)
+void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings& kit, const ModClock& clock)
 {
     using Math = juce::FloatVectorOperations;
     const int channels = juce::jmin (2, output.getNumChannels());
@@ -164,7 +174,7 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
         const auto pad = (size_t) v.getPad();
         Math::clear (voiceL, numSamples);
         Math::clear (voiceR, numSamples);
-        v.render (voiceL, voiceR, numSamples, kit[pad]);
+        v.render (voiceL, voiceR, numSamples, kit[pad], { clock.beat + start * clock.beatsPerSample, clock.beatsPerSample });
 
         Math::add (output.getWritePointer (0, start), voiceL, numSamples);
         if (channels > 1)
@@ -205,7 +215,7 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
     }
 }
 
-void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent)
+void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent, const ModClock& clock)
 {
     takePendingSounds();
 
@@ -217,13 +227,13 @@ void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& e
     auto renderUpTo = [&] (int from, int to)
     {
         for (; from < to; from += pieceSize)
-            renderVoices (output, sent, from, juce::jmin (pieceSize, to - from), kit);
+            renderVoices (output, sent, from, juce::jmin (pieceSize, to - from), kit, clock);
     };
 
     const auto triggers = pendingTriggers.exchange (0);
     for (int pad = 0; pad < numPads; ++pad)
         if ((triggers >> pad) & 1u)
-            trigger ({ 0, pad, 1.0f, {} }, kit);
+            trigger ({ 0, pad, 1.0f, {} }, kit, clock.beat);
 
     int position = 0;
     for (const auto& e : events)
@@ -231,7 +241,7 @@ void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& e
         const int at = juce::jlimit (position, numSamples, e.sample);
         renderUpTo (position, at);
         position = at;
-        trigger (e, kit);
+        trigger (e, kit, clock.beat + at * clock.beatsPerSample);
     }
     renderUpTo (position, numSamples);
 

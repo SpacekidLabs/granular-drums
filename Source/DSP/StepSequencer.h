@@ -105,6 +105,7 @@ public:
     void processHost (const HostPosition&, int numSamples, double sampleRate, PadEventList&);
     void processInternal (double bpm, int numSamples, double sampleRate, PadEventList&);
     void stopped();
+    double getInternalBeat() const { return running ? internalPpq : 0.0; } // where processInternal goes on
 
 private:
     void schedule (double fromPpq, double toPpq, double originPpq, int originSample, int numSamples, double beatsPerSample, PadEventList&);

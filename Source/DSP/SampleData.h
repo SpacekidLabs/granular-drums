@@ -14,6 +14,7 @@ struct SampleData
     juce::AudioBuffer<float> buffer;
     double sampleRate = 44100.0;
     juce::String name;
+    juce::String path; // of a pad's one-shot: the file it came from, to step through its folder
     std::vector<RegionMarker> markers;
     SourceProfile profile; // for Character: Source
     SampleCodec::Encoded encoded; // for the session; made once, since hosts save often

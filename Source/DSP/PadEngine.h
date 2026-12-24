@@ -66,15 +66,16 @@ public:
     void prepare (double sampleRate);
     // sent, if there are effects to send to, gets what the pads send: channels 0 and 1 to A,
     // 2 and 3 to B, added like the output
-    void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&, juce::AudioBuffer<float>* sent = nullptr);
+    void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&, juce::AudioBuffer<float>* sent = nullptr,
+                  const ModClock& = {});
     void allSoundOff();
-    void restartHits() { hitCount.fill (0); } // for a loop whose every pass sounds the same
+    void restartHits() { hitCount.fill (0); walk.fill (0.0f); } // for a loop whose every pass sounds the same
 
 private:
     void takePendingSounds();
-    void trigger (const PadEvent&, const KitSettings&);
+    void trigger (const PadEvent&, const KitSettings&, double beat);
     PadVoice& findFreeVoice();
-    void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&);
+    void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&, const ModClock&);
 
     std::array<PadVoice, 48> voices;
     std::array<PadSound::Ptr, numPads> current;         // audio thread
@@ -90,6 +91,7 @@ private:
 
     double sampleRate = 44100.0;
     std::array<juce::uint32, numPads> hitCount {};
+    std::array<float, numPads> walk {}; // the Random source's, a little further with every hit
 
     // Each voice is rendered here first, then added to the output and to the sends
     static constexpr int pieceSize = 512;

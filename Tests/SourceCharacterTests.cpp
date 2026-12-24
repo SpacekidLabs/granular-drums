@@ -93,8 +93,8 @@ public:
             Rig rig;
             expectEquals (rig.get ("character"), 0.0f);
             expect (! rig.proc.isSourceCharacter());
-            // Only the mixer's sends are newer: a level for each pad, four controls and three slots each
-            const int newer = fx::numSends * (numPads + 4 + fx::numSendSlots * 8);
+            // Newer: the mixer's sends (a level for each pad, four controls and three slots each) and the pads' own one-shots
+            const int newer = fx::numSends * (numPads + 4 + fx::numSendSlots * 8) + numPads * 4;
             auto* last = dynamic_cast<juce::AudioProcessorParameterWithID*> (rig.proc.getParameters()[rig.proc.getParameters().size() - 1 - newer]);
             expect (last != nullptr && last->paramID == "character");
             expectEquals (last->getText (0.0f, 0), juce::String ("Classic"));

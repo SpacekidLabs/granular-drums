@@ -37,7 +37,9 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
+    PadPanel& getPadPanel() { return padPanel; }
 
     // The window width you last set, for every new Granular Drums
     static juce::File windowSizeFile();
@@ -62,6 +64,23 @@ private:
         int divider = 0;
         std::array<float, 2> meter { -60.0f, -60.0f }; // dB
     };
+
+    // Over everything while something is dragged: a file over the pads, or a modulation source
+    // on its way to a knob
+    struct DragOverlay : juce::Component
+    {
+        explicit DragOverlay (GranularDrumsEditor& e) : editor (e) { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics&) override;
+        GranularDrumsEditor& editor;
+        bool overPads = false;
+        int pad = -1;
+        int source = -1; // of the modulation
+        juce::Point<float> from, to;
+    };
+    int padForDrop (juce::Point<int> inContent, bool& overPads) const;
+    void showDropPlace (const juce::StringArray& files, int x, int y);
+    juce::Point<int> toContent (int x, int y) const { return content.getLocalPoint (this, juce::Point<int> (x, y)); }
+    void showModulation();
 
     void timerCallback() override;
     void layout();
@@ -96,6 +115,7 @@ private:
     MixerPage mixerPage;
     SequencerGridComponent sequencer;
     LockStrip lockStrip;
+    DragOverlay dragOverlay { *this };
     UpdateBanner updateBanner { "granular-drums", "Granular Drums", JucePlugin_VersionString };
 
     std::unique_ptr<juce::FileChooser> kitChooser;
@@ -104,11 +124,13 @@ private:
     bool shownSource = false; // the character shown
 
     // The pads are drawn as they sound: each is rendered again when what shapes it changes
-    static constexpr int numHitSettings = 22; // 15 of the pad's, 7 of the kit's
+    static constexpr int numHitSettings = 26; // 19 of the pad's, 7 of the kit's
     using HitSettings = std::array<float, numHitSettings>;
     std::array<std::array<std::atomic<float>*, numHitSettings>, numPads> hitParameters {}; // looked up once
     std::array<HitSettings, numPads> drawnSettings {};
     std::array<bool, numPads> settingsDrawn {}; // false: draw it again
+    KitModulation drawnModulation;
+    juce::uint32 drawnModulationVersion = 0;
     std::array<juce::AudioBuffer<float>, numPads> hits;
     int hitSpan = 0;
     juce::uint32 peaksToFind = 0; // pads whose picture is out of date, by bit

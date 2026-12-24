@@ -1,0 +1,232 @@
+#include "TestHelpers.h"
+#include <set>
+#include "../Source/PluginEditor.h"
+
+using namespace gdtest;
+
+// The window's part of the pads' own one-shots and of the modulation
+class OneShotEditorTests : public juce::UnitTest
+{
+public:
+    OneShotEditorTests() : UnitTest ("One-shot windows") {}
+
+    static juce::MemoryBlock stateOf (Rig& rig)
+    {
+        juce::MemoryBlock state;
+        rig.proc.getStateInformation (state);
+        return state;
+    }
+
+    void runTest() override
+    {
+        const double sr = 48000.0;
+        const auto folder = tempDir().getChildFile ("window sounds");
+        folder.createDirectory();
+        const auto a = writeWav ("window sounds/a.wav", noise (0.3, sr), sr), b = writeWav ("window sounds/b.wav", sine (300.0, 0.4, sr), sr);
+
+        beginTest ("A file goes where it is let go: a pad, the chosen pad's panel, or the recording");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+
+            const juce::StringArray fileA { a.getFullPathName() }, fileB { b.getFullPathName() };
+            editor.fileDragEnter (fileA, 150, 460); // pad 10
+            editor.fileDragMove (fileA, 151, 461);
+            editor.filesDropped (fileA, 151, 461);
+            expectEquals (rig.proc.getOwnSoundName (9), juce::String ("a"));
+            expect (rig.proc.getSample() == nullptr && ! rig.proc.isAnalyzing());
+            pumpMessages (200);
+
+            editor.selectPad (3);
+            editor.filesDropped (fileB, 700, 400);
+            expectEquals (rig.proc.getOwnSoundName (3), juce::String ("b"));
+            pumpMessages (200);
+            editor.filesDropped (fileB, 150, 460); // another one in its place
+            expectEquals (rig.proc.getOwnSoundName (9), juce::String ("b"));
+
+            editor.filesDropped (fileA, 108, 400); // between two pads
+            expect (! rig.proc.isAnalyzing() && rig.proc.getSample() == nullptr);
+
+            editor.filesDropped (fileA, 200, 100); // the waveform
+            for (int i = 0; i < 2000 && rig.proc.isAnalyzing(); ++i)
+                pumpMessages (5);
+            pumpMessages (50);
+            expect (rig.proc.getSample() != nullptr);
+            expectEquals (rig.proc.getOwnSoundName (3), juce::String ("b"));
+
+            // A pad dragged out and let go over the pads again
+            const auto out = rig.proc.exportOneShot (3, tempDir().getChildFile ("Granular Drums export").getChildFile ("now"));
+            expect (out.existsAsFile());
+            editor.filesDropped (juce::StringArray (out.getFullPathName()), 50, 330);
+            expect (rig.proc.getOwnSound (0) == nullptr);
+        }
+
+        beginTest ("Every knob takes a source, and what can't be seen takes none");
+        {
+            Rig rig (sr, 512);
+            PadPanel panel (rig.proc);
+            panel.setBounds (0, 0, 662, 322);
+            for (bool own : { false, true })
+            {
+                if (own)
+                    expectEquals (rig.proc.loadPadSound (0, a), juce::String());
+                panel.showPad (0);
+                panel.showModulation (1, false);
+                std::set<int> found;
+                for (int y = 0; y < 322; y += 3)
+                    for (int x = 0; x < 662; x += 3)
+                        found.insert (panel.targetAt ({ x, y }));
+                expectEquals ((int) found.size(), numModTargets + 1);
+                panel.showFiles (true);
+                expectEquals (panel.targetAt ({ 60, 170 }), -1);
+                panel.showFiles (false);
+            }
+            const auto before = stateOf (rig);
+            panel.connect (1, (int) StepLock::cutoff);
+            expectEquals (rig.proc.getModulation (0).of (ModSource::lfo1, StepLock::cutoff), 0.25f);
+            expectEquals (rig.proc.getModulation (1).of (ModSource::lfo1, StepLock::cutoff), 0.0f);
+            rig.proc.undo();
+            expectEquals (rig.proc.getModulation (0).of (ModSource::lfo1, StepLock::cutoff), 0.0f);
+            panel.showModulation (1, true);
+            panel.connect (0, (int) StepLock::pitch);
+            for (int pad = 0; pad < numPads; ++pad)
+                expect (! juce::exactlyEqual (rig.proc.getModulation (pad).of (ModSource::envelope, StepLock::pitch), 0.0f));
+            rig.proc.undo();
+            expect (stateOf (rig) == before);
+        }
+
+        beginTest ("With the mouse: a source dragged to a knob, its amount turned by the dot, taken off by a double click");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            editor.getSequencer().setEditMode (SequencerGridComponent::EditMode::mod);
+            pumpMessages (60);
+            auto& strip = editor.getSequencer().getModStrip();
+            auto& panel = editor.getPadPanel();
+            const auto event = [] (juce::Component& c, juce::Point<float> at, juce::Point<float> from, int clicks = 1)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, from, now, clicks, at != from);
+            };
+            const auto amount = [&] { return rig.proc.getModulation (0).of (ModSource::lfo2, StepLock::resonance); };
+
+            juce::Point<int> knob; // the first place that means Resonance
+            for (int y = 0; y < panel.getHeight() && knob.isOrigin(); y += 2)
+                for (int x = 0; x < panel.getWidth() && knob.isOrigin(); x += 2)
+                    if (panel.targetAt ({ x, y }) == (int) StepLock::resonance)
+                        knob = { x + 6, y + 6 };
+            const auto start = strip.pillBounds ((int) ModSource::lfo2).toFloat().getCentre(), end = strip.getLocalPoint (&panel, knob).toFloat();
+            strip.mouseDown (event (strip, start, start));
+            strip.mouseDrag (event (strip, (start + end) * 0.5f, start));
+            strip.mouseDrag (event (strip, end, start));
+            editor.createComponentSnapshot (editor.getLocalBounds());
+            expectEquals (amount(), 0.0f);
+            strip.mouseUp (event (strip, end, start));
+            expectEquals (amount(), 0.25f);
+            expectEquals (strip.getSource(), (int) ModSource::lfo2);
+
+            juce::Component* rings = nullptr;
+            for (auto* c : panel.getChildren())
+                if (c->getTitle() == "Modulation amounts")
+                    rings = c;
+            expect (rings != nullptr);
+            juce::Point<float> dot;
+            for (int y = 0; y < rings->getHeight() && dot.isOrigin(); ++y)
+                for (int x = 0; x < rings->getWidth() && dot.isOrigin(); ++x)
+                    if (rings->hitTest (x, y))
+                        dot = { (float) x, (float) y + 3.0f };
+            expect (! dot.isOrigin());
+            rings->mouseDown (event (*rings, dot, dot));
+            rings->mouseDrag (event (*rings, dot.translated (0.0f, -40.0f), dot));
+            expectWithinAbsoluteError (amount(), 0.5f, 0.01f);
+            rings->mouseDrag (event (*rings, dot.translated (0.0f, 80.0f), dot));
+            expectWithinAbsoluteError (amount(), -0.25f, 0.01f);
+            rings->mouseUp (event (*rings, dot.translated (0.0f, 80.0f), dot));
+            rig.proc.undo(); // the whole drag at once
+            expectWithinAbsoluteError (amount(), 0.25f, 0.001f);
+            pumpMessages (100);
+            rings->mouseDoubleClick (event (*rings, dot, dot, 2));
+            expectEquals (amount(), 0.0f);
+
+            // Let go beside every knob: nothing
+            strip.mouseDown (event (strip, start, start));
+            strip.mouseDrag (event (strip, start.translated (0.0f, 40.0f), start));
+            strip.mouseUp (event (strip, start.translated (0.0f, 40.0f), start));
+            expect (! rig.proc.getModulation (0).any());
+        }
+
+        beginTest ("Looking around changes nothing: Files, the Mod tab, its pads and sources, the other pages");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            expectEquals (rig.proc.loadPadSound (6, a), juce::String());
+            rig.proc.changeModulation (6, false, [] (PadModulation& m) { m.of (ModSource::random, StepLock::pan) = 0.4f; m.knob[(size_t) ModKnob::lfo1Rate] = 3.0f; });
+            pumpMessages (700);
+            const auto before = stateOf (rig);
+            {
+                std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+                auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+                editor.setSize (theme::width, theme::height);
+                auto& sequencer = editor.getSequencer();
+                for (int pad : { 6, 0, 6, 15 })
+                {
+                    editor.selectPad (pad);
+                    editor.getPadPanel().showFiles (true);
+                    pumpMessages (100);
+                    editor.getPadPanel().showFiles (false);
+                    sequencer.setEditMode (SequencerGridComponent::EditMode::mod);
+                    for (int source = 0; source < numModSources; ++source)
+                        sequencer.getModStrip().setSource (source);
+                    sequencer.getModStrip().setWholeKit (true);
+                    pumpMessages (60);
+                    sequencer.getModStrip().setWholeKit (false);
+                    editor.showPage (GranularDrumsEditor::Page::mixer);
+                    pumpMessages (60);
+                    editor.showPage (GranularDrumsEditor::Page::pads);
+                    sequencer.setEditMode (SequencerGridComponent::EditMode::locks);
+                    pumpMessages (60);
+                    sequencer.setAllPads (true);
+                    pumpMessages (60);
+                    sequencer.setEditMode (SequencerGridComponent::EditMode::mod);
+                    expect (! sequencer.isShowingAllPads());
+                    pumpMessages (60);
+                    sequencer.setEditMode (SequencerGridComponent::EditMode::steps);
+                }
+            }
+            expect (stateOf (rig) == before);
+        }
+
+        beginTest ("Everything keeps up while the pad's file comes, goes and is undone");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            juce::Random random (3);
+            for (int i = 0; i < 60; ++i)
+            {
+                const int pad = random.nextInt (numPads);
+                editor.selectPad (pad);
+                if (random.nextInt (4) == 0)
+                    editor.getPadPanel().showFiles (! editor.getPadPanel().isShowingFiles());
+                switch (random.nextInt (5))
+                {
+                    case 0: case 1: rig.proc.loadPadSound (pad, random.nextBool() ? a : b); break;
+                    case 2: rig.proc.removePadSound (pad); break;
+                    case 3: rig.proc.undo(); break;
+                    default: rig.proc.randomizePad (pad); break;
+                }
+                editor.tickForBench();
+                editor.createComponentSnapshot (editor.getLocalBounds());
+            }
+        }
+    }
+};
+
+static OneShotEditorTests oneShotEditorTests;

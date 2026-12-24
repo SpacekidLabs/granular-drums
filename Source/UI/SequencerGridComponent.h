@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
 #include "FileDragButton.h"
+#include "ModStrip.h"
 #include "WavePeaks.h"
 
 class SequencerGridComponent : public juce::Component, public juce::TooltipClient
@@ -33,10 +34,11 @@ public:
     std::function<void (int pad)> onStepPressed;     // any of its steps
 
     // What the mouse changes in the grid
-    enum class EditMode { steps, velocity, chance, ratchet, locks };
+    enum class EditMode { steps, velocity, chance, ratchet, locks, mod }; // mod: the modulation in place of the grid
     void setEditMode (EditMode);
 
     EditMode getEditMode() const { return editMode; }
+    ModStrip& getModStrip() { return modStrip; }
 
     juce::Rectangle<int> getCellBounds (int row, int step) const;
     juce::String getTooltip() override;
@@ -62,6 +64,7 @@ private:
 
     GranularDrumsProcessor& processor;
 
+    ModStrip modStrip;
     juce::OwnedArray<juce::TextButton> modeButtons;
     juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear" };
     juce::Label densityLabel, dragLabel;

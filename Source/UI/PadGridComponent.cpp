@@ -14,19 +14,28 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().toFloat();
-        const bool lit = playing || isMouseButtonDown();
+        const bool lit = playing || isMouseButtonDown(), own = ownName.isNotEmpty();
         theme::drawBox (g, area, lit ? theme::ink : roleColour (index), 10.0f);
+        if (own)
+            drawFileCorner (g, area);
         const auto colour = lit ? theme::panel : theme::ink;
         if (selected)
         {
             g.setColour (colour);
-            g.drawRoundedRectangle (area.reduced (3.5f), 7.0f, 3.0f);
+            const auto ring = area.reduced (3.5f);
+            if (own)
+                g.strokePath (ringAroundCorner (ring), juce::PathStrokeType (3.0f));
+            else
+                g.drawRoundedRectangle (ring, 7.0f, 3.0f);
         }
 
         auto inside = getLocalBounds().reduced (10, 6).withTrimmedBottom (3); // clear of the chosen pad's ring
+        auto title = inside.removeFromTop (18);
+        if (own)
+            title.removeFromRight (12);
         g.setColour (colour);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
-        g.drawText (juce::String (index + 1) + " " + roleName (index), inside.removeFromTop (18), juce::Justification::centredLeft, false);
+        g.drawText (juce::String (index + 1) + " " + (own ? ownName : roleName (index)), title, juce::Justification::centredLeft, own);
 
         auto steps = inside.removeFromBottom (12).toFloat();
         const float w = (steps.getWidth() - 15.0f * 2.0f) / 16.0f;
@@ -74,6 +83,12 @@ public:
         repaint();
     }
 
+    void setOwnName (const juce::String& name)
+    {
+        if (std::exchange (ownName, name) != name)
+            repaint();
+    }
+
     void setSelected (bool s)
     {
         if (std::exchange (selected, s) != s)
@@ -96,10 +111,48 @@ public:
     }
 
 private:
+    static constexpr float fold = 19.0f;
+
+    // A pad with a file of its own has the folded corner of a sheet
+    void drawFileCorner (juce::Graphics& g, juce::Rectangle<float> area) const
+    {
+        const float x = area.getRight(), y = area.getY();
+        juce::Path away, flap;
+        away.addTriangle (x - fold - 1.0f, y - 1.0f, x + 1.0f, y - 1.0f, x + 1.0f, y + fold + 1.0f);
+        g.setColour (theme::ground);
+        g.fillPath (away);
+        flap.startNewSubPath (x - fold, y + 1.0f);
+        flap.lineTo (x - fold, y + fold - 4.0f);
+        flap.quadraticTo (x - fold, y + fold, x - fold + 4.0f, y + fold);
+        flap.lineTo (x - 1.0f, y + fold);
+        flap.closeSubPath();
+        g.setColour (roleColour (index).withMultipliedSaturation (1.15f).withMultipliedBrightness (0.78f));
+        g.fillPath (flap);
+        g.setColour (theme::ink);
+        g.strokePath (flap, juce::PathStrokeType (theme::outline, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    static juce::Path ringAroundCorner (juce::Rectangle<float> ring)
+    {
+        constexpr float r = 7.0f, open = fold - 3.5f;
+        const float x = ring.getX(), y = ring.getY(), right = ring.getRight(), bottom = ring.getBottom();
+        juce::Path p;
+        p.startNewSubPath (right - open, y);
+        p.lineTo (x + r, y);
+        p.quadraticTo (x, y, x, y + r);
+        p.lineTo (x, bottom - r);
+        p.quadraticTo (x, bottom, x + r, bottom);
+        p.lineTo (right - r, bottom);
+        p.quadraticTo (right, bottom, right, bottom - r);
+        p.lineTo (right, y + open);
+        return p;
+    }
+
     PadGridComponent& grid;
     GranularDrumsProcessor& processor;
     const int index;
     WavePeaks peaks;
+    juce::String ownName;
     std::array<Step, numSteps> row;
     bool selected = false, playing = false, dragging = false;
 };
@@ -114,6 +167,16 @@ PadGridComponent::~PadGridComponent() = default;
 
 void PadGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample, int start, int length) { pads[pad]->setSound (sample, start, length); }
 void PadGridComponent::setPadPeaks (int pad, const WavePeaks& p) { pads[pad]->setPeaks (p); }
+void PadGridComponent::setOwnName (int pad, const juce::String& name) { pads[pad]->setOwnName (name); }
+juce::Rectangle<int> PadGridComponent::padBounds (int pad) const { return pads[pad]->getBounds(); }
+
+int PadGridComponent::padAt (juce::Point<int> p) const
+{
+    for (int i = 0; i < numPads; ++i)
+        if (pads[i]->getBounds().contains (p))
+            return i;
+    return -1;
+}
 
 void PadGridComponent::setSelectedPad (int pad)
 {

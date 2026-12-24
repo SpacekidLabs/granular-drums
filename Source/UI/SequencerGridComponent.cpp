@@ -2,18 +2,24 @@
 #include "Theme.h"
 
 SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
-    : processor (proc)
+    : processor (proc), modStrip (proc)
 {
-    const char* modes[] = { "Steps", "Velocity", "Chance", "Ratchet", "Locks" };
-    for (int i = 0; i < 5; ++i)
+    addChildComponent (modStrip); // under the buttons
+    const char* modes[] = { "Steps", "Velocity", "Chance", "Ratchet", "Locks", "Mod" };
+    for (int i = 0; i < 6; ++i)
     {
         auto* button = modeButtons.add (new juce::TextButton (modes[i]));
         button->onClick = [this, i] { setEditMode ((EditMode) i); };
         // One joined control (steps area round 1, 2026-12-11)
-        button->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 4 ? juce::Button::ConnectedOnRight : 0));
+        button->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 5 ? juce::Button::ConnectedOnRight : 0));
         addAndMakeVisible (button);
     }
-    allPadsButton.onClick = [this] { setAllPads (! allPads); };
+    allPadsButton.onClick = [this]
+    {
+        if (editMode == EditMode::mod) // there are no rows in it
+            setEditMode (EditMode::steps);
+        setAllPads (! allPads);
+    };
     addAndMakeVisible (allPadsButton);
 
     randomizeButton.onClick = [this] { processor.randomizePattern(); };
@@ -69,6 +75,12 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
 
 void SequencerGridComponent::update()
 {
+    if (editMode == EditMode::mod)
+    {
+        modStrip.update();
+        return;
+    }
+
     // A ratchet made shorter takes the chosen hit with it
     if (const auto s = processor.getSequencerStep (selectedPad, lockStep); lockHit >= (s.on ? s.ratchet : 1))
     {
@@ -123,6 +135,15 @@ void SequencerGridComponent::update()
 void SequencerGridComponent::setEditMode (EditMode mode)
 {
     editMode = mode;
+    const bool mod = mode == EditMode::mod;
+    if (mod && allPads)
+    {
+        allPads = false;
+        allPadsButton.setToggleState (false, juce::dontSendNotification);
+    }
+    modStrip.setVisible (mod);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton, &dragLabel })
+        c->setVisible (! mod);
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
     repaint();
@@ -142,6 +163,7 @@ void SequencerGridComponent::setAllPads (bool all)
 void SequencerGridComponent::setSelectedPad (int pad)
 {
     selectedPad = pad;
+    modStrip.showPad (pad);
     repaint();
 }
 
@@ -177,6 +199,8 @@ juce::Rectangle<int> SequencerGridComponent::toggleBounds (int row, Toggle which
 juce::String SequencerGridComponent::getTooltip()
 {
     const auto mouse = getMouseXYRelative();
+    if (editMode == EditMode::mod)
+        return {};
     for (int row = 0; row < numRows(); ++row)
         if (toggleBounds (row, Toggle::random).expanded (1).contains (mouse))
             return "A random pattern for this pad only";
@@ -212,6 +236,8 @@ int SequencerGridComponent::rowAt (int y) const
 void SequencerGridComponent::paint (juce::Graphics& g)
 {
     theme::drawPanel (g, getLocalBounds());
+    if (editMode == EditMode::mod)
+        return;
     const int now = processor.isSequencerRunning() ? processor.getCurrentActiveStep() : -1;
 
     // Step numbers, the first of each beat in ink
@@ -316,14 +342,16 @@ void SequencerGridComponent::paint (juce::Graphics& g)
 void SequencerGridComponent::resized()
 {
     auto area = getLocalBounds().reduced (10, 8);
+    modStrip.setBounds (area);
     auto bar = area.removeFromTop (28);
     area.removeFromTop (4);
     numbersArea = area.removeFromTop (14);
     area.removeFromTop (2);
     gridArea = area;
 
-    for (auto* button : modeButtons)
-        button->setBounds (bar.removeFromLeft (66).withTrimmedRight (-2)); // the outlines overlap
+    const int modeWidths[] = { 58, 60, 56, 60, 50, 44 };
+    for (int i = 0; i < modeButtons.size(); ++i)
+        modeButtons[i]->setBounds (bar.removeFromLeft (modeWidths[i]).withTrimmedRight (-2)); // the outlines overlap
     bar.removeFromLeft (20);
     allPadsButton.setBounds (bar.removeFromLeft (72));
 
@@ -472,12 +500,16 @@ bool SequencerGridComponent::findCell (juce::Point<int> pos, int& pad, int& step
 // From mouse down to mouse up is one undo step (#48)
 void SequencerGridComponent::mouseUp (const juce::MouseEvent&)
 {
+    if (editMode == EditMode::mod)
+        return;
     if (std::exchange (editOpen, false))
         processor.endEdit();
 }
 
 void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
 {
+    if (editMode == EditMode::mod)
+        return;
     if (! std::exchange (editOpen, true))
         processor.beginEdit();
     pressedPad = -1;
@@ -601,6 +633,8 @@ void SequencerGridComponent::showRowMenu (int pad)
 
 void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
 {
+    if (editMode == EditMode::mod)
+        return;
     if (pressedPad < 0 || editMode == EditMode::locks || (selecting && editMode == EditMode::steps))
         return;
 

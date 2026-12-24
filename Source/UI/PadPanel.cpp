@@ -39,7 +39,273 @@ namespace
     const char* const drawnIds[] = { "attack", "hold", "decay", "cutoff", "resonance", "grainSize", "grainSpray", "grainDensity", "drive", "grainReverse", "pitch", "body" };
 }
 
-PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
+// The whole file, with what is played of it dark, between two handles; the slope is its fade
+class PadPanel::SamplePicture : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit SamplePicture (GranularDrumsProcessor& p) : processor (p)
+    {
+        setTitle ("Start and end of the file");
+        setTooltip ("Drag the two handles: where the file starts and ends");
+        setRepaintsOnMouseActivity (true);
+    }
+
+    void show (int newPad, const SampleData::Ptr& newSound)
+    {
+        pad = newPad;
+        if (std::exchange (sound, newSound) != newSound)
+        {
+            peaks.columns.clear();
+            if (sound != nullptr)
+                peaks.find (sound->buffer, 0, sound->buffer.getNumSamples(), 136);
+        }
+        repaint();
+    }
+
+    void update()
+    {
+        const std::array<float, 3> now { value ("sampleStart"), value ("sampleEnd"), value ("sampleFade") };
+        if (std::exchange (drawn, now) != now)
+            repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (sound == nullptr)
+            return;
+        juce::Path clip;
+        clip.addRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        const auto wave = area();
+        const float start = xOf (value ("sampleStart")), end = juce::jmax (start, xOf (value ("sampleEnd")));
+        {
+            juce::Graphics::ScopedSaveState saved (g);
+            g.reduceClipRegion (clip);
+            g.fillAll (theme::well);
+            g.setColour (theme::ink.withAlpha (0.28f));
+            peaks.draw (g, wave);
+            juce::Graphics::ScopedSaveState inside (g);
+            g.reduceClipRegion (juce::Rectangle<float>::leftTopRightBottom (start, 0.0f, end, (float) getHeight()).toNearestInt());
+            g.setColour (theme::ink);
+            peaks.draw (g, wave);
+
+            const double seconds = sound->buffer.getNumSamples() / sound->sampleRate;
+            const float fade = juce::jmin (end - start, wave.getWidth() * (float) (value ("sampleFade") * 0.001 / seconds));
+            if (fade > 2.0f)
+            {
+                juce::Path slope;
+                slope.startNewSubPath (end - fade, 2.0f);
+                slope.lineTo (end, (float) getHeight() - 2.0f);
+                g.setColour (roleColour (pad).darker (0.35f));
+                g.strokePath (slope, juce::PathStrokeType (2.0f));
+            }
+        }
+        for (const bool first : { true, false })
+        {
+            const float x = first ? start : end;
+            g.setColour (theme::ink);
+            g.fillRect (x - 1.25f, 0.0f, 2.5f, (float) getHeight());
+            theme::drawBox (g, juce::Rectangle<float> (10.0f, 20.0f).withCentre ({ x, wave.getCentreY() }), theme::panel, 3.5f);
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (nearest (e.position.x) != nullptr ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        dragged = nearest (e.position.x);
+        if (dragged != nullptr)
+            dragged->beginChangeGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragged == nullptr)
+            return;
+        const auto wave = area();
+        const float at = (e.position.x - wave.getX()) / wave.getWidth();
+        const bool first = dragged == parameter ("sampleStart");
+        dragged->setValueNotifyingHost (first ? juce::jlimit (0.0f, juce::jmax (0.0f, value ("sampleEnd") - 0.01f), at)
+                                              : juce::jlimit (juce::jmin (1.0f, value ("sampleStart") + 0.01f), 1.0f, at));
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (auto* p = std::exchange (dragged, nullptr))
+            p->endChangeGesture();
+    }
+
+private:
+    juce::RangedAudioParameter* parameter (const char* id) const { return processor.getAPVTS().getParameter (id + juce::String (pad)); }
+    float value (const char* id) const { return processor.getAPVTS().getRawParameterValue (id + juce::String (pad))->load(); }
+    juce::Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (8.0f, 6.0f); }
+    float xOf (float share) const { return area().getX() + area().getWidth() * share; }
+    juce::RangedAudioParameter* nearest (float x) const
+    {
+        const float a = std::abs (x - xOf (value ("sampleStart"))), b = std::abs (x - xOf (value ("sampleEnd")));
+        return juce::jmin (a, b) > 12.0f ? nullptr : parameter (a < b ? "sampleStart" : "sampleEnd");
+    }
+
+    GranularDrumsProcessor& processor;
+    int pad = 0;
+    SampleData::Ptr sound;
+    WavePeaks peaks;
+    std::array<float, 3> drawn {};
+    juce::RangedAudioParameter* dragged = nullptr;
+};
+
+// Over the knobs: how far each is moved, and in the Mod tab the chosen source's amount to drag
+class PadPanel::Rings : public juce::Component
+{
+public:
+    explicit Rings (PadPanel& p) : panel (p) { setTitle ("Modulation amounts"); }
+
+    bool hitTest (int x, int y) override { return held >= 0 || dotAt ({ (float) x, (float) y }) >= 0; }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (panel.files || panel.step >= 0)
+            return;
+        for (int t = 0; t < numModTargets; ++t)
+        {
+            const auto* s = panel.sliderOf ((StepLock) t);
+            if (s == nullptr)
+                continue;
+            const auto c = centreOf (*s);
+            const float r = s->getKnobRadius() + 3.5f, value = panel.norm (stepLockName ((StepLock) t).toRawUTF8());
+            const bool target = t == panel.dropTarget;
+            if (target)
+            {
+                g.setColour (theme::mod.withAlpha (0.2f));
+                g.fillEllipse (juce::Rectangle<float> (2.0f * r + 8.0f, 2.0f * r + 8.0f).withCentre (c));
+                g.setColour (theme::mod);
+                g.drawEllipse (juce::Rectangle<float> (2.0f * r + 8.0f, 2.0f * r + 8.0f).withCentre (c), 2.5f);
+            }
+
+            auto arc = [&] (float start, float end, float alpha)
+            {
+                juce::Path p;
+                p.addCentredArc (c.x, c.y, r, r, 0.0f, angle (start), angle (end), true);
+                g.setColour (theme::mod.withAlpha (alpha));
+                g.strokePath (p, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            float up = 0.0f, down = 0.0f;
+            for (int source = 0; source < numModSources; ++source)
+            {
+                const float a = panel.shownModulation.of ((ModSource) source, (StepLock) t);
+                if (modSourceIsBipolar ((ModSource) source)) { up += std::abs (a); down += std::abs (a); }
+                else (a > 0.0f ? up : down) += std::abs (a);
+            }
+            if (up > 0.0f || down > 0.0f)
+                arc (value - down, value + up, panel.modSource >= 0 ? 0.35f : 0.55f);
+
+            const float amount = panel.modSource >= 0 ? panel.shownModulation.of ((ModSource) panel.modSource, (StepLock) t) : 0.0f;
+            if (juce::exactlyEqual (amount, 0.0f) && held != t)
+                continue;
+            const bool both = modSourceIsBipolar ((ModSource) panel.modSource);
+            arc (both ? value - std::abs (amount) : juce::jmin (value, value + amount), both ? value + std::abs (amount) : juce::jmax (value, value + amount), 1.0f);
+            const auto dot = dotOf (t);
+            const bool lit = held == t || over == t;
+            g.setColour (lit ? theme::panel : theme::mod);
+            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (dot));
+            g.setColour (theme::mod);
+            g.drawEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (dot), 2.0f);
+
+            if (lit) // in place of the knob's own value
+            {
+                const auto box = s->getBounds().removeFromBottom (18).withSizeKeepingCentre (46, 18).toFloat();
+                theme::drawBox (g, box, theme::mod, 6.0f, 0.0f, juce::Colours::transparentBlack);
+                g.setColour (theme::panel);
+                g.setFont (theme::font (13.0f, theme::Weight::bold));
+                g.drawText (amountText (amount, both), box, juce::Justification::centred, false);
+            }
+        }
+    }
+
+    static juce::String amountText (float amount, bool both)
+    {
+        const int percent = juce::roundToInt (std::abs (amount) * 100.0f);
+        return (amount < 0.0f ? juce::String::fromUTF8 ("\xe2\x88\x92") : both ? juce::String::fromUTF8 ("\xc2\xb1") : juce::String ("+")) + juce::String (percent) + "%";
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override { setOver (dotAt (e.position)); }
+    void mouseExit (const juce::MouseEvent&) override { setOver (-1); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        held = dotAt (e.position);
+        if (held < 0)
+            return;
+        if (e.mods.isPopupMenu())
+        {
+            panel.showModMenu (std::exchange (held, -1));
+            return;
+        }
+        from = panel.shownModulation.of ((ModSource) panel.modSource, (StepLock) held);
+        panel.processor.beginEdit();
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (held < 0)
+            return;
+        const float moved = ((float) e.getDistanceFromDragStartX() - (float) e.getDistanceFromDragStartY()) / (e.mods.isShiftDown() ? 800.0f : 160.0f);
+        float amount = juce::jlimit (-1.0f, 1.0f, from + moved);
+        if (std::abs (amount) < 0.012f)
+            amount = 0.0f;
+        panel.changeAmount (panel.modSource, held, std::round (amount * 200.0f) / 200.0f);
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (std::exchange (held, -1) >= 0)
+            panel.processor.endEdit();
+        repaint();
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (const int t = dotAt (e.position); t >= 0)
+        {
+            panel.processor.beginEdit();
+            panel.changeAmount (panel.modSource, t, 0.0f);
+            panel.processor.endEdit();
+        }
+    }
+
+private:
+    static float angle (float position)
+    {
+        constexpr float pi = juce::MathConstants<float>::pi;
+        return pi * 1.25f + juce::jlimit (0.0f, 1.0f, position) * pi * 1.5f;
+    }
+    static juce::Point<float> centreOf (const ValueSlider& s) { return s.getPosition().toFloat() + s.getKnobCentre(); }
+    juce::Point<float> dotOf (int t) const
+    {
+        const auto* s = panel.sliderOf ((StepLock) t);
+        const float a = angle (panel.norm (stepLockName ((StepLock) t).toRawUTF8()) + panel.shownModulation.of ((ModSource) panel.modSource, (StepLock) t));
+        return centreOf (*s) + juce::Point<float> (std::sin (a), -std::cos (a)) * (s->getKnobRadius() + 3.5f);
+    }
+    int dotAt (juce::Point<float> p) const
+    {
+        if (panel.modSource < 0 || panel.files || panel.step >= 0)
+            return -1;
+        for (int t = 0; t < numModTargets; ++t)
+            if (panel.sliderOf ((StepLock) t) != nullptr && ! juce::exactlyEqual (panel.shownModulation.of ((ModSource) panel.modSource, (StepLock) t), 0.0f)
+                && dotOf (t).getDistanceFrom (p) < 7.0f)
+                return t;
+        return -1;
+    }
+    void setOver (int t)
+    {
+        if (std::exchange (over, t) != t)
+            repaint();
+    }
+
+    PadPanel& panel;
+    int held = -1, over = -1;
+    float from = 0.0f;
+};
+
+PadPanel::~PadPanel() = default;
+
+PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p), browser (p)
 {
     struct Setting { const char* id; const char* name; const char* unit; };
     auto add = [this] (juce::OwnedArray<ValueSlider>& list, const Setting& s)
@@ -57,6 +323,47 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
     addGroup (Graph::grains, { { "grainSize", "Size", " ms" }, { "grainSpray", "Spray", " ms" }, { "grainDensity", "Density", " /s" }, { "grainReverse", "Reverse", "%" } });
     for (const auto& s : { Setting { "pitch", "Pitch", " st" }, Setting { "level", "Level", " dB" }, Setting { "body", "Body", "%" }, Setting { "pan", "Pan", "" } })
         add (outputs, s);
+    for (const auto& s : { Setting { "sampleStart", "Start", "" }, Setting { "sampleEnd", "End", "" }, Setting { "sampleFade", "Fade", " ms" } })
+        add (sound.sliders, s);
+    grainsAmount = std::make_unique<ValueSlider> (processor, "sampleGrains", "Grains", "%", ValueSlider::Style::knob);
+    grainsAmount->setSpokenName ("Direct to grains");
+    grainsAmount->setTooltip ("0%: the file as it is. Higher: more and more made of grains");
+    addAndMakeVisible (*grainsAmount);
+    samplePicture = std::make_unique<SamplePicture> (processor);
+    addAndMakeVisible (*samplePicture);
+
+    shapeButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    filesButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    filesButton.setTooltip ("Your sample folders: a click puts a sound on this pad");
+    shapeButton.onClick = [this] { showFiles (false); };
+    filesButton.onClick = [this] { showFiles (true); };
+    previousButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    fileButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    nextButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    previousButton.getProperties().set ("icon", "previous");
+    nextButton.getProperties().set ("icon", "next");
+    fileButton.getProperties().set ("icon", "menu");
+    previousButton.setTooltip ("Previous file in the folder");
+    nextButton.setTooltip ("Next file in the folder");
+    auto stepFile = [this] (int by)
+    {
+        if (const auto error = processor.stepPadSound (pad, by); error.isNotEmpty())
+            processor.showError (error);
+        else
+            processor.triggerPad (pad);
+    };
+    previousButton.onClick = [stepFile] { stepFile (-1); };
+    nextButton.onClick = [stepFile] { stepFile (1); };
+    fileButton.onClick = [this] { showFileMenu(); };
+    backButton.onClick = [this] { processor.removePadSound (pad); };
+    backButton.setTooltip ("Take the file off this pad");
+    for (auto* b : { &shapeButton, &filesButton, &previousButton, &fileButton, &nextButton, &backButton })
+        addAndMakeVisible (b);
+    addChildComponent (browser);
+
+    for (int t = 0; t < numModTargets; ++t)
+        if (auto* s = sliderOf ((StepLock) t))
+            s->setRightClick ([this, t] { showModMenu (t); });
 
     monoButton.setClickingTogglesState (true);
     addAndMakeVisible (monoButton);
@@ -82,6 +389,8 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p)
         b->onClick = [this, i] { if (chokeAttachment != nullptr) chokeAttachment->setValueAsCompleteGesture ((float) i); };
         addAndMakeVisible (b);
     }
+    rings = std::make_unique<Rings> (*this);
+    addAndMakeVisible (*rings); // over everything
     showPad (0);
 }
 
@@ -91,6 +400,12 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     step = lockStep;
     hit = lockHit;
     const bool locking = step >= 0;
+    if (locking)
+        files = false;
+    own = processor.getOwnSound (pad);
+    const double ownSeconds = isOwn() ? own->buffer.getNumSamples() / own->sampleRate : 0.0;
+    samplePicture->show (pad, own);
+    shownModulation = processor.getModulation (pad);
 
     auto show = [&] (ValueSlider& s)
     {
@@ -101,7 +416,11 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
         else
             s.showParameter (pad);
         s.setUsable (! locking || lock >= 0);
+        s.setOwnSeconds (ownSeconds);
     };
+    for (auto* s : sound.sliders)
+        show (*s);
+    show (*grainsAmount);
     for (auto* group : groups)
         for (auto* s : group->sliders)
             show (*s);
@@ -119,15 +438,231 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     });
     chokeAttachment->sendInitialUpdate();
 
-    monoButton.setVisible (! locking);
-    randomButton.setVisible (! locking);
-    clearRowButton.setVisible (! locking);
+    monoButton.setVisible (! locking && ! files);
+    randomButton.setVisible (! locking && ! files);
+    randomButton.setTooltip (isOwn() ? "Another file from the same folder" : juce::String());
+    clearRowButton.setVisible (! locking && ! files);
     clearLocksButton.setVisible (locking);
+    shapeButton.setVisible (! locking);
+    filesButton.setVisible (! locking);
+    shapeButton.setToggleState (! files, juce::dontSendNotification);
+    filesButton.setToggleState (files, juce::dontSendNotification);
+    for (auto* b : { &previousButton, &fileButton, &nextButton })
+        b->setVisible (isOwn() && ! locking && ! files);
+    fileButton.setButtonText (processor.getOwnSoundName (pad));
+    fileButton.setTooltip (isOwn() ? own->name : juce::String());
+    const bool inFolder = isOwn() && juce::File::isAbsolutePath (own->path);
+    previousButton.setEnabled (inFolder);
+    nextButton.setEnabled (inFolder);
+    randomButton.setEnabled (! isOwn() || inFolder);
+    const auto recording = processor.getSample();
+    backButton.setButtonText (recording != nullptr ? "Back to " + recording->name : juce::String ("Remove the file"));
+    backButton.setVisible (isOwn() && files);
+
+    for (auto* group : groups)
+        for (auto* s : group->sliders)
+            s->setVisible (! files);
+    for (auto* s : outputs)
+        s->setVisible (! files);
+    for (auto* s : sound.sliders)
+        s->setVisible (! files && isOwn());
+    grainsAmount->setVisible (! files && isOwn());
+    samplePicture->setVisible (! files && isOwn());
+    for (auto* b : chokeButtons)
+        b->setVisible (! files);
+    chokeLabel.setVisible (! files);
+    browser.showPad (pad);
+    browser.setVisible (files);
     for (auto* b : chokeButtons)
         b->setEnabled (! locking);
     chokeLabel.setAlpha (locking ? 0.4f : 1.0f);
     refreshSound();
+    fadeUnheard();
+    resized();
     repaint();
+}
+
+// A file played to its end has no use for Decay, and without grains the grains' knobs do nothing.
+// They still turn
+void PadPanel::fadeUnheard()
+{
+    if (step >= 0)
+        return;
+    auto& state = processor.getAPVTS();
+    const bool toTheEnd = isOwn() && state.getRawParameterValue ("hold" + juce::String (pad))->load() >= longestHoldMs;
+    const bool noGrains = isOwn() && state.getRawParameterValue ("sampleGrains" + juce::String (pad))->load() <= 0.0f;
+    groups[0]->sliders[2]->setAlpha (toTheEnd ? 0.4f : 1.0f);
+    if (! juce::exactlyEqual (groups[2]->sliders[0]->getAlpha(), noGrains ? 0.4f : 1.0f))
+        repaint();
+    for (auto* s : groups[2]->sliders)
+        s->setAlpha (noGrains ? 0.4f : 1.0f);
+}
+
+void PadPanel::showFiles (bool show)
+{
+    if (step >= 0 || files == show)
+        return;
+    files = show;
+    showPad (pad);
+}
+
+void PadPanel::chooseFile()
+{
+    const auto now = processor.getOwnSound (pad);
+    const auto folder = now != nullptr && juce::File::isAbsolutePath (now->path) ? juce::File (now->path) : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+    chooser = std::make_unique<juce::FileChooser> ("Choose a sound for pad " + juce::String (pad + 1), folder, "*.wav;*.aif;*.aiff;*.mp3;*.flac");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer<PadPanel> (this), forPad = pad] (const juce::FileChooser& c)
+    {
+        const auto file = c.getResult();
+        if (safe == nullptr || file == juce::File())
+            return;
+        if (const auto error = safe->processor.loadPadSound (forPad, file); error.isNotEmpty())
+            safe->processor.showError (error);
+    });
+}
+
+void PadPanel::showFileMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Choose a file...");
+    if (own != nullptr && juce::File::isAbsolutePath (own->path))
+    {
+        menu.addItem (2, "Its folder, in Files");
+        menu.addItem (3, "Show in the file browser");
+    }
+    menu.addSeparator();
+    menu.addItem (4, backButton.getButtonText());
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton), [safe = juce::Component::SafePointer<PadPanel> (this)] (int id)
+    {
+        if (safe == nullptr)
+            return;
+        if (id == 1)
+            safe->chooseFile();
+        else if (id == 2)
+            safe->showFiles (true);
+        else if (id == 3 && safe->own != nullptr)
+            juce::File (safe->own->path).revealToUser();
+        else if (id == 4)
+            safe->processor.removePadSound (safe->pad);
+    });
+}
+
+// ---- Modulation ----
+
+ValueSlider* PadPanel::sliderOf (StepLock lock) const
+{
+    const auto id = stepLockName (lock);
+    for (auto* group : groups)
+        for (auto* s : group->sliders)
+            if (s->getParameter() == id)
+                return s;
+    for (auto* s : outputs)
+        if (s->getParameter() == id)
+            return s;
+    return nullptr;
+}
+
+void PadPanel::showModulation (int source, bool forWholeKit)
+{
+    if (source >= 0 && modSource < 0)
+        showFiles (false); // the knobs, to connect to
+    modSource = source;
+    wholeKit = forWholeKit;
+    rings->repaint();
+}
+
+int PadPanel::targetAt (juce::Point<int> p) const
+{
+    if (files || step >= 0 || ! getLocalBounds().contains (p))
+        return -1;
+    int best = -1;
+    float nearest = 40.0f;
+    for (int t = 0; t < numModTargets; ++t)
+        if (const auto* s = sliderOf ((StepLock) t))
+        {
+            // Its name and value count as the knob
+            const float d = s->getBounds().expanded (4).contains (p) ? 0.0f : (s->getPosition().toFloat() + s->getKnobCentre()).getDistanceFrom (p.toFloat());
+            if (d < nearest)
+            {
+                nearest = d;
+                best = t;
+            }
+        }
+    return best;
+}
+
+void PadPanel::setDropTarget (int target)
+{
+    if (std::exchange (dropTarget, target) != target)
+        rings->repaint();
+}
+
+void PadPanel::changeAmount (int source, int target, float amount)
+{
+    processor.changeModulation (pad, wholeKit, [&] (PadModulation& m) { m.of ((ModSource) source, (StepLock) target) = amount; });
+    shownModulation = processor.getModulation (pad);
+    rings->repaint();
+}
+
+void PadPanel::connect (int source, int target)
+{
+    if (source < 0 || target < 0)
+        return;
+    if (juce::exactlyEqual (processor.getModulation (pad).of ((ModSource) source, (StepLock) target), 0.0f))
+    {
+        // A knob that is all the way up can only go down
+        const float value = norm (stepLockName ((StepLock) target).toRawUTF8());
+        processor.beginEdit();
+        changeAmount (source, target, ! modSourceIsBipolar ((ModSource) source) && value > 0.9f ? -0.25f : 0.25f);
+        processor.endEdit();
+    }
+    if (onSourceUsed)
+        onSourceUsed (source);
+}
+
+void PadPanel::showModMenu (int target)
+{
+    if (step >= 0)
+        return;
+    juce::PopupMenu menu;
+    menu.addSectionHeader (stepLockName ((StepLock) target) + " is moved by");
+    const auto m = processor.getModulation (pad);
+    bool any = false;
+    for (int s = 0; s < numModSources; ++s)
+    {
+        const float a = m.of ((ModSource) s, (StepLock) target);
+        const bool on = ! juce::exactlyEqual (a, 0.0f);
+        any = any || on;
+        menu.addItem (s + 1, modSourceName ((ModSource) s) + (on ? "  " + Rings::amountText (a, modSourceIsBipolar ((ModSource) s)) : juce::String()), true, on);
+    }
+    menu.addSeparator();
+    menu.addItem (100, "Nothing", any);
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<PadPanel> (this), target] (int id)
+    {
+        if (safe == nullptr || id == 0)
+            return;
+        auto& p = safe->processor;
+        if (id == 100)
+        {
+            p.beginEdit();
+            for (int s = 0; s < numModSources; ++s)
+                safe->changeAmount (s, target, 0.0f);
+            p.endEdit();
+        }
+        else if (juce::exactlyEqual (p.getModulation (safe->pad).of ((ModSource) (id - 1), (StepLock) target), 0.0f))
+        {
+            safe->connect (id - 1, target);
+        }
+        else
+        {
+            p.beginEdit();
+            safe->changeAmount (id - 1, target, 0.0f);
+            p.endEdit();
+        }
+    });
 }
 
 void PadPanel::refreshSound()
@@ -243,6 +778,21 @@ void PadPanel::update()
         clearLocksButton.setEnabled (processor.getSequencerStep (pad, step).ownLocks (hit).any());
     }
 
+    if (const auto m = processor.getModulation (pad); ! (m == shownModulation))
+    {
+        shownModulation = m;
+        rings->repaint();
+    }
+    if (isOwn())
+    {
+        samplePicture->update();
+        fadeUnheard();
+    }
+
+    // A file of the pad's own came, went or changed
+    if (processor.getOwnSound (pad) != own)
+        showPad (pad, step, hit);
+
     // Another sound, or the kit's character switched
     if (processor.getPlayedSound (pad) != shownSound)
     {
@@ -265,6 +815,7 @@ void PadPanel::update()
         for (auto* group : groups)
             repaint (group->picture);
         repaint (notes);
+        rings->repaint();
     }
 }
 
@@ -279,6 +830,13 @@ juce::Path PadPanel::makeGraph (Graph graph, juce::Rectangle<float> a) const
         const float attack = 0.01f + 0.22f * norm ("attack"), hold = attack + 0.25f * norm ("hold"), end = hold + 0.03f + 0.5f * norm ("decay");
         p.startNewSubPath (at (0.0f, 1.1f));
         p.lineTo (at (attack, 0.12f));
+        if (isOwn() && norm ("hold") >= 1.0f) // to the end of the file
+        {
+            p.lineTo (at (1.1f, 0.12f));
+            p.lineTo (at (1.1f, 1.1f));
+            p.closeSubPath();
+            return p;
+        }
         p.lineTo (at (hold, 0.12f));
         p.quadraticTo (at (hold + (end - hold) * 0.25f, 0.85f), at (end, 1.1f));
         p.closeSubPath();
@@ -342,6 +900,15 @@ void PadPanel::paint (juce::Graphics& g)
         g.drawText (stepName (processor, pad, step, hit) + ": a value you move is locked for it", note, juce::Justification::centredLeft, true);
     }
 
+    if (files)
+        return;
+    if (isOwn())
+    {
+        g.setColour (theme::ink);
+        g.setFont (theme::font (13.0f, theme::Weight::bold));
+        g.drawText ("Sound", sound.title, juce::Justification::centredLeft, false);
+    }
+
     for (auto* group : groups)
     {
         const bool high = roleShape (pad).filter == PadFilter::highPass;
@@ -357,7 +924,12 @@ void PadPanel::paint (juce::Graphics& g)
         g.fillAll (theme::well);
         if (group->graph == Graph::grains)
         {
+            const bool faded = group->sliders[0]->getAlpha() < 0.9f && step < 0;
+            if (faded)
+                g.beginTransparencyLayer (0.4f);
             drawGrainDots (g, group->picture.toFloat());
+            if (faded)
+                g.endTransparencyLayer();
             continue;
         }
         juce::Path behind;
@@ -391,18 +963,30 @@ void PadPanel::paint (juce::Graphics& g)
 
 void PadPanel::resized()
 {
+    rings->setBounds (getLocalBounds());
     auto area = getLocalBounds().reduced (12, 10);
     auto head = area.removeFromTop (28);
     nameBox = head.removeFromLeft (110);
+    browser.setBounds (area.withTrimmedTop (10));
+    backButton.setBounds (head.withLeft (head.getRight() - 172));
+    auto beside = head.withTrimmedLeft (10);
+    shapeButton.setBounds (beside.removeFromLeft (52));
+    beside.removeFromLeft (-2);
+    filesButton.setBounds (beside.removeFromLeft (48));
 
     // Tidy (2026-12-11): Clear steps, Mono, Random sound, the same gap between each
-    constexpr int headGap = 10;
+    constexpr int headGap = 8;
     randomButton.setBounds (head.removeFromRight (104));
     clearLocksButton.setBounds (randomButton.getBounds());
     head.removeFromRight (headGap);
-    monoButton.setBounds (head.removeFromRight (58));
+    monoButton.setBounds (head.removeFromRight (50));
     head.removeFromRight (headGap);
-    clearRowButton.setBounds (head.removeFromRight (96));
+    clearRowButton.setBounds (head.removeFromRight (82));
+    // The file's name between ‹ and ›, in what is left
+    auto file = beside.withTrimmedLeft (headGap).withRight (clearRowButton.getX() - headGap);
+    previousButton.setBounds (file.removeFromLeft (24));
+    nextButton.setBounds (file.removeFromRight (24));
+    fileButton.setBounds (file.expanded (2, 0));
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
     // Mockup 2 "Knobs" (2026-12-11): a row of knobs under each graph, the pad's
@@ -413,10 +997,16 @@ void PadPanel::resized()
     area.removeFromBottom (12);
 
     area.removeFromTop (6);
-    const int columnW = (area.getWidth() - 36) / 3;
+    // A file of the pad's own has a fourth column, and four knobs need more room than three
+    std::vector<Group*> columns;
+    if (isOwn())
+        columns.push_back (&sound);
     for (auto* group : groups)
+        columns.push_back (group);
+    for (auto* group : columns)
     {
-        auto column = group == groups.getLast() ? area : area.removeFromLeft (columnW); // the last ends where the line does
+        const int columnW = ! isOwn() ? (getLocalBounds().reduced (12, 10).getWidth() - 36) / 3 : group == &sound ? 152 : 126;
+        auto column = group == columns.back() ? area : area.removeFromLeft (columnW); // the last ends where the line does
         area.removeFromLeft (18);
         group->title = column.removeFromTop (20);
         auto knobs = column.removeFromBottom (knobRow);
@@ -427,12 +1017,24 @@ void PadPanel::resized()
             s->setBounds (knobs.removeFromLeft (knobW));
     }
 
-    // Each output knob stands under a knob above it: Pitch, Level, Body under the
-    // envelope's, Pan under Cutoff
-    const auto& envelope = groups[0]->sliders;
-    for (int i = 0; i < 3; ++i)
-        outputs[i]->setBounds (foot.withX (envelope[i]->getX()).withWidth (envelope[i]->getWidth()));
-    outputs[3]->setBounds (foot.withX (groups[1]->sliders[0]->getX()).withWidth (groups[1]->sliders[0]->getWidth()));
+    if (isOwn())
+    {
+        // Pitch, Level, Body under the file's knobs; Pan and Grains under the envelope's
+        samplePicture->setBounds (sound.picture);
+        for (int i = 0; i < 3; ++i)
+            outputs[i]->setBounds (foot.withX (sound.sliders[i]->getX()).withWidth (sound.sliders[i]->getWidth()));
+        outputs[3]->setBounds (foot.withX (groups[0]->sliders[0]->getX()).withWidth (groups[0]->sliders[0]->getWidth()));
+        grainsAmount->setBounds (foot.withX (groups[0]->sliders[2]->getX()).withWidth (groups[0]->sliders[2]->getWidth()));
+    }
+    else
+    {
+        // Each output knob stands under a knob above it: Pitch, Level, Body under the
+        // envelope's, Pan under Cutoff
+        const auto& envelope = groups[0]->sliders;
+        for (int i = 0; i < 3; ++i)
+            outputs[i]->setBounds (foot.withX (envelope[i]->getX()).withWidth (envelope[i]->getWidth()));
+        outputs[3]->setBounds (foot.withX (groups[1]->sliders[0]->getX()).withWidth (groups[1]->sliders[0]->getWidth()));
+    }
 
     // The body's notes under Resonance and Drive
     notes = foot.withX (groups[1]->sliders[1]->getX()).withRight (groups[1]->sliders[2]->getRight()).reduced (12, 0);

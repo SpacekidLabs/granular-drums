@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(GranularDrums VERSION 0.8.0)
+project(GranularDrums VERSION 0.9.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,12 +30,22 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(juce clap-juce-extensions)
 
 # Add our plugin
+# A build to try beside the released one, as a plugin of its own: -DGRANULARDRUMS_TEST_NAME=" 0.9 Test"
+set(GRANULARDRUMS_TEST_NAME "" CACHE STRING "Added to the plugin's name, with its own IDs")
+if(GRANULARDRUMS_TEST_NAME)
+    set(GRANULARDRUMS_CODE GrDt)
+    set(GRANULARDRUMS_ID "com.spacekidlabs.granulardrumstest")
+else()
+    set(GRANULARDRUMS_CODE GrDr)
+    set(GRANULARDRUMS_ID "com.spacekidlabs.granulardrums")
+endif()
+
 juce_add_plugin(GranularDrums
     COMPANY_NAME "SpaceKidLabs"
-    PRODUCT_NAME "Granular Drums"
-    BUNDLE_ID "com.spacekidlabs.granulardrums"
+    PRODUCT_NAME "Granular Drums${GRANULARDRUMS_TEST_NAME}"
+    BUNDLE_ID "${GRANULARDRUMS_ID}"
     PLUGIN_MANUFACTURER_CODE SpKL
-    PLUGIN_CODE GrDr
+    PLUGIN_CODE ${GRANULARDRUMS_CODE}
     FORMATS VST3 AU
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
@@ -62,6 +72,8 @@ target_sources(GranularDrums
         Source/DSP/SampleCodec.h
         Source/DSP/SampleData.h
         Source/DSP/PadDrive.h
+        Source/DSP/Modulation.cpp
+        Source/DSP/Modulation.h
         Source/DSP/FxRack.cpp
         Source/DSP/FxRack.h
         Source/DSP/Sends.cpp
@@ -99,6 +111,10 @@ target_sources(GranularDrums
         Source/UI/MixerPage.cpp
         Source/UI/MixerPage.h
         Source/UI/PadPanel.h
+        Source/UI/ModStrip.cpp
+        Source/UI/ModStrip.h
+        Source/UI/SampleBrowser.cpp
+        Source/UI/SampleBrowser.h
         Source/UI/Theme.h
         Source/UI/ValueSlider.h
         Source/UI/WavePeaks.h
@@ -162,7 +178,7 @@ target_link_libraries(GranularDrums
 )
 
 clap_juce_extensions_plugin(TARGET GranularDrums
-    CLAP_ID "com.spacekidlabs.granulardrums"
+    CLAP_ID "${GRANULARDRUMS_ID}"
     CLAP_FEATURES instrument sampler drum-machine stereo
 )
 

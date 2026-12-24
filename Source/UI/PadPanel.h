@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ValueSlider.h"
+#include "SampleBrowser.h"
+#include "ModStrip.h"
 
 // Every setting of the selected pad. While a step is being locked, the settings a
 // step can lock edit that step, and the others wait.
@@ -8,6 +10,7 @@ class PadPanel : public juce::Component
 {
 public:
     explicit PadPanel (GranularDrumsProcessor&);
+    ~PadPanel() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -15,8 +18,28 @@ public:
     void showPad (int pad, int lockStep = -1, int lockHit = 0); // lockStep -1: the pad itself
     void update();
 
+    // Shape: the settings. Files: your sample folders
+    void showFiles (bool);
+    bool isShowingFiles() const { return files; }
+    void chooseFile(); // for this pad, with the system's file window
+
+    // Modulation around the knobs. source: the one whose amounts can be dragged, or -1 outside the Mod tab
+    void showModulation (int source, bool wholeKit);
+    int targetAt (juce::Point<int>) const; // the StepLock whose knob is there, or -1
+    void setDropTarget (int target);
+    void connect (int source, int target); // with an amount to start from, if it has none
+    std::function<void (int source)> onSourceUsed;
+
 private:
-    enum class Graph { envelope, filter, grains };
+    enum class Graph { envelope, filter, grains, sound };
+    class SamplePicture;
+    class Rings;
+    ValueSlider* sliderOf (StepLock) const;
+    void changeAmount (int source, int target, float amount);
+    void showModMenu (int target);
+    void showFileMenu();
+    bool isOwn() const { return own != nullptr; }
+    void fadeUnheard(); // the knobs that a one-shot of the pad's own doesn't use now
     struct Group
     {
         Graph graph;
@@ -42,6 +65,21 @@ private:
     int pad = 0, step = -1, hit = 0;
     juce::OwnedArray<Group> groups;
     juce::OwnedArray<ValueSlider> outputs;
+
+    // A one-shot of the pad's own has a column for its file, before the others
+    SampleData::Ptr own;
+    Group sound { Graph::sound, {}, {}, {} };
+    std::unique_ptr<SamplePicture> samplePicture;
+    std::unique_ptr<ValueSlider> grainsAmount;
+    juce::TextButton shapeButton { "Shape" }, filesButton { "Files" }, previousButton { "<" }, fileButton { "File" }, nextButton { ">" }, backButton { "Back" };
+    SampleBrowser browser;
+    bool files = false;
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    std::unique_ptr<Rings> rings;
+    int modSource = -1, dropTarget = -1;
+    bool wholeKit = false;
+    PadModulation shownModulation;
     juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" },
                      clearRowButton { "Clear steps" };
     juce::OwnedArray<juce::TextButton> chokeButtons;

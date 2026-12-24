@@ -25,6 +25,9 @@ constexpr double sparsest = 1.0 / 30.0;
 // Pitch and filter follow their sweeps in steps of this many samples
 constexpr int controlInterval = 8;
 
+// Modulated knobs move in steps of this many
+constexpr int modulationInterval = 16;
+
 struct HannTable
 {
     HannTable()
@@ -74,7 +77,8 @@ void panGains (const PadSettings& s, double* gains)
 }
 }
 
-void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings& padSettings, const StepLocks& stepLocks, double newSampleRate, juce::uint32 hitSeed)
+void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, const PadSettings& padSettings, const StepLocks& stepLocks, double newSampleRate, juce::uint32 hitSeed,
+                      float randomWalk, double beat)
 {
     locks = stepLocks;
     auto s = padSettings;
@@ -86,6 +90,19 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     if (! active)
         return;
 
+    hitVelocity = velocity;
+    walkRandom = randomWalk;
+    VoiceRandom chance; // its own, so that the hit's other variation stays as it was
+    chance.seed (hitSeed ^ 0x5bd1e995u);
+    chance.next();
+    hitRandom = chance.nextBipolar();
+    phase = 0;
+    sampleRate = newSampleRate;
+    if (s.modulation != nullptr)
+        s.modulation->apply (s, modulationNow (*s.modulation, 0, beat));
+
+    findRegion (s);
+    ownPlayhead = 0.0;
     applyCharacter (s);
     character.seed ((juce::uint32) sound->seed);
     random.seed (hitSeed);
@@ -128,9 +145,61 @@ void PadVoice::start (PadSound::Ptr soundToPlay, int padIndex, float velocity, c
     activeGrains = 0;
 }
 
+// The stretch of the file a hit plays: all of a slice, and Start to End of a one-shot of the pad's own
+void PadVoice::findRegion (const PadSettings& s)
+{
+    const int length = sound->audio().getNumSamples();
+    regionStart = 0;
+    regionLength = length;
+    if (! sound->isOwn)
+        return;
+    const int shortest = juce::jmin (length, juce::jmax (2, juce::roundToInt (sound->sampleRate * 0.003)));
+    regionStart = juce::jlimit (0, length - shortest, juce::roundToInt (s.sampleStart * (float) length));
+    regionLength = juce::jlimit (shortest, length - regionStart, juce::roundToInt (s.sampleEnd * (float) length) - regionStart);
+}
+
+PadModulation::Values PadVoice::modulationNow (const PadModulation& m, int at, double beat) const
+{
+    const double seconds = at / sampleRate;
+    const double fade = modFadeSeconds (m[ModKnob::lfo1Fade]);
+    PadModulation::Values v;
+    v[(size_t) ModSource::envelope] = modEnvelope (m[ModKnob::envShape] > 0.5f, seconds, m[ModKnob::envLength], m[ModKnob::envCurve]);
+    v[(size_t) ModSource::lfo1] = lfoValue ((LfoShape) juce::roundToInt (m[ModKnob::lfo1Shape]), beat / lfoBeats (juce::roundToInt (m[ModKnob::lfo1Rate])), 0.0f, 1)
+                                  * (fade > 0.0 ? (float) juce::jmin (1.0, seconds / fade) : 1.0f);
+    v[(size_t) ModSource::lfo2] = lfoValue ((LfoShape) juce::roundToInt (m[ModKnob::lfo2Shape]), beat / lfoBeats (juce::roundToInt (m[ModKnob::lfo2Rate])),
+                                            m[ModKnob::lfo2Smooth], 2);
+    // Lean pulls the throw to one side, all the way to always that side
+    const float lean = 2.0f * m[ModKnob::randomLean] - 1.0f, thrown = m[ModKnob::randomMode] > 0.5f ? walkRandom : hitRandom;
+    v[(size_t) ModSource::random] = m[ModKnob::randomRange] * (thrown * (1.0f - std::abs (lean)) + lean * std::abs (thrown));
+    v[(size_t) ModSource::velocity] = modVelocity (hitVelocity, m[ModKnob::velocityCurve], m[ModKnob::velocityFloor]);
+    return v;
+}
+
+double PadVoice::longestSeconds (const PadSettings& s, double ownSeconds)
+{
+    float attack = s.attackMs, hold = s.holdMs, decay = s.decay, pitch = s.pitch;
+    if (s.modulation != nullptr)
+    {
+        const float macro = juce::jmax (0.01f, s.decayMacro);
+        attack = s.modulation->highest (StepLock::attack, attack);
+        hold = s.modulation->highest (StepLock::hold, hold);
+        decay = s.modulation->highest (StepLock::decay, decay / macro) * macro;
+        pitch = s.modulation->lowest (StepLock::pitch, pitch);
+    }
+    const double enveloped = 0.001 * (attack + hold) + decay * 1.3; // the decay varies by up to 30%
+    if (ownSeconds <= 0.0)
+        return enveloped;
+    // To the end of the file at its slowest, the hit's own variation in pitch with it
+    const double share = juce::jlimit (0.0, 1.0, (double) (s.sampleEnd - s.sampleStart)) + 0.01;
+    const double whole = juce::jmin (60.0, ownSeconds * share * juce::jmax (1.0, std::pow (2.0, -(pitch + s.pitchMacro - 1.5) / 12.0)));
+    return hold >= longestHoldMs ? whole : juce::jmin (whole, enveloped);
+}
+
 // The knobs keep their meaning: the cutoff moves by as much as the source moved the role's own
 void PadVoice::applyCharacter (PadSettings& s) const
 {
+    if (sound->isOwn)
+        s.directToGrains = s.sampleGrains;
     if (! sound->isSource)
         return;
     s.cutoff = juce::jlimit (20.0f, 20000.0f, s.cutoff * sound->cutoffRatio);
@@ -172,7 +241,7 @@ void PadVoice::stop()
 
 void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
 {
-    const int sourceLength = sound->audio().getNumSamples();
+    const int sourceLength = regionLength;
 
     // The first free grain
     const auto freeGrains = ~activeGrains;
@@ -216,22 +285,56 @@ void PadVoice::spawnGrain (double startPos, double rate, const PadSettings& s)
     }
 }
 
-void PadVoice::render (float* left, float* right, int numSamples, const PadSettings& padSettings)
+void PadVoice::render (float* left, float* right, int numSamples, const PadSettings& padSettings, const ModClock& clock)
 {
     if (! active)
         return;
 
     auto s = padSettings;
     locks.apply (s);
+    if (s.modulation == nullptr)
+    {
+        renderPart (left, right, numSamples, s);
+        return;
+    }
+
+    // Counted from the hit's start, so that the host's block size changes nothing
+    for (int done = 0; done < numSamples && active;)
+    {
+        const int into = phase % modulationInterval; // of a step that the last block began
+        const int count = juce::jmin (numSamples - done, modulationInterval - into);
+        auto moved = s;
+        s.modulation->apply (moved, modulationNow (*s.modulation, phase - into, clock.beat + (done - into) * clock.beatsPerSample));
+        renderPart (left + done, right != nullptr ? right + done : nullptr, count, moved);
+        done += count;
+    }
+}
+
+void PadVoice::renderPart (float* left, float* right, int numSamples, PadSettings s)
+{
     applyCharacter (s);
 
     const auto& source = sound->audio();
-    const int sourceLength = source.getNumSamples();
-    const float* sourceL = source.getReadPointer (0);
-    const float* sourceR = source.getNumChannels() > 1 ? source.getReadPointer (1) : nullptr;
+    const int sourceLength = regionLength;
+    const float* sourceL = source.getReadPointer (0) + regionStart;
+    const float* sourceR = source.getNumChannels() > 1 ? source.getReadPointer (1) + regionStart : nullptr;
+
+    // A one-shot of the pad's own keeps its own shape: it holds until its end with Hold all the
+    // way up, without a slice's punch, and its grains don't thin out
+    const bool own = sound->isOwn;
+    const bool toTheEnd = own && s.holdMs >= longestHoldMs;
+    const double levelFloor = own ? 1.0 : punchFloor;
+    const double fadeSamples = juce::jmax (1.0, sound->sampleRate * s.sampleFadeMs * 0.001);
+    const double startFade = regionStart > 0 ? sound->sampleRate * 0.0005 : 0.0; // cut into, it would click
+    const auto edgeGain = [&] (double at) // of the direct sound, by where in the file it is
+    {
+        const double out = (sourceLength - 1 - at) / fadeSamples;
+        const double in = startFade > 0.0 ? at / startFade : 1.0;
+        return (float) juce::jlimit (0.0, 1.0, juce::jmin (out, in));
+    };
 
     const double attackStep = 1.0 / juce::jmax (1.0, sampleRate * s.attackMs * 0.001);
-    const double holdStep = 1.0 / juce::jmax (1.0, sampleRate * s.holdMs * 0.001);
+    const double holdStep = toTheEnd ? 0.0 : 1.0 / juce::jmax (1.0, sampleRate * s.holdMs * 0.001);
     const double decayStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * hitDecayJitter);
     const double smoothing = 1.0 - std::exp (-1.0 / (sampleRate * 0.005)); // of levels while they are moved
     const double controlSmoothing = 1.0 - std::exp (-controlInterval / (sampleRate * 0.005));
@@ -241,10 +344,10 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
     const double punchCoeff = std::exp (-1.0 / (sampleRate * punchSeconds));
     const double filterDarkening = sound->shape.filter == PadFilter::lowPass ? velocityFilterOctaves * velocityDarkening : 0.0;
     const double filterStep = 1.0 / juce::jmax (1.0, sampleRate * s.filterSweepTime * sound->shape.filterSweepScale * hitFilterSweepScale);
-    const double densityStep = 1.0 / juce::jmax (1.0, sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter);
+    const double densityStep = own ? 0.0 : 1.0 / juce::jmax (1.0, sampleRate * s.decay * sound->shape.densitySweepRatio * hitDensitySweepJitter);
     const int transientStartFade = (int) (sampleRate * 0.008);
     const int transientEndFade = (int) (sampleRate * 0.020);
-    const double maxPlayhead = juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
+    const double maxPlayhead = own ? (double) sourceLength : juce::jmax (0.0, sourceLength - sound->sampleRate * 0.060);
 
     // The same for the whole block: read once, not past every write to the output
     const auto& shape = sound->shape;
@@ -294,7 +397,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
 
         const auto levelNow = [&] (double attack, double decay, double punchNow)
         {
-            return attack < 1.0 ? attack : (punchFloor + (1.0 - punchFloor) * punchNow) * cube (1.0 - decay);
+            return attack < 1.0 ? attack : (levelFloor + (1.0 - levelFloor) * punchNow) * cube (1.0 - decay);
         };
         const auto isOver = [&] (double decay, double amp, float fade) { return decay >= 1.0 || (decay > 0.0 && amp <= 0.0005) || (fading && fade <= 0.0f); };
         if (isOver (decayPhase, levelNow (attackPhase, decayPhase, punch), fadeGain))
@@ -303,8 +406,21 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             return;
         }
 
+        // The end of a one-shot of the pad's own, for what can be heard of it: the sample, the grains
+        const bool grainsOff = own && s.directToGrains <= 0.0f && direct < 1.0e-4;
+        if (own && ! fading)
+        {
+            const bool directOver = directPlayhead >= sourceLength - 1 || (direct >= 0.5 && phase >= transientEndFade);
+            if (directOver && (grainsOff || ownPlayhead >= sourceLength))
+                fadeOut();
+        }
+
         // A new grain starts a new piece
-        if (samplesUntilNextGrain <= 0.0)
+        if (samplesUntilNextGrain <= 0.0 && grainsOff)
+        {
+            samplesUntilNextGrain = 64.0; // none to be heard; look again soon
+        }
+        else if (samplesUntilNextGrain <= 0.0)
         {
             // The playhead is held near the end, so the tail stays granular
             const double densityCurve = cube (1.0 - densityPhase) * (1.0 - densityPhase);
@@ -314,6 +430,7 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
         }
 
         double amps[controlInterval] = {};
+        float ownFades[controlInterval]; // the grains' and the body's way out at the end of a one-shot
         float directGains[controlInterval] = {}, grainGains[controlInterval] = {}, grainAmps[controlInterval] = {}, fades[controlInterval] = {};
 
         // Up to the next step, the next grain or the end of the hit
@@ -370,6 +487,13 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                     fades[count] = fade * fade * (3.0f - 2.0f * fade);
                 }
 
+                if (own)
+                {
+                    const double remaining = (sourceLength - ownPlayhead) / juce::jmax (fadeSamples, sound->sampleRate * 0.010);
+                    ownFades[count] = (float) juce::jlimit (0.0, 1.0, remaining);
+                    grainAmps[count] *= ownFades[count];
+                    ownPlayhead += sourceStep;
+                }
                 playhead = juce::jmin (playhead, maxPlayhead) + sourceStep;
                 filter = juce::jmin (1.0, filter + filterStep);
                 density = juce::jmin (1.0, density + densityStep);
@@ -409,6 +533,12 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
                 float r = sourceR != nullptr ? readSource (sourceR, sourceLength, index, frac) : l;
                 if (mono)
                     l = r = (l + r) * 0.5f * 0.7071f;
+                if (own)
+                {
+                    const float edge = edgeGain (directPlayhead);
+                    l *= edge;
+                    r *= edge;
+                }
                 directL[i] = l * (float) amps[i];
                 directR[i] = r * (float) amps[i];
             }
@@ -496,7 +626,9 @@ void PadVoice::render (float* left, float* right, int numSamples, const PadSetti
             if (bodyNow > 0.0001)
             {
                 const double wave = ownBody ? sourceBody() : std::sin (juce::MathConstants<double>::twoPi * bodyAt);
-                const double body = wave * bodyNow * bodyGain * amps[i] * velocityGain;
+                double body = wave * bodyNow * bodyGain * amps[i] * velocityGain;
+                if (own)
+                    body *= ownFades[i];
                 out[0] += body;
                 out[1] += body;
             }

@@ -91,6 +91,36 @@ public:
     PadSound::Ptr getPlayedSound (int padIndex) const;
     juce::String getLoadError() const;
 
+    // One-shots: a pad can play a file of its own in place of its slice of the recording. It
+    // starts as recorded: its knobs are opened up, and go back when the file is removed. Each
+    // returns an error, or nothing, and is one undo step
+    juce::String loadPadSound (int padIndex, const juce::File& file);
+    void removePadSound (int padIndex);
+    SampleData::Ptr getOwnSound (int padIndex) const; // null: a slice of the recording
+    juce::String getOwnSoundName (int padIndex) const; // without the extension
+    bool hasOwnSounds() const;
+    bool hasPadSound (int padIndex) const { return getOwnSound (padIndex) != nullptr || getPadRegion (padIndex).lengthInSamples > 0; }
+    juce::String stepPadSound (int padIndex, int delta); // the next or previous file in its folder
+    static juce::Array<juce::File> getSoundsIn (const juce::File& folder);
+    static bool canLoadSound (const juce::String& path);
+    static constexpr double maxOwnSeconds = 30.0; // longer files are cut there
+
+    // Modulation (Modulation.h). wholeKit makes the same change to every pad. Wrap a gesture in
+    // beginEdit and endEdit, as with any edit by hand
+    PadModulation getModulation (int padIndex) const { return modulation.getPad (padIndex); }
+    juce::uint32 getModulationVersion() const { return modulation.getVersion(); }
+    template <typename Change>
+    void changeModulation (int padIndex, bool wholeKit, Change&& change)
+    {
+        for (int pad = wholeKit ? 0 : padIndex; pad < (wholeKit ? numPads : padIndex + 1); ++pad)
+        {
+            auto m = modulation.getPad (pad);
+            change (m);
+            modulation.setPad (pad, m);
+        }
+        _stateChanged();
+    }
+
     // Goes up whenever the sample or the pads change
     int getKitVersion() const { return kitVersion.load(); }
 
@@ -194,7 +224,7 @@ public:
 
     // One pad's hit at full velocity with its whole tail, as it plays before the master section
     // (sent, if given, gets what it sends to A and B, as long as the hit)
-    juce::AudioBuffer<float> renderPad (int padIndex, juce::AudioBuffer<float>* sent = nullptr) const;
+    juce::AudioBuffer<float> renderPad (int padIndex, juce::AudioBuffer<float>* sent = nullptr, double atMostSeconds = 1000.0) const;
 
     // Written into a folder, for dragging out
     juce::File exportMidi (const juce::File& folder) const;
@@ -218,6 +248,8 @@ private:
         int seed = 0;
         bool automatic = false; // the region is the one the file gave it, not a roll or a kit's
         RegionMarker source;    // what the pad plays with Character: Source; the region, or if automatic the slice that suits its role
+        SampleData::Ptr own;    // a one-shot in place of all that, or null
+        std::vector<std::pair<juce::String, float>> knobsBefore; // that one opened up, by id without the pad, normalised
     };
 
     // What an undo puts back
@@ -229,6 +261,7 @@ private:
         std::array<PadSlot, numPads> slots;
         std::vector<std::pair<juce::String, float>> parameters; // normalised
         juce::var kitName, kitSource;
+        std::optional<KitModulation> modulation;
     };
     std::vector<UndoPoint> undoHistory;
 
@@ -240,6 +273,7 @@ private:
         SampleData::Ptr sample;
         std::array<PadSlot, numPads> slots;
         juce::var kitName, kitSource;
+        KitModulation modulation;
     };
     Snapshot _snapshot() const;
     Snapshot editStart;
@@ -289,6 +323,12 @@ private:
     static bool _readFactorySound (const juce::String& name, SampleData& destination);
     juce::String _loadKitData (const juce::MemoryBlock& contents, const Kit& kit, bool withPattern);
     void _restorePadAssignments (const juce::ValueTree& sampleTree);
+    void _writeOwnSounds (juce::ValueTree& state) const;
+    void _restoreOwnSounds (const juce::ValueTree& state);
+    void _writeModulation (juce::ValueTree& state) const;
+    void _restoreModulation (const juce::ValueTree& state);
+    KitSettings _readKit (KitModulation& storage) const; // with the modulation, kept in storage
+    double _longestHit (const KitSettings&, int pad) const; // seconds
     std::vector<RegionMarker> _regionsInSelection() const;
 
     juce::AudioProcessorValueTreeState apvts;
@@ -297,6 +337,11 @@ private:
     AnalysisEngine analysisEngine;
     PadEngine padEngine;
     PadEventList blockEvents;
+    ModulationStore modulation;
+    KitModulation blockModulation; // the audio thread's copy
+    juce::uint32 blockModulationVersion = 0;
+    double freeBeat = 0.0; // the LFOs' position while nothing plays
+    std::array<std::atomic<float>, numPads> ownSeconds {}; // the length of each pad's one-shot, 0 without
     KitSettingsReader kitSettings;
     MackityProcessor mackityProcessor;
     fx::Rack fxRack;

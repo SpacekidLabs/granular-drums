@@ -128,6 +128,34 @@ int main (int argc, char* argv[])
         };
         if (args.containsOption ("--effects") || args.containsOption ("--effects-page"))
             press ("Effects");
+        if (args.containsOption ("--own")) // one-shots from a folder on pads 1, 6, 9 and 14, or on the first few: --own=folder --owned=9
+        {
+            const auto sounds = GranularDrumsProcessor::getSoundsIn (juce::File (args.getValueForOption ("--own")));
+            const int pads[] = { 0, 5, 8, 13 }, count = args.containsOption ("--owned") ? args.getValueForOption ("--owned").getIntValue() : 4;
+            for (int i = 0; i < juce::jmin (count, sounds.size()); ++i)
+                std::cout << rig.proc.loadPadSound (args.containsOption ("--owned") ? i : pads[i], sounds[i]);
+            gdtest::pumpMessages (500);
+        }
+        if (args.containsOption ("--files"))
+            press ("Files");
+        if (args.containsOption ("--mod")) // the Mod tab, with a few knobs moved
+        {
+            rig.proc.changeModulation (snapshotPad, false, [] (PadModulation& m)
+            {
+                m.of (ModSource::envelope, StepLock::cutoff) = 0.3f;
+                m.of (ModSource::lfo1, StepLock::grainSize) = 0.2f;
+                m.of (ModSource::lfo1, StepLock::cutoff) = -0.1f;
+                m.of (ModSource::random, StepLock::pan) = 0.25f;
+                m.of (ModSource::velocity, StepLock::pitch) = 0.14f;
+            });
+            press ("Mod");
+            dynamic_cast<GranularDrumsEditor*> (editor.get())->getSequencer().getModStrip().setSource (args.getValueForOption ("--mod").getIntValue());
+        }
+        if (args.containsOption ("--drop")) // a file held over a place in the window: --drop=x,y
+        {
+            const auto at = juce::StringArray::fromTokens (args.getValueForOption ("--drop"), ",", "");
+            dynamic_cast<GranularDrumsEditor*> (editor.get())->fileDragEnter ({ "/a sound.wav" }, at[0].getIntValue(), at[1].getIntValue());
+        }
         if (args.containsOption ("--mixer"))
         {
             // The Mixer tab; --mixer=demo as in its mockup: effects in both sends, pads sent to them, playing
