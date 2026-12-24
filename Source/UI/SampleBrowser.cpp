@@ -166,12 +166,11 @@ public:
         look.peaks.draw (g, juce::Rectangle<int> (waveX, 4, waveW, height - 8).toFloat());
     }
 
-    void listBoxItemClicked (int row, const juce::MouseEvent&) override { browser.choose (row); }
     void returnKeyPressed (int row) override { browser.choose (row); }
     void selectedRowsChanged (int row) override
     {
-        // With the arrow keys; a click comes through listBoxItemClicked
-        if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        // With the arrow keys; a click is SampleBrowser::mouseUp, when it's sure not to be a drag
+        if (! browser.held)
             browser.choose (row);
     }
     juce::String getTooltipForRow (int row) override { return juce::isPositiveAndBelow (row, browser.sounds.size()) ? browser.sounds[row].getFileName() : juce::String(); }
@@ -206,6 +205,8 @@ SampleBrowser::SampleBrowser (GranularDrumsProcessor& p)
     soundList.setModel (soundModel.get());
     soundList.setTitle ("Sounds");
     soundList.setRowHeight (27);
+    soundList.setRowSelectedOnMouseDown (false); // on release, while `held` is known
+    soundList.addMouseListener (this, true);
     for (auto* list : { &folderList, &soundList })
     {
         list->setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -238,6 +239,7 @@ SampleBrowser::SampleBrowser (GranularDrumsProcessor& p)
 
 SampleBrowser::~SampleBrowser()
 {
+    soundList.removeMouseListener (this);
     reader.reset();
     cancelPendingUpdate();
 }
@@ -368,6 +370,39 @@ void SampleBrowser::choose (int row)
     if (alone)
         processor.triggerPad (pad);
     soundList.repaint();
+}
+
+void SampleBrowser::mouseDown (const juce::MouseEvent& e)
+{
+    held = true;
+    dragging = false;
+    pressed = juce::File();
+    if (e.mods.isPopupMenu() || (e.eventComponent != &soundList && ! soundList.isParentOf (e.eventComponent)) || dynamic_cast<juce::ScrollBar*> (e.eventComponent) != nullptr)
+        return;
+    const auto at = e.getEventRelativeTo (&soundList).getPosition();
+    if (const int row = soundList.getRowContainingPosition (at.x, at.y); juce::isPositiveAndBelow (row, sounds.size()))
+        pressed = sounds[row];
+}
+
+void SampleBrowser::mouseDrag (const juce::MouseEvent& e)
+{
+    if (pressed == juce::File() || (! dragging && e.getDistanceFromDragStart() < 6))
+        return;
+    dragging = true;
+    if (onDragged)
+        onDragged (pressed, e, false);
+}
+
+void SampleBrowser::mouseUp (const juce::MouseEvent& e)
+{
+    held = false; // the row has had it already
+    const auto file = std::exchange (pressed, juce::File());
+    if (file == juce::File())
+        return;
+    if (! std::exchange (dragging, false))
+        choose (sounds.indexOf (file));
+    else if (onDragged)
+        onDragged (file, e, true);
 }
 
 void SampleBrowser::handleAsyncUpdate() { soundList.repaint(); }

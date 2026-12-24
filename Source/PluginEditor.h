@@ -74,11 +74,14 @@ private:
         GranularDrumsEditor& editor;
         bool overPads = false;
         int pad = -1;
+        juce::String file; // on its way from the Files list
         int source = -1; // of the modulation
         juce::Point<float> from, to;
     };
     int padForDrop (juce::Point<int> inContent, bool& overPads) const;
     void showDropPlace (const juce::StringArray& files, int x, int y);
+    void putOnPad (int pad, const juce::File&);
+    void soundDragged (const juce::File&, juce::Point<int> inContent, bool dropped);
     juce::Point<int> toContent (int x, int y) const { return content.getLocalPoint (this, juce::Point<int> (x, y)); }
     void showModulation();
 

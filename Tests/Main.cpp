@@ -151,6 +151,14 @@ int main (int argc, char* argv[])
             press ("Mod");
             dynamic_cast<GranularDrumsEditor*> (editor.get())->getSequencer().getModStrip().setSource (args.getValueForOption ("--mod").getIntValue());
         }
+        if (args.containsOption ("--dragged")) // a sound of the Files list held over a place: --dragged=x,y
+        {
+            const auto at = juce::StringArray::fromTokens (args.getValueForOption ("--dragged"), ",", "");
+            auto& panel = dynamic_cast<GranularDrumsEditor*> (editor.get())->getPadPanel();
+            const juce::Point<float> place ((float) at[0].getIntValue(), (float) at[1].getIntValue());
+            const auto now = juce::Time::getCurrentTime();
+            panel.getBrowser().onDragged (juce::File ("/Tom low dusty.wav"), { juce::Desktop::getInstance().getMainMouseSource(), place, {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, editor.get(), editor.get(), now, place, now, 1, true }, false);
+        }
         if (args.containsOption ("--drop")) // a file held over a place in the window: --drop=x,y
         {
             const auto at = juce::StringArray::fromTokens (args.getValueForOption ("--drop"), ",", "");

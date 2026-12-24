@@ -4,7 +4,7 @@
 #include "WavePeaks.h"
 
 // Your sample folders, and the sounds of the open one with their waves (mockup 4, 2026-12-24).
-// A click puts a sound on the chosen pad
+// A click puts a sound on the chosen pad, and it can be dragged to any other
 class SampleBrowser : public juce::Component, private juce::AsyncUpdater
 {
 public:
@@ -17,6 +17,8 @@ public:
 
     void showPad (int pad);
     void openFolder (const juce::File&);
+    bool isAlone() const { return alone; } // a sound put on a pad is played at once
+    std::function<void (const juce::File&, const juce::MouseEvent&, bool dropped)> onDragged;
     static juce::File foldersFile(); // the folders you added, for every Granular Drums
 
 private:
@@ -32,6 +34,9 @@ private:
     void chooseFolder();
     void removeFolder (const juce::File&);
     void choose (int row);
+    void mouseDown (const juce::MouseEvent&) override; // of the sounds' list
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void handleAsyncUpdate() override;
 
     GranularDrumsProcessor& processor;
@@ -41,6 +46,8 @@ private:
     juce::File current;
     juce::Array<juce::File> sounds;
     bool alone = true;
+    juce::File pressed; // the sound under the mouse button
+    bool held = false, dragging = false;
 
     std::unique_ptr<FolderList> folderModel;
     std::unique_ptr<SoundList> soundModel;

@@ -21,6 +21,7 @@ public:
     // Shape: the settings. Files: your sample folders
     void showFiles (bool);
     bool isShowingFiles() const { return files; }
+    SampleBrowser& getBrowser() { return browser; }
     void chooseFile(); // for this pad, with the system's file window
 
     // Modulation around the knobs. source: the one whose amounts can be dragged, or -1 outside the Mod tab

@@ -160,6 +160,94 @@ public:
             expect (! rig.proc.getModulation (0).any());
         }
 
+        beginTest ("With the mouse: a sound dragged from the Files list onto any pad, and a click for the chosen one");
+        {
+            const auto sounds = folder.getChildFile ("list");
+            sounds.deleteRecursively();
+            sounds.createDirectory();
+            for (const char* name : { "one", "three", "two" })
+                expect (a.copyFileTo (sounds.getChildFile (juce::String (name) + ".wav")));
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& panel = editor.getPadPanel();
+            panel.showFiles (true);
+            auto& browser = panel.getBrowser();
+            browser.openFolder (sounds);
+            juce::ListBox* list = nullptr;
+            for (auto* c : browser.getChildren())
+                if (c->getTitle() == "Sounds")
+                    list = dynamic_cast<juce::ListBox*> (c);
+            expect (list != nullptr);
+            pumpMessages (200);
+
+            // Pressed on a row, moved to a place in the window, let go: as JUCE sends it, to the row and to who listens
+            const auto drag = [&] (int row, juce::Point<int> to, bool letGo = true)
+            {
+                auto* c = list->getComponentAt (list->getRowPosition (row, true).getPosition().translated (30, 10));
+                expect (c != nullptr && c != list);
+                const auto now = juce::Time::getCurrentTime();
+                const juce::Point<float> from (30.0f, 10.0f), end = c->getLocalPoint (&editor, to).toFloat();
+                const auto send = [&] (juce::Point<float> at, bool moved)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, from, now, 1, moved);
+                };
+                auto& heard = static_cast<juce::Component&> (browser);
+                c->mouseDown (send (from, false));
+                heard.mouseDown (send (from, false));
+                if (! to.isOrigin())
+                    for (float t : { 0.3f, 0.7f, 1.0f })
+                    {
+                        const auto e = send (from + (end - from) * t, true);
+                        c->mouseDrag (e);
+                        heard.mouseDrag (e);
+                    }
+                if (! letGo)
+                {
+                    editor.createComponentSnapshot (editor.getLocalBounds());
+                    return;
+                }
+                const auto e = send (to.isOrigin() ? from : end, ! to.isOrigin());
+                c->mouseUp (e);
+                heard.mouseUp (e);
+            };
+
+            editor.selectPad (2);
+            drag (1, { 150, 460 }, false);
+            for (int pad = 0; pad < numPads; ++pad)
+                expect (rig.proc.getOwnSound (pad) == nullptr); // nothing on the way
+            drag (1, { 150, 460 });
+            expectEquals (rig.proc.getOwnSoundName (9), juce::String ("three"));
+            expect (rig.proc.getOwnSound (2) == nullptr);
+            expect (panel.isShowingFiles());
+            drag (0, { 50, 330 });
+            drag (2, { 380, 580 });
+            expectEquals (rig.proc.getOwnSoundName (0), juce::String ("one"));
+            expectEquals (rig.proc.getOwnSoundName (15), juce::String ("two"));
+            rig.proc.undo();
+            expect (rig.proc.getOwnSound (15) == nullptr);
+
+            drag (0, { 700, 420 }); // back over the list
+            drag (0, { 500, 700 }); // the steps
+            drag (0, { 108, 400 }); // between two pads
+            int owned = 0;
+            for (int pad = 0; pad < numPads; ++pad)
+                owned += rig.proc.getOwnSound (pad) != nullptr ? 1 : 0;
+            expectEquals (owned, 2);
+            expect (rig.proc.getSample() == nullptr && ! rig.proc.isAnalyzing());
+
+            editor.selectPad (4);
+            drag (2, {}); // a click
+            expectEquals (rig.proc.getOwnSoundName (4), juce::String ("two"));
+
+            drag (1, { 200, 100 }); // the recording's place
+            for (int i = 0; i < 2000 && rig.proc.isAnalyzing(); ++i)
+                pumpMessages (5);
+            pumpMessages (50);
+            expect (rig.proc.getSample() != nullptr);
+        }
+
         beginTest ("Looking around changes nothing: Files, the Mod tab, its pads and sources, the other pages");
         {
             Rig rig (sr, 512);

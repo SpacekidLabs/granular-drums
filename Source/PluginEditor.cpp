@@ -228,6 +228,10 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     };
     padGrid.onPadClicked = hit;
     sequencer.onPadClicked = hit;
+    padPanel.getBrowser().onDragged = [this] (const juce::File& file, const juce::MouseEvent& e, bool dropped)
+    {
+        soundDragged (file, content.getLocalPoint (e.eventComponent, e.getPosition()), dropped);
+    };
     auto& strip = sequencer.getModStrip();
     strip.onSourceChosen = [this] { showModulation(); };
     padPanel.onSourceUsed = [this] (int source)
@@ -786,6 +790,37 @@ void GranularDrumsEditor::fileDragExit (const juce::StringArray&)
     dragOverlay.repaint();
 }
 
+void GranularDrumsEditor::putOnPad (int pad, const juce::File& file)
+{
+    showKitError (audioProcessor.loadPadSound (pad, file));
+    selectPad (pad);
+}
+
+// From the Files list: to a pad, or to the recording's place. Anywhere else it changes nothing
+void GranularDrumsEditor::soundDragged (const juce::File& file, juce::Point<int> at, bool dropped)
+{
+    const bool overWave = waveform.getBounds().contains (at);
+    const int pad = padGrid.getBounds().contains (at) ? padGrid.padAt (at - padGrid.getPosition()) : -1;
+    waveform.setDropHint (dropped || ! overWave ? juce::String() : audioProcessor.getSample() != nullptr ? "Drop to replace the sound" : "Drop to load this sound");
+    dragOverlay.overPads = ! dropped && ! overWave;
+    dragOverlay.pad = pad;
+    dragOverlay.file = dropped ? juce::String() : file.getFileNameWithoutExtension();
+    dragOverlay.to = at.toFloat();
+    dragOverlay.repaint();
+    if (! dropped)
+        return;
+    if (overWave)
+    {
+        audioProcessor.startAnalysis (file);
+    }
+    else if (pad >= 0)
+    {
+        putOnPad (pad, file);
+        if (padPanel.getBrowser().isAlone() && audioProcessor.getOwnSound (pad) != nullptr)
+            audioProcessor.triggerPad (pad);
+    }
+}
+
 void GranularDrumsEditor::DragOverlay::paint (juce::Graphics& g)
 {
     if (overPads)
@@ -810,14 +845,28 @@ void GranularDrumsEditor::DragOverlay::paint (juce::Graphics& g)
         if (pad >= 0)
         {
             const auto box = editor.padGrid.padBounds (pad).translated (editor.padGrid.getX(), editor.padGrid.getY()).toFloat();
-            g.setColour (theme::panel.withAlpha (0.55f));
-            g.fillRoundedRectangle (box.reduced (1.0f), 9.0f);
+            if (file.isEmpty()) // from the list, the file's name is at the pointer already
+            {
+                g.setColour (theme::panel.withAlpha (0.55f));
+                g.fillRoundedRectangle (box.reduced (1.0f), 9.0f);
+                g.setColour (theme::ink);
+                g.setFont (theme::font (15.0f, theme::Weight::bold));
+                g.drawText ("On pad " + juce::String (pad + 1), box, juce::Justification::centred, false);
+            }
             g.setColour (theme::chosen);
             g.drawRoundedRectangle (box, 11.0f, 4.0f);
-            g.setColour (theme::ink);
-            g.setFont (theme::font (15.0f, theme::Weight::bold));
-            g.drawText ("On pad " + juce::String (pad + 1), box, juce::Justification::centred, false);
         }
+    }
+
+    if (file.isNotEmpty())
+    {
+        const auto font = theme::font (13.0f, theme::Weight::bold);
+        const float w = juce::jmin (180.0f, juce::GlyphArrangement::getStringWidth (font, file) + 22.0f);
+        const auto label = juce::Rectangle<float> (w, 24.0f).withPosition (to.translated (12.0f, 10.0f)).constrainedWithin (getLocalBounds().toFloat());
+        theme::drawBox (g, label, theme::panel, 7.0f);
+        g.setColour (theme::ink);
+        g.setFont (font);
+        g.drawText (file, label.reduced (9.0f, 0.0f), juce::Justification::centredLeft, true);
     }
 
     if (source >= 0)
@@ -855,10 +904,7 @@ void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int x,
             if (! overPads)
                 audioProcessor.startAnalysis (file);
             else if (pad >= 0 && ! path.contains (exportFolder)) // not a pad let go of again over the pads
-            {
-                showKitError (audioProcessor.loadPadSound (pad, file));
-                selectPad (pad);
-            }
+                putOnPad (pad, file);
             break; // only the first
         }
 }
