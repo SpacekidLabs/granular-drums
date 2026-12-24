@@ -136,6 +136,19 @@ int main (int argc, char* argv[])
                 std::cout << rig.proc.loadPadSound (args.containsOption ("--owned") ? i : pads[i], sounds[i]);
             gdtest::pumpMessages (500);
         }
+        gdtest::PlayHead daw; // --daw: following a DAW that plays
+        if (args.containsOption ("--daw"))
+        {
+            daw.info.setBpm (124.0);
+            daw.info.setPpqPosition (0.0);
+            daw.info.setIsPlaying (true);
+            rig.proc.setPlayHead (&daw);
+            rig.render (4096);
+            gdtest::pumpMessages (200);
+            rig.proc.setPlayHead (nullptr);
+        }
+        if (args.containsOption ("--press")) // a button, by its text
+            press (args.getValueForOption ("--press"));
         if (args.containsOption ("--files"))
             press ("Files");
         if (args.containsOption ("--mod")) // the Mod tab, with a few knobs moved

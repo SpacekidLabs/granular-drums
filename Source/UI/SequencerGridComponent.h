@@ -56,6 +56,7 @@ private:
     bool findCell (juce::Point<int> position, int& pad, int& step) const;
     int hitAt (juce::Point<int> position, int row, int step, int ratchet) const;
     void dragValue (const juce::MouseEvent&);
+    void showClearMenu();
     void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
     bool shiftClick (int pad, int step); // false: nothing left to edit
     void dragSelection (float change);
@@ -66,11 +67,12 @@ private:
 
     ModStrip modStrip;
     juce::OwnedArray<juce::TextButton> modeButtons;
-    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear" };
-    juce::Label densityLabel, dragLabel;
+    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear steps" };
+    juce::Label densityLabel;
     juce::Slider densitySlider;
     FileDragButton dragMidiButton { "MIDI" }, dragWavsButton { "Loop" };
     int dragDivider = 0;
+    juce::Rectangle<int> densityBox;
     juce::Rectangle<int> numbersArea; // the step numbers over the grid
 
     EditMode editMode = EditMode::steps;

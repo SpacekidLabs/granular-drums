@@ -44,7 +44,7 @@ void GranularDrumsLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Bu
                                    ! button.isConnectedOnLeft(), ! button.isConnectedOnRight(), ! button.isConnectedOnLeft(), ! button.isConnectedOnRight());
             g.setColour (fill.withMultipliedAlpha (alpha));
             g.fillPath (p);
-            g.setColour (theme::ink.withAlpha (alpha));
+            g.setColour (theme::ink); // also of a disabled segment: the line is the whole control's
             g.strokePath (p, juce::PathStrokeType (theme::outline));
             return;
         }
@@ -63,6 +63,182 @@ void GranularDrumsLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Bu
     g.fillPath (dashed);
 }
 
+// The buttons' icons, about 13 x 13, in the current colour
+static void drawGlyph (juce::Graphics& g, const juce::String& name, juce::Point<float> centre)
+{
+    const auto at = [centre] (float x, float y) { return centre + juce::Point<float> (x, y); };
+    const juce::PathStrokeType pen (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    juce::Path p;
+    if (name == "kit") // a drum
+    {
+        p.addEllipse (juce::Rectangle<float> (at (-6.5f, -5.5f), at (6.5f, -0.5f)));
+        p.startNewSubPath (at (-6.5f, -3.0f));
+        p.lineTo (at (-6.5f, 3.0f));
+        p.cubicTo (at (-6.5f, 6.4f), at (6.5f, 6.4f), at (6.5f, 3.0f));
+        p.lineTo (at (6.5f, -3.0f));
+        g.strokePath (p, pen);
+    }
+    else if (name == "save")
+    {
+        p.startNewSubPath (at (-6.0f, -4.5f));
+        p.quadraticTo (at (-6.0f, -6.0f), at (-4.5f, -6.0f));
+        p.lineTo (at (3.0f, -6.0f));
+        p.lineTo (at (6.0f, -3.0f));
+        p.lineTo (at (6.0f, 4.5f));
+        p.quadraticTo (at (6.0f, 6.0f), at (4.5f, 6.0f));
+        p.lineTo (at (-4.5f, 6.0f));
+        p.quadraticTo (at (-6.0f, 6.0f), at (-6.0f, 4.5f));
+        p.closeSubPath();
+        p.addRectangle (juce::Rectangle<float> (at (-3.0f, 1.0f), at (3.0f, 6.0f)));
+        p.addRectangle (juce::Rectangle<float> (at (-2.5f, -6.0f), at (1.8f, -2.8f)));
+        g.strokePath (p, pen);
+    }
+    else if (name == "random") // a die
+    {
+        g.drawRoundedRectangle (juce::Rectangle<float> (at (-6.2f, -6.2f), at (6.2f, 6.2f)), 3.0f, 1.7f);
+        for (const auto pip : { at (-2.9f, -2.9f), at (2.9f, -2.9f), centre, at (-2.9f, 2.9f), at (2.9f, 2.9f) })
+            g.fillEllipse (juce::Rectangle<float> (2.5f, 2.5f).withCentre (pip));
+    }
+    else if (name == "sound") // a wave
+    {
+        float x = -6.25f;
+        for (const float h : { 4.0f, 10.0f, 6.8f, 12.8f, 8.0f, 3.6f })
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float> (1.6f, h).withCentre (at (x, 0.0f)), 0.8f);
+            x += 2.5f;
+        }
+    }
+    else if (name == "pads")
+    {
+        for (const float x : { -3.4f, 3.4f })
+            for (const float y : { -3.4f, 3.4f })
+                g.fillRoundedRectangle (juce::Rectangle<float> (5.4f, 5.4f).withCentre (at (x, y)), 1.4f);
+    }
+    else if (name == "mixer") // three faders
+    {
+        float x = -4.8f;
+        for (const float y : { 2.5f, -2.5f, 0.8f })
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float> (4.2f, 3.4f).withCentre (at (x, y)), 1.0f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (at (x - 0.8f, -6.5f), at (x + 0.8f, y - 2.7f)), 0.8f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (at (x - 0.8f, y + 2.7f), at (x + 0.8f, 6.5f)), 0.8f);
+            x += 4.8f;
+        }
+    }
+    else if (name == "steps") // a row of steps, some on
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto r = juce::Rectangle<float> (5.0f, 5.6f).withCentre (at (-6.0f + 6.0f * (float) i, 0.0f));
+            if (i == 1)
+                g.drawRoundedRectangle (r.reduced (0.6f), 1.0f, 1.2f);
+            else
+                g.fillRoundedRectangle (r, 1.0f);
+        }
+    }
+    else if (name == "velocity") // bars of different heights
+    {
+        float x = -5.4f;
+        for (const float h : { 12.0f, 5.0f, 9.0f, 3.0f })
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float> (at (x - 1.2f, 6.0f - h), at (x + 1.2f, 6.0f)), 0.8f);
+            x += 3.6f;
+        }
+    }
+    else if (name == "chance")
+    {
+        p.startNewSubPath (at (4.4f, -5.2f));
+        p.lineTo (at (-4.4f, 5.2f));
+        g.strokePath (p, pen);
+        for (const float s : { -1.0f, 1.0f })
+            g.drawEllipse (juce::Rectangle<float> (4.6f, 4.6f).withCentre (at (3.9f * s, 3.7f * s)), 1.7f);
+    }
+    else if (name == "ratchet") // one step cut in three
+    {
+        g.drawRoundedRectangle (juce::Rectangle<float> (at (-7.0f, -5.0f), at (7.0f, 5.0f)), 2.0f, 1.6f);
+        for (const float x : { -2.4f, 2.4f })
+            g.fillRect (juce::Rectangle<float> (1.6f, 10.0f).withCentre (at (x, 0.0f)));
+    }
+    else if (name == "locks")
+    {
+        g.fillRoundedRectangle (juce::Rectangle<float> (at (-5.0f, -0.8f), at (5.0f, 6.4f)), 1.6f);
+        p.startNewSubPath (at (-3.2f, -0.8f));
+        p.lineTo (at (-3.2f, -3.0f));
+        p.cubicTo (at (-3.2f, -7.4f), at (3.2f, -7.4f), at (3.2f, -3.0f));
+        p.lineTo (at (3.2f, -0.8f));
+        g.strokePath (p, pen);
+    }
+    else if (name == "mod") // a wave
+    {
+        p.startNewSubPath (at (-7.0f, 0.0f));
+        p.cubicTo (at (-4.6f, -8.5f), at (-2.4f, -8.5f), at (0.0f, 0.0f));
+        p.cubicTo (at (2.4f, 8.5f), at (4.6f, 8.5f), at (7.0f, 0.0f));
+        g.strokePath (p, pen);
+    }
+    else if (name == "rows") // all the pads' rows
+    {
+        for (const float y : { -4.6f, 0.0f, 4.6f })
+            for (const float x : { -5.0f, 0.0f, 5.0f })
+                g.fillRoundedRectangle (juce::Rectangle<float> (3.8f, 3.2f).withCentre (at (x, y)), 0.8f);
+    }
+    else if (name == "bin")
+    {
+        p.startNewSubPath (at (-6.0f, -3.8f));
+        p.lineTo (at (6.0f, -3.8f));
+        p.startNewSubPath (at (-2.0f, -3.8f));
+        p.lineTo (at (-2.0f, -6.2f));
+        p.lineTo (at (2.0f, -6.2f));
+        p.lineTo (at (2.0f, -3.8f));
+        p.startNewSubPath (at (-4.6f, -3.8f));
+        p.lineTo (at (-3.9f, 6.4f));
+        p.lineTo (at (3.9f, 6.4f));
+        p.lineTo (at (4.6f, -3.8f));
+        p.startNewSubPath (at (-1.5f, -0.8f));
+        p.lineTo (at (-1.5f, 3.4f));
+        p.startNewSubPath (at (1.5f, -0.8f));
+        p.lineTo (at (1.5f, 3.4f));
+        g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else if (name == "folder")
+    {
+        p.startNewSubPath (at (-6.8f, 5.2f));
+        p.lineTo (at (-6.8f, -5.2f));
+        p.lineTo (at (-1.8f, -5.2f));
+        p.lineTo (at (0.0f, -3.0f));
+        p.lineTo (at (6.8f, -3.0f));
+        p.lineTo (at (6.8f, 5.2f));
+        p.closeSubPath();
+        g.strokePath (p, pen);
+    }
+    else if (name == "out") // out of the window
+    {
+        p.startNewSubPath (at (-1.0f, -5.6f));
+        p.lineTo (at (-5.6f, -5.6f));
+        p.lineTo (at (-5.6f, 5.6f));
+        p.lineTo (at (5.6f, 5.6f));
+        p.lineTo (at (5.6f, 1.0f));
+        p.startNewSubPath (at (0.0f, 0.0f));
+        p.lineTo (at (6.0f, -6.0f));
+        p.startNewSubPath (at (2.0f, -6.0f));
+        p.lineTo (at (6.0f, -6.0f));
+        p.lineTo (at (6.0f, -2.0f));
+        g.strokePath (p, pen);
+    }
+    else if (name == "sync") // two links of a chain
+    {
+        for (const float side : { -1.0f, 1.0f })
+        {
+            p.startNewSubPath (side * 1.6f, -3.0f);
+            p.lineTo (side * 4.0f, -3.0f);
+            p.cubicTo (side * 8.0f, -3.0f, side * 8.0f, 3.0f, side * 4.0f, 3.0f);
+            p.lineTo (side * 1.6f, 3.0f);
+        }
+        p.startNewSubPath (-2.6f, 0.0f);
+        p.lineTo (2.6f, 0.0f);
+        g.strokePath (p, pen, juce::AffineTransform::rotation (-0.6f).translated (centre));
+    }
+}
+
 void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool down)
 {
     const bool on = button.getToggleState() || (down && button.isEnabled());
@@ -70,6 +246,23 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
     const auto icon = button.getProperties()["icon"].toString();
     auto area = button.getLocalBounds().toFloat();
     g.setColour (colour);
+
+    // "glyph": an icon alone, before a menu's name, or with "words" before the button's own
+    const auto glyph = button.getProperties()["glyph"].toString();
+    if (glyph.isNotEmpty() && button.getProperties()["words"])
+    {
+        g.setFont (theme::font (13.0f, theme::Weight::demi));
+        const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), button.getButtonText());
+        const float x = area.getCentreX() - (w + 20.0f) * 0.5f;
+        drawGlyph (g, glyph, { x + 7.0f, area.getCentreY() });
+        g.drawText (button.getButtonText(), area.withLeft (x + 20.0f), juce::Justification::centredLeft, false);
+        return;
+    }
+    if (glyph.isNotEmpty() && icon != "menu")
+    {
+        drawGlyph (g, glyph, area.getCentre());
+        return;
+    }
 
     if (icon == "undo")
     {
@@ -101,20 +294,19 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
     }
 
     g.setFont (theme::font (button.getProperties()["small"] ? 11.0f : 13.0f, theme::Weight::demi));
-    const auto text = button.getButtonText();
+    const auto text = button.getProperties().getWithDefault ("shown", button.getButtonText()).toString();
     const float textW = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
 
     if (icon == "play")
     {
-        // ▶ Play, ■ Stop
-        const float iconW = 9.0f, x = area.getCentreX() - (iconW + 6.0f + textW) * 0.5f, y = area.getCentreY();
+        // ▶ and ■
+        const float iconW = 9.0f, x = area.getCentreX() - iconW * 0.5f, y = area.getCentreY();
         juce::Path mark;
         if (button.getToggleState())
-            mark.addRectangle (x, y - 4.0f, 8.0f, 8.0f);
+            mark.addRectangle (x, y - 4.5f, 9.0f, 9.0f);
         else
             mark.addTriangle (x, y - 5.0f, x + iconW, y, x, y + 5.0f);
         g.fillPath (mark);
-        g.drawText (text, area.withLeft (x + iconW + 6.0f), juce::Justification::centredLeft, false);
         return;
     }
 
@@ -127,7 +319,12 @@ void GranularDrumsLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButt
         const auto c = caret.getCentre().translated (-3.0f, 0.0f);
         mark.addTriangle (c.x - 4.0f, c.y - 2.0f, c.x + 4.0f, c.y - 2.0f, c.x, c.y + 3.0f);
         g.fillPath (mark);
-        g.drawFittedText (text, area.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+        if (glyph.isNotEmpty())
+        {
+            drawGlyph (g, glyph, { area.getX() + 9.0f, area.getCentreY() });
+            area.removeFromLeft (22.0f);
+        }
+        g.drawFittedText (text, area.toNearestInt(), glyph.isNotEmpty() ? juce::Justification::centredLeft : juce::Justification::centred, 1, 0.8f);
         return;
     }
 

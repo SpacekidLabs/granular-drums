@@ -72,7 +72,7 @@ private:
     Group sound { Graph::sound, {}, {}, {} };
     std::unique_ptr<SamplePicture> samplePicture;
     std::unique_ptr<ValueSlider> grainsAmount;
-    juce::TextButton shapeButton { "Shape" }, filesButton { "Files" }, previousButton { "<" }, fileButton { "File" }, nextButton { ">" }, backButton { "Back" };
+    juce::TextButton filesButton { "Files" }, previousButton { "<" }, fileButton { "File" }, nextButton { ">" }, backButton { "Back" };
     SampleBrowser browser;
     bool files = false;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -81,8 +81,7 @@ private:
     int modSource = -1, dropTarget = -1;
     bool wholeKit = false;
     PadModulation shownModulation;
-    juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" },
-                     clearRowButton { "Clear steps" };
+    juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" };
     juce::OwnedArray<juce::TextButton> chokeButtons;
     juce::Label chokeLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttachment;

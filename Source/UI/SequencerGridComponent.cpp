@@ -26,7 +26,9 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     randomizeButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     clearButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     addAndMakeVisible (randomizeButton);
-    clearButton.onClick = [this] { processor.clearPattern(); };
+    randomizeButton.setTooltip ("A random pattern for every pad, as full as Density says");
+    clearButton.setTooltip ("Clear steps");
+    clearButton.onClick = [this] { showClearMenu(); };
     addAndMakeVisible (clearButton);
 
     densityLabel.setText ("Density", juce::dontSendNotification);
@@ -63,12 +65,17 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     dragWavsButton.setTooltip ("Drag the pattern out as a 4-bar WAV loop, as you hear it. Drag a pad for its one-shot");
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
-    dragLabel.setText ("DRAG OUT", juce::dontSendNotification);
-    dragLabel.setBorderSize ({});
-    dragLabel.setFont (theme::font (11.0f, theme::Weight::demi));
-    dragLabel.setColour (juce::Label::textColourId, theme::mute);
-    dragLabel.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (dragLabel);
+
+    const char* const glyphs[] = { "steps", "velocity", "chance", "ratchet", "locks", "mod" };
+    for (int i = 0; i < modeButtons.size(); ++i)
+        modeButtons[i]->getProperties().set ("glyph", glyphs[i]);
+    for (auto [button, glyph] : { std::pair<juce::Button*, const char*> { &allPadsButton, "rows" }, { &randomizeButton, "random" }, { &clearButton, "bin" },
+                                  { &dragMidiButton, "out" }, { &dragWavsButton, "out" } })
+        button->getProperties().set ("glyph", glyph);
+    for (auto* button : std::initializer_list<juce::Button*> { &allPadsButton, &dragMidiButton, &dragWavsButton })
+        button->getProperties().set ("words", true);
+    for (auto* button : modeButtons)
+        button->getProperties().set ("words", true);
 
     setEditMode (EditMode::steps);
 }
@@ -142,13 +149,28 @@ void SequencerGridComponent::setEditMode (EditMode mode)
         allPadsButton.setToggleState (false, juce::dontSendNotification);
     }
     modStrip.setVisible (mod);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton, &dragLabel })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton })
         c->setVisible (! mod);
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
     repaint();
     if (onViewChanged)
         onViewChanged();
+}
+
+void SequencerGridComponent::showClearMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "This pad's steps: " + juce::String (selectedPad + 1) + " " + roleName (selectedPad));
+    menu.addItem (2, "All pads' steps");
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clearButton), [safe = juce::Component::SafePointer<SequencerGridComponent> (this), pad = selectedPad] (int id)
+    {
+        if (safe != nullptr && id == 1)
+            safe->processor.clearRow (pad);
+        else if (safe != nullptr && id == 2)
+            safe->processor.clearPattern();
+    });
 }
 
 void SequencerGridComponent::setAllPads (bool all)
@@ -238,6 +260,8 @@ void SequencerGridComponent::paint (juce::Graphics& g)
     theme::drawPanel (g, getLocalBounds());
     if (editMode == EditMode::mod)
         return;
+    // Random, Density and Clear are one box: this is its middle
+    theme::drawBox (g, densityBox.toFloat(), theme::panel, 0.0f);
     const int now = processor.isSequencerRunning() ? processor.getCurrentActiveStep() : -1;
 
     // Step numbers, the first of each beat in ink
@@ -349,28 +373,25 @@ void SequencerGridComponent::resized()
     area.removeFromTop (2);
     gridArea = area;
 
-    const int modeWidths[] = { 58, 60, 56, 60, 50, 44 };
+    const int modeWidths[] = { 78, 80, 76, 80, 70, 64 };
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setBounds (bar.removeFromLeft (modeWidths[i]).withTrimmedRight (-2)); // the outlines overlap
-    bar.removeFromLeft (20);
-    allPadsButton.setBounds (bar.removeFromLeft (72));
+    bar.removeFromLeft (14);
+    allPadsButton.setBounds (bar.removeFromLeft (88));
 
-    // Tidy (2026-12-11), from the right: drag out, a divider, then Random pattern | Clear
-    // joined (as in the pad panel) with the Density that random uses before them.
-    // A space of -2 joins two segments
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &dragWavsButton, 54, 6 }, { &dragMidiButton, 50, 8 }, { &dragLabel, 56, 16 },
-                                        { nullptr, 2, 16 }, { &clearButton, 56, -2 }, { &randomizeButton, 118, 12 }, { &densitySlider, 96, 4 }, { &densityLabel, 50, 0 } })
-    {
-        auto r = bar.removeFromRight (w);
-        if (component != nullptr)
-            component->setBounds (r);
-        else
-            dragDivider = r.getX();
-        if (space < 0)
-            bar.setRight (bar.getRight() - space);
-        else
-            bar.removeFromRight (space);
-    }
+    // From the right: drag out, a divider, then what makes and clears the pattern
+    dragWavsButton.setBounds (bar.removeFromRight (66));
+    bar.removeFromRight (6);
+    dragMidiButton.setBounds (bar.removeFromRight (66));
+    bar.removeFromRight (16);
+    dragDivider = bar.getRight();
+    bar.removeFromRight (16);
+    clearButton.setBounds (bar.removeFromRight (34));
+    densityBox = bar.removeFromRight (156).expanded (2, 0);
+    randomizeButton.setBounds (bar.removeFromRight (34));
+    auto density = densityBox.reduced (12, 0);
+    densityLabel.setBounds (density.removeFromLeft (46));
+    densitySlider.setBounds (density.withTrimmedLeft (2));
 }
 
 void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, int stepIndex, bool now) const

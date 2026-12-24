@@ -332,14 +332,17 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p), browser (p)
     samplePicture = std::make_unique<SamplePicture> (processor);
     addAndMakeVisible (*samplePicture);
 
-    shapeButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    // All of the pad's sound in one box: ‹ name › die Files (round 2 of the icons, 2026-12-24, 1 + 3)
     filesButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    filesButton.setTooltip ("Your sample folders: a click puts a sound on this pad");
-    shapeButton.onClick = [this] { showFiles (false); };
-    filesButton.onClick = [this] { showFiles (true); };
+    filesButton.getProperties().set ("glyph", "folder");
+    filesButton.getProperties().set ("words", true);
+    filesButton.onClick = [this] { showFiles (! files); };
+    randomButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    randomButton.getProperties().set ("glyph", "random");
+    fileButton.getProperties().set ("glyph", "sound");
     previousButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     fileButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    nextButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    nextButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     previousButton.getProperties().set ("icon", "previous");
     nextButton.getProperties().set ("icon", "next");
     fileButton.getProperties().set ("icon", "menu");
@@ -357,7 +360,7 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p), browser (p)
     fileButton.onClick = [this] { showFileMenu(); };
     backButton.onClick = [this] { processor.removePadSound (pad); };
     backButton.setTooltip ("Take the file off this pad");
-    for (auto* b : { &shapeButton, &filesButton, &previousButton, &fileButton, &nextButton, &backButton })
+    for (auto* b : { &filesButton, &previousButton, &fileButton, &nextButton, &backButton })
         addAndMakeVisible (b);
     addChildComponent (browser);
 
@@ -369,11 +372,6 @@ PadPanel::PadPanel (GranularDrumsProcessor& p) : processor (p), browser (p)
     addAndMakeVisible (monoButton);
     randomButton.onClick = [this] { processor.randomizePad (pad); };
     addAndMakeVisible (randomButton);
-    // This pad's steps only (#45)
-    // This pad's random pattern is the dice by its M and S, beside the steps (2026-12-11)
-    clearRowButton.setTooltip ("Clear this pad's steps");
-    clearRowButton.onClick = [this] { processor.clearRow (pad); };
-    addAndMakeVisible (clearRowButton);
     clearLocksButton.onClick = [this] { clearLocks (processor, pad, step, hit); };
     addChildComponent (clearLocksButton);
 
@@ -439,18 +437,14 @@ void PadPanel::showPad (int newPad, int lockStep, int lockHit)
     chokeAttachment->sendInitialUpdate();
 
     monoButton.setVisible (! locking && ! files);
-    randomButton.setVisible (! locking && ! files);
-    randomButton.setTooltip (isOwn() ? "Another file from the same folder" : juce::String());
-    clearRowButton.setVisible (! locking && ! files);
+    randomButton.setTooltip (isOwn() ? "A random file from the same folder" : "A random sound for this pad");
     clearLocksButton.setVisible (locking);
-    shapeButton.setVisible (! locking);
-    filesButton.setVisible (! locking);
-    shapeButton.setToggleState (! files, juce::dontSendNotification);
+    filesButton.setTooltip (files ? "Back to the pad's knobs" : "Your sample folders: a click puts a sound on this pad");
     filesButton.setToggleState (files, juce::dontSendNotification);
-    for (auto* b : { &previousButton, &fileButton, &nextButton })
-        b->setVisible (isOwn() && ! locking && ! files);
-    fileButton.setButtonText (processor.getOwnSoundName (pad));
-    fileButton.setTooltip (isOwn() ? own->name : juce::String());
+    for (auto* b : { &previousButton, &fileButton, &nextButton, &randomButton, &filesButton })
+        b->setVisible (! locking);
+    fileButton.setButtonText (isOwn() ? processor.getOwnSoundName (pad) : juce::String ("From the recording"));
+    fileButton.setTooltip (isOwn() ? own->name : juce::String ("This pad plays a slice of the recording"));
     const bool inFolder = isOwn() && juce::File::isAbsolutePath (own->path);
     previousButton.setEnabled (inFolder);
     nextButton.setEnabled (inFolder);
@@ -531,8 +525,11 @@ void PadPanel::showFileMenu()
         menu.addItem (2, "Its folder, in Files");
         menu.addItem (3, "Show in the file browser");
     }
-    menu.addSeparator();
-    menu.addItem (4, backButton.getButtonText());
+    if (own != nullptr)
+    {
+        menu.addSeparator();
+        menu.addItem (4, backButton.getButtonText());
+    }
     menu.setLookAndFeel (&getLookAndFeel());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton), [safe = juce::Component::SafePointer<PadPanel> (this)] (int id)
     {
@@ -969,24 +966,15 @@ void PadPanel::resized()
     nameBox = head.removeFromLeft (110);
     browser.setBounds (area.withTrimmedTop (10));
     backButton.setBounds (head.withLeft (head.getRight() - 172));
-    auto beside = head.withTrimmedLeft (10);
-    shapeButton.setBounds (beside.removeFromLeft (52));
-    beside.removeFromLeft (-2);
-    filesButton.setBounds (beside.removeFromLeft (48));
-
-    // Tidy (2026-12-11): Clear steps, Mono, Random sound, the same gap between each
-    constexpr int headGap = 8;
-    randomButton.setBounds (head.removeFromRight (104));
-    clearLocksButton.setBounds (randomButton.getBounds());
-    head.removeFromRight (headGap);
-    monoButton.setBounds (head.removeFromRight (50));
-    head.removeFromRight (headGap);
-    clearRowButton.setBounds (head.removeFromRight (82));
-    // The file's name between ‹ and ›, in what is left
-    auto file = beside.withTrimmedLeft (headGap).withRight (clearRowButton.getX() - headGap);
-    previousButton.setBounds (file.removeFromLeft (24));
-    nextButton.setBounds (file.removeFromRight (24));
-    fileButton.setBounds (file.expanded (2, 0));
+    clearLocksButton.setBounds (head.withLeft (head.getRight() - 104));
+    monoButton.setBounds (head.withLeft (head.getRight() - 50));
+    // One joined box, as wide in Files, where Back stands beside it
+    auto box = head.withTrimmedLeft (12);
+    for (auto [button, w] : { std::pair<juce::Button*, int> { &previousButton, 24 }, { &fileButton, 188 }, { &nextButton, 24 }, { &randomButton, 32 }, { &filesButton, 74 } })
+    {
+        button->setBounds (box.removeFromLeft (w));
+        box.setLeft (box.getX() - 2); // the outlines overlap
+    }
     note = getLocalBounds().withTop (nameBox.getY()).withHeight (28).withLeft (nameBox.getRight() + 10).withRight (clearLocksButton.getX() - 8);
 
     // Mockup 2 "Knobs" (2026-12-11): a row of knobs under each graph, the pad's

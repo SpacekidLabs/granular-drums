@@ -289,6 +289,69 @@ public:
             expect (stateOf (rig) == before);
         }
 
+        beginTest ("The sound box is there for every pad, also in Files, and Files goes there and back");
+        {
+            const auto sounds = folder.getChildFile ("box");
+            sounds.deleteRecursively();
+            sounds.createDirectory();
+            for (const char* name : { "one", "three", "two" })
+                expect (a.copyFileTo (sounds.getChildFile (juce::String (name) + ".wav")));
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            expectEquals (rig.proc.loadPadSound (6, sounds.getChildFile ("one.wav")), juce::String());
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& panel = editor.getPadPanel();
+            const auto button = [&] (const juce::String& text)
+            {
+                for (auto* c : panel.getChildren())
+                    if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->isVisible() && b->getButtonText() == text)
+                        return b;
+                return (juce::TextButton*) nullptr;
+            };
+            const auto click = [&] (const juce::String& text)
+            {
+                auto* b = button (text);
+                expect (b != nullptr && b->isEnabled(), text);
+                if (b != nullptr && b->onClick)
+                    b->onClick();
+                editor.tickForBench();
+            };
+            editor.selectPad (6);
+            for (const bool files : { false, true })
+            {
+                expect (panel.isShowingFiles() == files);
+                expect (button ("one") != nullptr);
+                click (">");
+                expect (button ("three") != nullptr, "the next file, by name");
+                click ("<");
+                expect (button ("one") != nullptr);
+                expect (panel.isShowingFiles() == files, "stepping stays where it is");
+                click ("Files");
+            }
+            expect (! panel.isShowingFiles());
+
+            editor.selectPad (3); // no file of its own
+            expect (button ("From the recording") != nullptr);
+            expect (! button (">")->isEnabled() && ! button ("<")->isEnabled());
+            expect (button ("Random sound")->isEnabled());
+
+            // Nothing in the header or over the steps covers anything else
+            for (const bool files : { false, true })
+                for (int pad : { 6, 3 })
+                {
+                    editor.selectPad (pad);
+                    panel.showFiles (files);
+                    editor.tickForBench();
+                    for (auto* parent : { (juce::Component*) &panel, (juce::Component*) &editor.getSequencer() })
+                        for (auto* x : parent->getChildren())
+                            for (auto* y : parent->getChildren())
+                                if (x < y && x->isVisible() && y->isVisible() && dynamic_cast<juce::Button*> (x) != nullptr && dynamic_cast<juce::Button*> (y) != nullptr)
+                                    expect (x->getBounds().getIntersection (y->getBounds()).getWidth() <= 2, x->getName() + " and " + y->getName());
+                }
+        }
+
         beginTest ("Everything keeps up while the pad's file comes, goes and is undone");
         {
             Rig rig (sr, 512);

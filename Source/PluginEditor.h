@@ -108,7 +108,7 @@ private:
     SpaceKidLabsLogo logo;
     juce::TextButton padsButton { "Pads" }, mixerButton { "Mixer" }, effectsButton { "Effects" };
     Page page = Page::pads;
-    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, clockButton { "INT" };
+    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, syncButton { "Sync" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;

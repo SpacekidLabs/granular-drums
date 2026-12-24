@@ -166,19 +166,30 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     title.setText ("Granular Drums", juce::dontSendNotification);
     title.setBorderSize ({});
 
-    // Mockup T2 "Family browser" (2026-12-11): ‹ kit › and Play | BPM | clock are
-    // joined controls, the Sound menu names the sound, Undo is an arrow
+    // Top bar round (2026-12-24, 2 "Icons only" with 4 "One box for the kit"): all that is
+    // the kit's in one box, then the recording, the pages, and Play | BPM | Sync
     previousKitButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     kitButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    nextKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    nextKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    saveKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    randomKitButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    for (auto [button, glyph] : { std::pair<juce::Button*, const char*> { &kitButton, "kit" }, { &saveKitButton, "save" }, { &randomKitButton, "random" }, { &soundsButton, "sound" },
+                                  { &padsButton, "pads" }, { &mixerButton, "mixer" }, { &syncButton, "sync" } })
+        button->getProperties().set ("glyph", glyph);
+    kitButton.getProperties().set ("icon", "menu");
+    effectsButton.getProperties().set ("shown", "FX");
+    saveKitButton.setTooltip ("Save this kit");
+    padsButton.setTooltip ("Pads");
+    mixerButton.setTooltip ("Mixer");
+    effectsButton.setTooltip ("Effects");
     previousKitButton.getProperties().set ("icon", "previous");
     nextKitButton.getProperties().set ("icon", "next");
     playButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     playButton.getProperties().set ("icon", "play");
     bpmSlider.getProperties().set ("joined", true);
-    clockButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    clockButton.setTooltip ("Click to switch. DAW: follows the DAW's tempo and transport. INT: the plugin's own tempo, with Play");
-    clockButton.onClick = [this] { audioProcessor.setOwnClock (! audioProcessor.isOwnClock()); };
+    syncButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    syncButton.setTooltip ("Sync. On: follows the DAW's tempo and transport. Off: the plugin's own tempo, with Play");
+    syncButton.onClick = [this] { audioProcessor.setOwnClock (! audioProcessor.isOwnClock()); };
     undoButton.getProperties().set ("icon", "undo");
     soundsButton.getProperties().set ("icon", "menu");
     soundsButton.setTooltip ("Factory sounds. Drop a WAV on the plugin for your own");
@@ -282,7 +293,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     mixerPage.onPadSelected = [this] (int pad) { selectPad (pad); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &title, &logo, &soundsButton, &previousKitButton, &kitButton, &nextKitButton, &saveKitButton, &randomKitButton, &undoButton, &playButton, &bpmSlider,
-                                                                        &clockButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
+                                                                        &syncButton, &waveform, &globals, &padGrid, &padPanel, &sequencer })
         content.addAndMakeVisible (c);
     content.addChildComponent (lockStrip);
     content.addAndMakeVisible (dragOverlay);
@@ -354,10 +365,10 @@ void GranularDrumsEditor::layout()
     title.setBounds (head.removeFromLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (title.getFont(), title.getText())) + 14));
     logo.setBounds (head.removeFromLeft (112).withSizeKeepingCentre (112, 26));
     // Right to left; a space of -2 joins two segments (their outlines overlap)
-    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 30, 10 }, { &clockButton, 42, -2 }, { &bpmSlider, 76, -2 }, { &playButton, 66, 10 },
-                                        { &soundsButton, 108, 10 }, { &effectsButton, 60, -2 }, { &mixerButton, 56, -2 }, { &padsButton, 50, 10 },
-                                        { &randomKitButton, 66, 10 }, { &saveKitButton, 48, 10 },
-                                        { &nextKitButton, 24, -2 }, { &kitButton, 94, -2 }, { &previousKitButton, 24, 0 } })
+    for (auto [component, w, space] : { std::tuple<juce::Component*, int, int> { &undoButton, 32, 14 }, { &syncButton, 34, -2 }, { &bpmSlider, 72, -2 }, { &playButton, 36, 14 },
+                                        { &effectsButton, 38, -2 }, { &mixerButton, 38, -2 }, { &padsButton, 38, 14 }, { &soundsButton, 175, 14 },
+                                        { &randomKitButton, 32, -2 }, { &saveKitButton, 32, -2 },
+                                        { &nextKitButton, 24, -2 }, { &kitButton, 175, -2 }, { &previousKitButton, 24, 0 } })
     {
         component->setBounds (head.removeFromRight (w));
         if (space < 0)
@@ -421,10 +432,10 @@ void GranularDrumsEditor::timerCallback()
     {
         bpmSlider.getProperties().set ("follows", synced);
         bpmSlider.setInterceptsMouseClicks (! synced, false);
-        bpmSlider.setTooltip (synced ? "The DAW's tempo. Switch to INT to set your own" : juce::String());
+        bpmSlider.setTooltip (synced ? "The DAW's tempo. Turn Sync off to set your own" : juce::String());
         bpmSlider.repaint();
     }
-    clockButton.setButtonText (synced ? "DAW" : "INT");
+    syncButton.setToggleState (synced, juce::dontSendNotification);
     const auto kitName = audioProcessor.getKitName();
     kitButton.setButtonText (kitName.isEmpty() ? "Kits" : kitName);
     kitButton.setTooltip (kitName.isEmpty() ? "Factory kits and yours" : kitName);
@@ -432,6 +443,7 @@ void GranularDrumsEditor::timerCallback()
     const bool playing = audioProcessor.isSequencerPlaying();
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
+    playButton.setTooltip (playing ? "Stop" : "Play the pattern");
 
     updateHitPictures();
     sequencer.update();
