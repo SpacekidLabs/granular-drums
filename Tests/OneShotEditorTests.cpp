@@ -845,6 +845,60 @@ public:
             expect (coloured (roleColour (8)) > 100 && coloured (roleColour (0)) == 0);
         }
 
+        beginTest ("The chosen one-shot's ring goes around the fold, also in white while it plays");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            expect (rig.proc.loadPadSound (5, a).isEmpty());
+            editor.selectPad (5);
+            rig.proc.triggerPad (5);
+            rig.render (512);
+            editor.tickForBench();
+            const auto place = editor.getPadGrid().padBounds (5);
+            const auto picture = editor.getPadGrid().createComponentSnapshot (place, true, 2.0f);
+            const auto white = [&] (float fromRight, float fromTop) { return picture.getPixelAt (juce::roundToInt ((float) picture.getWidth() - fromRight * 2.0f), juce::roundToInt (fromTop * 2.0f)).getBrightness() > 0.9f; };
+            for (float at = 4.0f; at < 16.0f; at += 1.0f)
+                expect (white (21.5f, at) && white (at, 21.5f), juce::String (at));
+            expect (white (40.0f, 3.5f) && white (3.5f, 40.0f) && ! white (10.0f, 15.0f));
+        }
+
+        beginTest ("The sound behind the filter goes from edge to edge, wherever the pitch moves it");
+        {
+            Rig rig (sr, 512);
+            expectEquals (rig.proc.loadKit (kitsAfterInit()[0], true), juce::String());
+            rig.set ("character", 1.0f);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            editor.selectPad (8); // a hat: its high-pass leaves the left of the graph free
+            rig.set ("cutoff8", 20000.0f);
+            auto& panel = editor.getPadPanel();
+            const juce::Colour sound (0xffa9b2be);
+            int edge = 0;
+            for (float pitch : { -24.0f, -7.0f, 0.0f, 7.0f, 24.0f })
+            {
+                rig.set ("pitch8", pitch);
+                editor.tickForBench();
+                const auto picture = panel.createComponentSnapshot (panel.getLocalBounds());
+                int left = -1, right = -1, holes = 0;
+                for (int x = 0; x < picture.getWidth(); ++x)
+                    for (int y = 0; y < picture.getHeight(); ++y)
+                        if (picture.getPixelAt (x, y) == sound)
+                        {
+                            holes += right >= 0 ? juce::jmax (0, x - right - 1) : 0;
+                            left = left < 0 ? x : left;
+                            right = x;
+                            break;
+                        }
+                if (edge == 0)
+                    edge = left;
+                expect (left > 0 && left == edge && right > left + 100 && holes == 0,
+                        "pitch " + juce::String (pitch) + ": " + juce::String (left) + " to " + juce::String (right) + ", " + juce::String (holes) + " empty");
+            }
+        }
+
         beginTest ("What is dragged moves: the mark glides from pad to pad without going out, and a drop fades in");
         {
             Rig rig (sr, 512);

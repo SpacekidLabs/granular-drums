@@ -37,6 +37,9 @@ namespace
         return -1;
     }
 
+    // Of the sound's spectrum, 20 Hz to 20 kHz, and what lies below
+    constexpr int bands = 60, bandsBelow = 20;
+
     const char* const drawnIds[] = { "attack", "hold", "decay", "cutoff", "resonance", "grainSize", "grainSpray", "grainDensity", "drive", "grainReverse", "pitch", "body" };
 }
 
@@ -420,7 +423,7 @@ void PadPanel::refreshSound()
     if (shownSound == nullptr || ! shownSound->isSource)
         return;
 
-    constexpr int order = 13, n = 1 << order, bands = 60;
+    constexpr int order = 13, n = 1 << order;
     std::vector<float> data ((size_t) n * 2, 0.0f);
     const auto& audio = shownSound->audio();
     const int length = juce::jmin (n, audio.getNumSamples());
@@ -430,16 +433,18 @@ void PadPanel::refreshSound()
         data[(size_t) i] *= 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) length);
     juce::dsp::FFT (order).performFrequencyOnlyForwardTransform (data.data());
 
-    // The strongest bin near each band, so that the narrow low bands have one too
+    // The strongest bin near each band, so that the narrow low bands have one too. Those below
+    // 20 Hz come into the picture when the pad is pitched up
     float peak = -200.0f;
-    for (int b = 0; b < bands; ++b)
+    for (int b = -bandsBelow; b < bands; ++b)
     {
         auto bin = [&] (double place) { return 20.0 * std::pow (1000.0, place / bands) * n / shownSound->sampleRate; };
         float strongest = 0.0f;
         for (int i = juce::jmax (1, (int) std::floor (bin (b))); i <= juce::jmin (n / 2 - 1, (int) std::ceil (bin (b + 1))); ++i)
             strongest = juce::jmax (strongest, data[(size_t) i]);
         spectrum.push_back (juce::Decibels::gainToDecibels (strongest, -200.0f));
-        peak = juce::jmax (peak, spectrum.back());
+        if (b >= 0)
+            peak = juce::jmax (peak, spectrum.back());
     }
     for (auto& v : spectrum)
         v -= peak;
@@ -454,17 +459,16 @@ double PadPanel::pitchRatio() const
 
 juce::Path PadPanel::makeSpectrum (juce::Rectangle<float> a) const
 {
+    // From edge to edge, however far the pitch moves it: what it leaves at the left is the lower
+    // bands' or as the lowest one, and above the highest band there is nothing
     juce::Path p;
     const float shift = (float) (std::log (pitchRatio()) / std::log (1000.0));
-    for (size_t b = 0; b < spectrum.size(); ++b)
-    {
-        const juce::Point<float> at (a.getX() + a.getWidth() * ((float) b / (float) (spectrum.size() - 1) + shift),
-                                     a.getBottom() - a.getHeight() * 0.85f * juce::jmax (0.0f, 1.0f + spectrum[b] / 48.0f));
-        if (b == 0)
-            p.startNewSubPath (at);
-        else
-            p.lineTo (at);
-    }
+    const auto heightOf = [&] (float db) { return a.getBottom() + 2.0f - (a.getHeight() * 0.85f + 2.0f) * juce::jlimit (0.0f, 1.1f, 1.0f + db / 48.0f); };
+    p.startNewSubPath (a.getX() - a.getWidth(), heightOf (spectrum.front()));
+    for (size_t i = 0; i < spectrum.size(); ++i)
+        p.lineTo (a.getX() + a.getWidth() * ((float) ((int) i - bandsBelow) / (float) (bands - 1) + shift), heightOf (spectrum[i]));
+    p.lineTo (p.getCurrentPosition().x, a.getBottom() + 2.0f);
+    p.lineTo (juce::jmax (p.getCurrentPosition().x, a.getRight() + 2.0f), a.getBottom() + 2.0f);
     return p;
 }
 
@@ -682,8 +686,8 @@ void PadPanel::paint (juce::Graphics& g)
         {
             behind = makeSpectrum (group->picture.toFloat());
             auto filled = behind;
-            filled.lineTo (filled.getCurrentPosition().withY ((float) group->picture.getBottom()));
-            filled.lineTo (behind.getBounds().getX(), (float) group->picture.getBottom());
+            filled.lineTo (filled.getCurrentPosition().withY ((float) group->picture.getBottom() + 2.0f));
+            filled.lineTo (behind.getBounds().getX(), (float) group->picture.getBottom() + 2.0f);
             filled.closeSubPath();
             g.setColour (juce::Colour (0xffa9b2be));
             g.fillPath (filled);

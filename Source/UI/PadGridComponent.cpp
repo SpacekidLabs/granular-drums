@@ -42,17 +42,24 @@ public:
         if (selected)
         {
             g.setColour (colour);
-            const auto ring = area.reduced (3.5f);
-            if (own)
-                g.strokePath (ringAroundCorner (ring), juce::PathStrokeType (3.0f));
-            else
-                g.drawRoundedRectangle (ring, 7.0f, 3.0f);
+            // In ink it is one with the outline, so it is drawn a little further out as well:
+            // the colour shone through where the two meet in the corners
+            for (float inset : { 3.5f, 2.5f })
+            {
+                const auto ring = area.reduced (inset);
+                if (own)
+                    g.strokePath (ringAroundCorner (ring), juce::PathStrokeType (3.0f));
+                else
+                    g.drawRoundedRectangle (ring, 10.5f - inset, 3.0f);
+                if (lit)
+                    break;
+            }
         }
 
         auto inside = getLocalBounds().reduced (10, 6).withTrimmedBottom (3); // clear of the chosen pad's ring
         auto title = inside.removeFromTop (18);
         if (own)
-            title.removeFromRight (12);
+            title.removeFromRight (16);
         g.setColour (colour);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
         g.drawText (juce::String ((shownPlace >= 0 ? shownPlace : index) + 1) + " " + (own ? ownName : processor.padName (index)), title, juce::Justification::centredLeft, own);
@@ -181,19 +188,26 @@ private:
         g.strokePath (flap, juce::PathStrokeType (theme::outline, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
+    // Inside the fold, with the same line between the two as at the pad's edges. It stopped there and
+    // left a hole (2026-12-25)
     static juce::Path ringAroundCorner (juce::Rectangle<float> ring)
     {
-        constexpr float r = 7.0f, open = fold - 3.5f;
+        constexpr float r = 7.0f, inner = 5.0f, toFold = fold - 1.0f; // from the ring's own edges to its place at the fold
         const float x = ring.getX(), y = ring.getY(), right = ring.getRight(), bottom = ring.getBottom();
+        const float foldX = right - toFold, foldY = y + toFold;
         juce::Path p;
-        p.startNewSubPath (right - open, y);
-        p.lineTo (x + r, y);
-        p.quadraticTo (x, y, x, y + r);
-        p.lineTo (x, bottom - r);
-        p.quadraticTo (x, bottom, x + r, bottom);
-        p.lineTo (right - r, bottom);
-        p.quadraticTo (right, bottom, right, bottom - r);
-        p.lineTo (right, y + open);
+        p.startNewSubPath (x + r, y);
+        p.lineTo (foldX, y);
+        p.lineTo (foldX, foldY - inner);
+        p.quadraticTo (foldX, foldY, foldX + inner, foldY);
+        p.lineTo (right, foldY);
+        p.lineTo (right, bottom - r);
+        p.quadraticTo (right, bottom, right - r, bottom);
+        p.lineTo (x + r, bottom);
+        p.quadraticTo (x, bottom, x, bottom - r);
+        p.lineTo (x, y + r);
+        p.quadraticTo (x, y, x + r, y);
+        p.closeSubPath();
         return p;
     }
 

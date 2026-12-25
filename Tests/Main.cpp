@@ -281,6 +281,18 @@ int main (int argc, char* argv[])
                 c->mouseUp ({ juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, from, now, 1, true });
             gdtest::pumpMessages (300);
         }
+        if (args.containsOption ("--set")) // parameters by id: --set=pitch0:12,cutoff0:400
+        {
+            for (const auto& pair : juce::StringArray::fromTokens (args.getValueForOption ("--set"), ",", ""))
+                rig.set (pair.upToFirstOccurrenceOf (":", false, false), pair.fromFirstOccurrenceOf (":", false, false).getFloatValue());
+            gdtest::pumpMessages (200);
+        }
+        if (args.containsOption ("--hit")) // the pad just played
+        {
+            rig.proc.triggerPad (args.getValueForOption ("--hit").getIntValue());
+            rig.render (512);
+            dynamic_cast<GranularDrumsEditor*> (editor.get())->tickForBench();
+        }
         if (args.containsOption ("--film")) // a drag as it is seen, 60 pictures a second into a folder: --film=list, file or pad; --film-to=folder
         {
             auto& window = *dynamic_cast<GranularDrumsEditor*> (editor.get());
