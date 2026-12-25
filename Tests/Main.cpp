@@ -110,6 +110,7 @@ int main (int argc, char* argv[])
             }
         }
         std::unique_ptr<juce::AudioProcessorEditor> editor (rig.proc.createEditor());
+        editor->setSize (theme::width, theme::height); // not the size you last gave the window
         dynamic_cast<GranularDrumsEditor*> (editor.get())->selectPad (snapshotPad);
         gdtest::pumpMessages (4000);
         auto press = [&] (const juce::String& text)

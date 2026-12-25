@@ -35,7 +35,7 @@ PKG_NAME="${NAME// /-}-$VERSION-universal.pkg"
 CMAKE="$(command -v cmake || echo /Applications/CMake.app/Contents/bin/cmake)"
 
 if [[ "${1:-}" != "--skip-build" ]]; then
-  "$CMAKE" -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DGRANULARDRUMS_DEV_SOUNDS=OFF
+  "$CMAKE" -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DGRANULARDRUMS_DEV_SOUNDS=OFF -DGRANULARDRUMS_TEST_NAME=
   "$CMAKE" --build "$BUILD_DIR" --config Release --target "${TARGET}_VST3" "${TARGET}_CLAP" "${TARGET}_AU" \
     --parallel "${JOBS:-$(sysctl -n hw.ncpu)}"
 fi
@@ -53,6 +53,11 @@ for bundle in "$STAGE/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "$STAGE/Library/Au
   [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "error: $bin has only: $archs" >&2; exit 1; }
   plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")"
   [[ "$plist_version" == "$VERSION" ]] || { echo "error: $bundle is $plist_version, CMakeLists.txt says $VERSION" >&2; exit 1; }
+  # Never a test build: its name and its IDs are its own
+  for key in "CFBundleName=$NAME" "CFBundleIdentifier=com.spacekidlabs.granulardrums"; do
+    is="$(/usr/libexec/PlistBuddy -c "Print :${key%%=*}" "$bundle/Contents/Info.plist")"
+    [[ "$is" == "${key#*=}" ]] || { echo "error: ${key%%=*} of $bundle is $is, not ${key#*=}" >&2; exit 1; }
+  done
   mkdir -p "$bundle/Contents/Resources"
   cp LICENSE THIRD_PARTY.md "$bundle/Contents/Resources/"
   xattr -cr "$bundle"

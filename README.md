@@ -1,12 +1,23 @@
 # Granular Drums
 
-Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio, maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion), and includes granular playback controls per pad, a step sequencer, eight factory kits plus an empty Init and your own kit files, MIDI, seamless WAV loop and one-shot export, a mixer with two send channels, a Source mode that keeps more of the recording's own pitch and tone, master character processing, and up to five kit effects (DIODE, PHASER, CHORUS, DELAY, REVERB).
+Granular Drums is a JUCE-based granular drum sampler plugin. It analyzes dropped audio and maps slices across 16 pads with drum roles (kicks, snares, hats, toms and percussion). Any pad can play a one-shot file of your own instead.
 
-![Granular Drums with the Boom Bap kit: the waveform with numbered pads, the kit and output knobs, the 16 pads, the pad panel and the steps](docs/screenshot.png)
+- **Per pad:** granular playback controls, an envelope and a filter, moved by five modulation sources.
+- **Sequencer:** 16 steps with velocity, chance, ratchets and locks.
+- **Kits:** eight factory kits, an empty Init and your own kit files.
+- **Mixer:** two send channels, and a DAW channel for any pad.
+- **Sound:** a Source mode that keeps more of the recording's own pitch and tone, master character processing, and up to five kit effects (DIODE, PHASER, CHORUS, DELAY, REVERB).
+- **Drag out:** the pattern as MIDI, a seamless WAV loop or a WAV per pad, and any pad as a one-shot.
 
-![All pads view: every pad's row of steps, with a dice, mute and solo](docs/screenshot-all-pads.png)
+![Granular Drums with the Boom Bap kit: the waveform with numbered pads, the kit and output knobs, the 16 pads (four with one-shots, marked by a folded corner), the pad panel and the steps](docs/screenshot.png)
 
-![Mixer: a strip per pad, sends A and B with their effects, the returns and Out](docs/screenshot-mixer.png)
+![Files: your sample folders beside the pads, each sound with its wave](docs/screenshot-one-shots.png)
+
+![Modulation: Envelope, LFO 1, LFO 2, Random and Velocity over the chosen pad's knobs](docs/screenshot-modulation.png)
+
+![All pads view: every pad's row of steps in its own colour](docs/screenshot-all-pads.png)
+
+![Mixer: a strip per pad with its DAW channel, sends A and B with their effects, the returns and Out](docs/screenshot-mixer.png)
 
 ![Kit effects: five slots after Out, here DIODE, PHASER, CHORUS, DELAY and REVERB](docs/screenshot-effects.png)
 
