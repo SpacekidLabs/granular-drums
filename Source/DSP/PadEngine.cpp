@@ -229,33 +229,41 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
         return side < channels ? output.getWritePointer (side, start) : nullptr;
     };
 
-    float* const voiceL = voiceOut[0].data();
-    float* const voiceR = voiceOut[1].data();
+    std::array<PadVoice*, std::tuple_size_v<decltype (voices)>> playing;
+    int count = 0;
     for (auto& v : voices)
+        if (v.isActive())
+            playing[(size_t) count++] = &v;
+
+    // The voices stay in their order, and so do the sums
+    for (int first = 0; first < count; first += PadVoice::groupSize)
     {
-        if (! v.isActive())
-            continue;
-        const auto pad = (size_t) v.getPad();
-        Math::clear (voiceL, numSamples);
-        Math::clear (voiceR, numSamples);
-        v.render (voiceL, voiceR, numSamples, kit[pad], { clock.beat + start * clock.beatsPerSample, clock.beatsPerSample });
+        const int group = juce::jmin (PadVoice::groupSize, count - first);
+        PadVoice::render (playing.data() + first, works.data(), group, numSamples, kit, { clock.beat + start * clock.beatsPerSample, clock.beatsPerSample });
+        for (int k = 0; k < group; ++k)
+        {
+            const auto& v = *playing[(size_t) (first + k)];
+            const auto pad = (size_t) v.getPad();
+            const float* const voiceL = works[(size_t) k].out[0];
+            const float* const voiceR = works[(size_t) k].out[1];
 
-        const int channel = voiceChannel[(size_t) (&v - voices.data())];
-        Math::add (destination (channel, 0), voiceL, numSamples);
-        if (auto* right = destination (channel, 1))
-            Math::add (right, voiceR, numSamples);
+            const int channel = voiceChannel[(size_t) (&v - voices.data())];
+            Math::add (destination (channel, 0), voiceL, numSamples);
+            if (auto* right = destination (channel, 1))
+                Math::add (right, voiceR, numSamples);
 
-        const auto l = Math::findMinAndMax (voiceL, numSamples), r = Math::findMinAndMax (voiceR, numSamples);
-        holdPeak (padPeaks[pad], juce::jmax (-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd()));
+            const auto l = Math::findMinAndMax (voiceL, numSamples), r = Math::findMinAndMax (voiceR, numSamples);
+            holdPeak (padPeaks[pad], juce::jmax (-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd()));
 
-        if (sent != nullptr)
-            for (int send = 0; send < 2; ++send)
-            {
-                const float from = sendGain[pad][(size_t) send], to = sendNext[pad][(size_t) send];
-                if (from > 0.0f || to > 0.0f)
-                    for (int ch = 0; ch < 2; ++ch)
-                        sent->addFromWithRamp (2 * send + ch, start, ch == 0 ? voiceL : voiceR, numSamples, from, to);
-            }
+            if (sent != nullptr)
+                for (int send = 0; send < 2; ++send)
+                {
+                    const float from = sendGain[pad][(size_t) send], to = sendNext[pad][(size_t) send];
+                    if (from > 0.0f || to > 0.0f)
+                        for (int ch = 0; ch < 2; ++ch)
+                            sent->addFromWithRamp (2 * send + ch, start, ch == 0 ? voiceL : voiceR, numSamples, from, to);
+                }
+        }
     }
     sendGain = sendNext;
 

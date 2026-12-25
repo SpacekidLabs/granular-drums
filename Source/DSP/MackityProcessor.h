@@ -3,6 +3,8 @@
 #include <JuceHeader.h>
 #include <cmath>
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 
 /**
     Stereo implementation of the Airwindows Mackity DSP algorithm.
@@ -39,12 +41,12 @@ public:
             resetChannel (channel);
 
             // Initialize fpd deterministically to prevent static initializer load issues
-            fpd[channel] = (uint32_t) (17 + channel * 1000);
-            while (fpd[channel] < 16386)
+            channels[channel].fpd = (uint32_t) (17 + channel * 1000);
+            while (channels[channel].fpd < 16386)
             {
-                fpd[channel] ^= fpd[channel] << 13;
-                fpd[channel] ^= fpd[channel] >> 17;
-                fpd[channel] ^= fpd[channel] << 5;
+                channels[channel].fpd ^= channels[channel].fpd << 13;
+                channels[channel].fpd ^= channels[channel].fpd >> 17;
+                channels[channel].fpd ^= channels[channel].fpd << 5;
             }
         }
         for (auto& f : weighting)
@@ -97,44 +99,10 @@ public:
         const Coefficients a (biquadCutoff, 0.431684981684982);
         const Coefficients b (biquadCutoff, 1.1582298);
 
-        for (int i = 0; i < numSamples; ++i)
-        {
-            double dry[2] = {}, wet[2] = {};
-            for (int channel = 0; channel < numChannels; ++channel)
-            {
-                dry[channel] = buffer.getSample (channel, i);
-                wet[channel] = processSample (channel, dry[channel], inTrim, iirAmountA, iirAmountB, a, b);
-            }
-
-            // Energies as the ear weighs them, over the last moments
-            double dryEnergy = 0.0, wetEnergy = 0.0;
-            for (int channel = 0; channel < numChannels; ++channel)
-            {
-                const double d = weighting[channel].process (dry[channel]);
-                const double w = weighting[channel + 2].process (wet[channel]);
-                dryEnergy += d * d;
-                wetEnergy += w * w;
-            }
-            dryLevel = dryLevel * matchDecay + dryEnergy;
-            wetLevel = wetLevel * matchDecay + wetEnergy;
-            matchStarted = true;
-
-            // A little of the expected ratio steadies the first samples of a hit out of silence
-            const double prior = 1.0e-3;
-            const double gain = std::sqrt ((dryLevel + prior) / (wetLevel + prior / (expectedGain * expectedGain)));
-            smoothedGain += (gain - smoothedGain) * gainSmoothing;
-
-            wetMix = juce::jlimit (0.0f, 1.0f, wetMix + (target > wetMix ? fadeStep : -fadeStep));
-            if (std::abs (target - wetMix) < fadeStep)
-                wetMix = target;
-            outputGain += (outputParam - outputGain) * (float) gainSmoothing;
-
-            for (int channel = 0; channel < numChannels; ++channel)
-            {
-                const double mixed = dry[channel] + (wet[channel] * smoothedGain - dry[channel]) * wetMix;
-                buffer.setSample (channel, i, (float) (mixed * outputGain));
-            }
-        }
+        if (numChannels == 2)
+            run<2> (buffer, numSamples, inTrim, iirAmountA, iirAmountB, a, b, target, outputParam);
+        else if (numChannels == 1)
+            run<1> (buffer, numSamples, inTrim, iirAmountA, iirAmountB, a, b, target, outputParam);
     }
 
 private:
@@ -221,56 +189,141 @@ private:
         return std::sqrt (in / std::max (out, 1.0e-12));
     }
 
-    double processSample (int channel, double inputSample, double inTrim, double iirAmountA, double iirAmountB,
-                          const Coefficients& a, const Coefficients& b)
+    // What one channel carries from sample to sample
+    struct Channel
     {
-        if (std::abs (inputSample) < 1.18e-23)
-            inputSample = fpd[channel] * 1.18e-17;
+        double iirSampleA = 0.0, iirSampleB = 0.0;
+        BiquadState biquadA, biquadB;
+        uint32_t fpd = 1;
 
-        // IIR filter stage A (Low Frequency Roll-off)
-        double& iirA = iirSampleA[channel];
-        if (std::abs (iirA) < 1.18e-37)
-            iirA = 0.0;
-        iirA = iirA * (1.0 - iirAmountA) + inputSample * iirAmountA;
-        inputSample = (inputSample - iirA) * inTrim;
+        double process (double inputSample, double inTrim, double iirAmountA, double iirAmountB, const Coefficients& a, const Coefficients& b)
+        {
+            if (std::abs (inputSample) < 1.18e-23)
+                inputSample = fpd * 1.18e-17;
 
-        // Saturation (Mackie Mixer overdrive model) between two biquads
-        inputSample = biquadA[channel].process (inputSample, a);
-        inputSample = shape (inputSample);
-        inputSample = biquadB[channel].process (inputSample, b);
+            // IIR filter stage A (Low Frequency Roll-off)
+            if (std::abs (iirSampleA) < 1.18e-37)
+                iirSampleA = 0.0;
+            iirSampleA = iirSampleA * (1.0 - iirAmountA) + inputSample * iirAmountA;
+            inputSample = (inputSample - iirSampleA) * inTrim;
 
-        double& iirB = iirSampleB[channel];
-        if (std::abs (iirB) < 1.18e-37)
-            iirB = 0.0;
-        iirB = iirB * (1.0 - iirAmountB) + inputSample * iirAmountB;
-        inputSample -= iirB;
+            // Saturation (Mackie Mixer overdrive model) between two biquads
+            inputSample = biquadA.process (inputSample, a);
+            inputSample = shape (inputSample);
+            inputSample = biquadB.process (inputSample, b);
 
-        // 32-bit floating point dither
-        int expon;
-        std::frexp (inputSample, &expon);
-        uint32_t& f = fpd[channel];
-        f ^= f << 13;
-        f ^= f >> 17;
-        f ^= f << 5;
-        return inputSample + (double (f) - 2147483647.0) * 5.5e-36 * std::ldexp (1.0, std::clamp (expon + 62, -1000, 1000));
+            if (std::abs (iirSampleB) < 1.18e-37)
+                iirSampleB = 0.0;
+            iirSampleB = iirSampleB * (1.0 - iirAmountB) + inputSample * iirAmountB;
+            inputSample -= iirSampleB;
+
+            // 32-bit floating point dither
+            fpd ^= fpd << 13;
+            fpd ^= fpd >> 17;
+            fpd ^= fpd << 5;
+            return inputSample + (double (fpd) - 2147483647.0) * 5.5e-36 * powerOfTwo (std::clamp (exponentOf (inputSample) + 62, -1000, 1000));
+        }
+    };
+
+    // What std::frexp gives, read off the number itself
+    static int exponentOf (double x)
+    {
+        const int bits = (int) (std::bit_cast<uint64_t> (x) >> 52) & 0x7ff;
+        if (bits != 0 && bits != 0x7ff)
+            return bits - 1022;
+        int exponent = 0; // zero and the odd ones
+        std::frexp (x, &exponent);
+        return exponent;
+    }
+
+    // std::ldexp (1.0, n), for n from -1022 to 1023
+    static double powerOfTwo (int n) { return std::bit_cast<double> ((uint64_t) (n + 1023) << 52); }
+
+    // The whole block with everything that is carried over in locals
+    template <int numChannels>
+    void run (juce::AudioBuffer<float>& buffer, int numSamples, double inTrim, double iirAmountA, double iirAmountB,
+              const Coefficients a, const Coefficients b, float target, float outputParam)
+    {
+        float* data[numChannels];
+        Channel state[numChannels];
+        Weighting dryWeight[numChannels], wetWeight[numChannels];
+        for (int channel = 0; channel < numChannels; ++channel)
+        {
+            data[channel] = buffer.getWritePointer (channel);
+            state[channel] = channels[channel];
+            dryWeight[channel] = weighting[channel];
+            wetWeight[channel] = weighting[channel + 2];
+        }
+        double dryNow = dryLevel, wetNow = wetLevel, gainNow = smoothedGain;
+        const double fall = matchDecay, follow = gainSmoothing;
+        float mixNow = wetMix, outNow = outputGain;
+        const float fade = fadeStep;
+
+        // A little of the expected ratio steadies the first samples of a hit out of silence
+        const double prior = 1.0e-3;
+        const double expected = prior / (expectedGain * expectedGain);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            double dry[numChannels], wet[numChannels];
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                dry[channel] = data[channel][i];
+                wet[channel] = state[channel].process (dry[channel], inTrim, iirAmountA, iirAmountB, a, b);
+            }
+
+            // Energies as the ear weighs them, over the last moments
+            double dryEnergy = 0.0, wetEnergy = 0.0;
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                const double d = dryWeight[channel].process (dry[channel]);
+                const double w = wetWeight[channel].process (wet[channel]);
+                dryEnergy += d * d;
+                wetEnergy += w * w;
+            }
+            dryNow = dryNow * fall + dryEnergy;
+            wetNow = wetNow * fall + wetEnergy;
+
+            const double gain = std::sqrt ((dryNow + prior) / (wetNow + expected));
+            gainNow += (gain - gainNow) * follow;
+
+            mixNow = juce::jlimit (0.0f, 1.0f, mixNow + (target > mixNow ? fade : -fade));
+            if (std::abs (target - mixNow) < fade)
+                mixNow = target;
+            outNow += (outputParam - outNow) * (float) follow;
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                const double mixed = dry[channel] + (wet[channel] * gainNow - dry[channel]) * mixNow;
+                data[channel][i] = (float) (mixed * outNow);
+            }
+        }
+
+        for (int channel = 0; channel < numChannels; ++channel)
+        {
+            channels[channel] = state[channel];
+            weighting[channel] = dryWeight[channel];
+            weighting[channel + 2] = wetWeight[channel];
+        }
+        dryLevel = dryNow;
+        wetLevel = wetNow;
+        smoothedGain = gainNow;
+        wetMix = mixNow;
+        outputGain = outNow;
+        matchStarted = matchStarted || numSamples > 0;
     }
 
     void resetChannel (int channel)
     {
-        iirSampleA[channel] = 0.0;
-        iirSampleB[channel] = 0.0;
-        biquadA[channel] = {};
-        biquadB[channel] = {};
+        const auto fpd = channels[channel].fpd; // the dither goes on
+        channels[channel] = {};
+        channels[channel].fpd = fpd;
         dryLevel = wetLevel = 0.0;
         matchStarted = false;
     }
 
     double sampleRate = 44100.0;
-    double iirSampleA[2] = {};
-    double iirSampleB[2] = {};
-    BiquadState biquadA[2];
-    BiquadState biquadB[2];
-    uint32_t fpd[2] = { 1, 1 };
+    Channel channels[2];
 
     Weighting weighting[4]; // dry left and right, wet left and right
     double matchDecay = 0.0;

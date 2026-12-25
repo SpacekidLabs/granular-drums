@@ -882,7 +882,11 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& hostBuffer,
         modulation.refresh (blockModulation, blockModulationVersion);
         blockKit = kitSettings.read();
         for (size_t pad = 0; pad < blockKit.size(); ++pad)
-            blockKit[pad].modulation = blockModulation[pad].any() ? &blockModulation[pad] : nullptr;
+        {
+            const auto moving = blockModulation[pad].sources();
+            blockKit[pad].modulation = moving != 0 ? &blockModulation[pad] : nullptr;
+            blockKit[pad].modulationSources = moving;
+        }
     }
     padEngine.process (buffer, blockEvents, blockKit, sends.isEmpty() ? nullptr : &sentAudio, modClock, &channels, padsStandStill);
     sends.process (buffer, sentAudio, transport, blockSoloed, &channels);

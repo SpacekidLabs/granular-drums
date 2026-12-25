@@ -71,6 +71,7 @@ struct PadSettings
     float sampleGrains = 0.0f; // in place of directToGrains
 
     const PadModulation* modulation = nullptr; // null: nothing moves
+    juce::uint32 modulationSources = 31;       // which of its sources move anything: a bit for each
 };
 
 // What one sequencer step can set for its hit, in place of the pad's own setting.

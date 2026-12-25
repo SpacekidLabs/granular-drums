@@ -8,7 +8,7 @@
 using namespace gdtest;
 
 // So that two builds can be compared, in cost and bit for bit:
-// --speed [--only=text] [--quick]   every scenario's cost and a fingerprint of every sample it played
+// --speed [--only=text] [--quick] [--seconds=n]   every scenario's cost and a fingerprint of every sample it played
 // --speed --fuzz=0 --to=90          the fingerprints of random kits, knobs, effects, block sizes and rates
 // --speed --window, --speed --memory
 namespace
@@ -58,6 +58,50 @@ void put (Rig& rig, int slot, int type, int mode = -1)
         rig.set (fx::paramId ("fxMode", slot), (float) mode);
 }
 
+// A one-shot of its own on every nth pad, as long as a real one
+void giveOneShots (Rig& rig, int every, float grains)
+{
+    auto hit = noise (1.5, 44100.0, 0.5f, 2, 3);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < hit.getNumSamples(); ++i)
+            hit.setSample (ch, i, hit.getSample (ch, i) * std::exp (-3.0f * (float) i / 44100.0f));
+    const auto file = writeWav ("speed-hit.wav", hit, 44100.0, 24);
+    for (int p = 0; p < numPads; p += every)
+    {
+        rig.proc.loadPadSound (p, file);
+        rig.set ("sampleGrains" + juce::String (p), grains);
+    }
+    pumpMessages (50);
+}
+
+// Every source on some knobs, or on all of them
+void modulate (Rig& rig, bool everything)
+{
+    for (int p = 0; p < numPads; ++p)
+        rig.proc.changeModulation (p, [&] (PadModulation& m)
+        {
+            m.of (ModSource::lfo1, StepLock::cutoff) = 0.3f;
+            m.of (ModSource::envelope, StepLock::pitch) = 0.1f;
+            m.of (ModSource::random, StepLock::pan) = 0.4f;
+            if (everything)
+                for (int s = 0; s < numModSources; ++s)
+                    for (int t = 0; t < numModTargets; ++t)
+                        m.of ((ModSource) s, (StepLock) t) = 0.07f * (float) ((s * 5 + t * 3 + p) % 7 - 3);
+        });
+}
+
+void openChannels (Rig& rig)
+{
+    auto layout = rig.proc.getBusesLayout();
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        layout.outputBuses.getReference (i) = juce::AudioChannelSet::stereo();
+    rig.proc.setBusesLayout (layout);
+    rig.proc.prepareToPlay (rig.sampleRate, rig.blockSize);
+    rig.everyOutput = true;
+    for (int p = 0; p < numPads; ++p)
+        rig.set (GranularDrumsProcessor::channelParameter (p), (float) (p % 5 == 0 ? 0 : p + 1));
+}
+
 std::vector<Scenario> scenarios()
 {
     std::vector<Scenario> s;
@@ -80,6 +124,12 @@ std::vector<Scenario> scenarios()
             r.set ("grainSize" + n, 80.0f);
         }
     } });
+    s.push_back ({ "one-shots", [] (Rig& r) { giveOneShots (r, 1, 0.0f); } });
+    s.push_back ({ "one-shots with grains", [] (Rig& r) { giveOneShots (r, 1, 0.5f); } });
+    s.push_back ({ "modulation, three knobs", [] (Rig& r) { modulate (r, false); } });
+    s.push_back ({ "modulation, every knob", [] (Rig& r) { modulate (r, true); } });
+    s.push_back ({ "modulation, one-shots, block 64", [] (Rig& r) { giveOneShots (r, 2, 0.3f); modulate (r, true); }, 48000.0, 64 });
+    s.push_back ({ "pads on DAW channels", [] (Rig& r) { openChannels (r); } });
     s.push_back ({ "pads, knobs moving", {}, 48000.0, 256, [] (Rig& r, int b)
     {
         const float x = (float) (b % 64) / 64.0f;
@@ -135,7 +185,8 @@ struct Watch : juce::CachedComponentImage
 int runSpeed (const juce::ArgumentList& args)
 {
     const auto only = args.getValueForOption ("--only");
-    const double seconds = args.containsOption ("--quick") ? 4.0 : 10.0;
+    const double asked = args.getValueForOption ("--seconds").getDoubleValue(); // long enough for a profiler
+    const double seconds = asked > 0.0 ? asked : args.containsOption ("--quick") ? 4.0 : 10.0;
 
     if (args.containsOption ("--window"))
     {
@@ -151,10 +202,15 @@ int runSpeed (const juce::ArgumentList& args)
         editor.setVisible (true);
         using Page = GranularDrumsEditor::Page;
         juce::Image image (juce::Image::RGB, editor.getWidth() * 2, editor.getHeight() * 2, true);
-        for (const auto& [name, page, all] : { std::tuple { "Pads", Page::pads, false }, { "All pads", Page::pads, true }, { "Mixer", Page::mixer, false }, { "Effects", Page::effects, false } })
+        using Mode = SequencerGridComponent::EditMode;
+        modulate (rig, false);
+        for (const auto& [name, page, all, mode] : { std::tuple { "Pads", Page::pads, false, Mode::steps }, { "All pads", Page::pads, true, Mode::steps }, { "Velocity", Page::pads, false, Mode::velocity },
+                                                     { "Locks", Page::pads, false, Mode::locks }, { "All locks", Page::pads, true, Mode::locks }, { "Mod", Page::pads, false, Mode::mod },
+                                                     { "Mod, open", Page::pads, true, Mode::mod }, { "Mixer", Page::mixer, false, Mode::steps }, { "Effects", Page::effects, false, Mode::steps } })
         {
             editor.showPage (page);
             editor.getSequencer().setAllPads (all);
+            editor.getSequencer().setEditMode (mode);
             pumpMessages (100);
             const auto draw = [&] (const juce::RectangleList<int>& area)
             {
@@ -276,6 +332,39 @@ int runSpeed (const juce::ArgumentList& args)
                     effects.push_back (parameter);
                 if (random.nextInt (3) == 0)
                     turn (parameter);
+            }
+            // From 1000 on with what came after 0.8.0: one-shots, modulation and the DAW channels
+            if (seed >= 1000)
+            {
+                if (random.nextInt (3) == 0)
+                    giveOneShots (rig, 1 + random.nextInt (4), random.nextFloat());
+                if (random.nextInt (4) != 0)
+                    for (int p = 0; p < numPads; ++p)
+                        rig.proc.changeModulation (p, [&] (PadModulation& m)
+                        {
+                            for (auto& source : m.amount)
+                                for (auto& a : source)
+                                    if (random.nextInt (4) == 0)
+                                        a = random.nextFloat() * 2.0f - 1.0f;
+                            for (int k = 0; k < numModKnobs; ++k)
+                                if (const int choices = modKnobInfo ((ModKnob) k).choices; random.nextBool())
+                                    m.knob[(size_t) k] = choices > 0 ? (float) random.nextInt (choices) : random.nextFloat();
+                        });
+                if (random.nextBool())
+                    openChannels (rig);
+                if (random.nextBool())
+                {
+                    rig.proc.randomizePattern();
+                    for (int k = 0; k < 40; ++k)
+                    {
+                        const int pad = random.nextInt (numPads), at = random.nextInt (numSteps);
+                        auto step = rig.proc.getSequencerStep (pad, at);
+                        const auto lock = (StepLock) random.nextInt (numStepLocks);
+                        step.on = true;
+                        step.locks[lock] = modFromKnob (lock, random.nextFloat());
+                        rig.proc.setSequencerStep (pad, at, step);
+                    }
+                }
             }
             const int slots = random.nextInt (4) == 0 ? 0 : fx::numAllSlots;
             for (int i = 0; i < slots; ++i)

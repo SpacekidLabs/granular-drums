@@ -34,8 +34,34 @@ public:
     void fadeOut();
     void stop();
 
-    // Adds to the output. The clock is at the first of the samples
-    void render (float* left, float* right, int numSamples, const PadSettings&, const ModClock& = {});
+    // Up to this many voices go through their filters side by side: each sample of a filter waits for
+    // the one before it, and in that time the processor can do the others'
+    static constexpr int groupSize = 4;
+    static constexpr int longestPiece = 512;
+
+    // One voice's share of a block, between its two halves
+    struct Work
+    {
+        // The settings from a sample on, to the next one's
+        struct Step
+        {
+            double g = 0.0, dampingPlusG[2] = {}, a1[2] = {}; // the filter's, by stage
+            double bodyStep = 0.0, bodyTarget = 0.0, drive = 0.0, gain[2] = {};
+        };
+        float in[2][longestPiece];     // the sample and its grains
+        double amp[longestPiece];
+        float fade[longestPiece];      // of a voice that has to go, else 1
+        float ownFade[longestPiece];   // at the end of a one-shot
+        juce::uint16 stepAt[longestPiece];
+        Step steps[longestPiece];
+        int numSteps = 0, made = 0;    // samples; fewer than asked for if the hit ended
+        bool ended = false;
+        float out[2][longestPiece];    // what it plays
+    };
+
+    // The next samples of up to groupSize voices into their Work's out. The clock is at the first of
+    // them; settings are the kit's, by pad
+    static void render (PadVoice* const* voices, Work* works, int count, int numSamples, const KitSettings&, const ModClock& = {});
 
     // How long a hit can last at most, with its modulation; ownSeconds is the length of a one-shot
     // of the pad's own, or 0
@@ -63,8 +89,11 @@ private:
         float panR = 1.0f;
     };
 
-    void renderPart (float* left, float* right, int numSamples, PadSettings);
-    PadModulation::Values modulationNow (const PadModulation&, int at, double beat) const; // at: samples since the hit
+    void collect (Work&, int numSamples, const PadSettings&, const ModClock&); // the first half: envelopes, sample and grains
+    void collectPart (Work&, int numSamples, PadSettings);
+    template <int lanes> static void finish (PadVoice* const*, Work* const*, int numSamples); // the second: from the filter on
+    PadModulation::Values modulationNow (const PadModulation&, juce::uint32 sources, int at, double beat); // at: samples since the hit
+    const double* gainsFor (const PadSettings&);
     void findRegion (const PadSettings&);
 
     // Scaled by the Variation knob, so it's zero when that is
@@ -73,8 +102,7 @@ private:
 
     // What the pad says, in its sound's character
     void applyCharacter (PadSettings&) const;
-    double sourceBody() const;
-    void advanceSourceBody();
+    void sourceBody (const Work&, int from, int count, double* sum);
 
     void spawnGrain (double startPos, double rate, const PadSettings&);
 
@@ -128,6 +156,18 @@ private:
     // From filterG and the resonance, by filter stage: the damping plus g, and 1 / (1 + g (g + damping))
     double filterDampingPlusG[2] = {};
     double filterA1[2] = {};
+
+    // The same for the whole hit
+    double smoothing = 1.0, controlSmoothing = 1.0; // of levels while they are moved
+    double punchCoeff = 1.0;
+    double shapePitchRatio = 1.0;
+
+    // What the last step was worked out from: the same again needs no working out
+    double knownSemitones = 0.0, knownRatio = 0.0; // a ratio is never 0
+    double knownOctaves = 0.0, knownCutoff = -1.0, knownResonance = 0.0;
+    float knownLevel = -1.0f, knownPan = 0.0f;
+    double knownGain[2] = {};
+    ModulationMemo modulationMemo;
 
     float velocityGain = 1.0f;
     double velocityDarkening = 0.0;

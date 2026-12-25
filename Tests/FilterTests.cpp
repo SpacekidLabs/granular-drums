@@ -157,7 +157,7 @@ public:
                 {
                     const double x = 0.4 * std::sin (juce::MathConstants<double>::twoPi * 250.0 * i / 48000.0);
                     double out[2] = { x, x };
-                    d.process (out);
+                    d.process (&out, 1, drive);
                     b.setSample (0, i, (float) out[0]);
                 }
                 Spectrum s (b, 8192, 13, 48000.0);

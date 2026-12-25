@@ -151,27 +151,60 @@ std::array<float, numModKnobs> PadModulation::defaultKnobs()
     return k;
 }
 
-bool PadModulation::any() const
+bool PadModulation::any() const { return sources() != 0; }
+
+juce::uint32 PadModulation::sources() const
 {
-    for (const auto& source : amount)
-        for (float a : source)
+    juce::uint32 bits = 0;
+    for (size_t source = 0; source < amount.size(); ++source)
+        for (float a : amount[source])
             if (! juce::exactlyEqual (a, 0.0f))
-                return true;
-    return false;
+                bits |= 1u << source;
+    return bits;
 }
 
-void PadModulation::apply (PadSettings& s, const Values& now) const
+float ModulationMemo::moved (StepLock target, float now, float by)
 {
+    const float at = position[(size_t) target].of (now, [target] (float v) { return modToKnob (target, v); }) + by;
+    return value[(size_t) target].of (at, [target] (float p) { return modFromKnob (target, p); });
+}
+
+// modEnvelope and modVelocity, with their knobs' powers kept
+float ModulationMemo::envelope (const PadModulation& m, double seconds)
+{
+    const float length = m[ModKnob::envLength];
+    if (! juce::exactlyEqual (length, envelopeLength))
+    {
+        envelopeSeconds = modEnvelopeSeconds (length);
+        envelopeLength = length;
+    }
+    const auto progress = (float) juce::jlimit (0.0, 1.0, seconds / envelopeSeconds);
+    const float power = 2.0f * envelopePower.of (m[ModKnob::envCurve], curvePower);
+    return m[ModKnob::envShape] > 0.5f ? std::pow (progress, power) : std::pow (1.0f - progress, power);
+}
+
+float ModulationMemo::velocity (const PadModulation& m, float hitVelocity)
+{
+    const float floor = m[ModKnob::velocityFloor];
+    const float shaped = velocityPower.of (m[ModKnob::velocityCurve], [hitVelocity] (float curve) { return std::pow (juce::jlimit (0.0f, 1.0f, hitVelocity), curvePower (curve)); });
+    return floor + (1.0f - floor) * shaped;
+}
+
+void PadModulation::apply (PadSettings& s, const Values& now, ModulationMemo& memo) const
+{
+    std::array<float, numModTargets> moves {};
+    for (size_t source = 0; source < numModSources; ++source)
+        for (size_t t = 0; t < moves.size(); ++t)
+            moves[t] += amount[source][t] * now[source];
+
     for (int t = 0; t < numModTargets; ++t)
     {
-        float move = 0.0f;
-        for (size_t source = 0; source < numModSources; ++source)
-            move += amount[source][(size_t) t] * now[source];
+        const float move = moves[(size_t) t];
         if (juce::exactlyEqual (move, 0.0f))
             continue;
 
         const auto target = (StepLock) t;
-        auto moved = [&] (float value) { return modFromKnob (target, modToKnob (target, value) + move); };
+        auto moved = [&] (float value) { return memo.moved (target, value, move); };
         switch (target)
         {
             case StepLock::pitch:        s.pitch = moved (s.pitch); break;
@@ -186,7 +219,10 @@ void PadModulation::apply (PadSettings& s, const Values& now) const
             case StepLock::cutoff:       s.cutoff = moved (s.cutoff); break;
             case StepLock::resonance:    s.resonance = moved (s.resonance); break;
             case StepLock::drive:        s.drive = moved (s.drive); break;
-            case StepLock::level:        s.level = juce::Decibels::decibelsToGain (moved (juce::Decibels::gainToDecibels (s.level, silentLevelDb)), silentLevelDb); break;
+            case StepLock::level:
+                s.level = memo.levelGain.of (moved (memo.levelDb.of (s.level, [] (float gain) { return juce::Decibels::gainToDecibels (gain, silentLevelDb); })),
+                                             [] (float db) { return juce::Decibels::decibelsToGain (db, silentLevelDb); });
+                break;
             case StepLock::pan:          s.pan = moved (s.pan); break;
         }
     }

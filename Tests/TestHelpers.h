@@ -200,11 +200,12 @@ struct Rig
 
     Buffer render (int numSamples, std::vector<MidiHit> hits = {})
     {
-        Buffer out (2, numSamples);
+        const int channels = everyOutput ? proc.getTotalNumOutputChannels() : 2;
+        Buffer out (channels, numSamples);
         for (int pos = 0; pos < numSamples; pos += blockSize)
         {
             const int n = juce::jmin (blockSize, numSamples - pos);
-            Buffer block (2, n);
+            Buffer block (channels, n);
             block.clear();
             juce::MidiBuffer midi;
             for (auto& h : hits)
@@ -213,7 +214,7 @@ struct Rig
             if (beforeBlock)
                 beforeBlock (pos, n);
             proc.processBlock (block, midi);
-            for (int ch = 0; ch < 2; ++ch)
+            for (int ch = 0; ch < channels; ++ch)
                 out.copyFrom (ch, pos, block, ch, 0, n);
         }
         return out;
@@ -230,5 +231,6 @@ struct Rig
     double sampleRate;
     int blockSize;
     std::function<void (int, int)> beforeBlock;
+    bool everyOutput = false; // render() gives the DAW channels too
 };
 }

@@ -105,9 +105,9 @@ private:
     std::array<juce::uint32, numPads> hitCount {};
     std::array<float, numPads> walk {}; // the Random source's, a little further with every hit
 
-    // Each voice is rendered here first, then added to the output and to the sends
-    static constexpr int pieceSize = 512;
-    std::array<std::array<float, pieceSize>, 2> voiceOut;
+    // The voices are rendered here first, a few at a time, then added to the output and to the sends
+    static constexpr int pieceSize = PadVoice::longestPiece;
+    std::array<PadVoice::Work, PadVoice::groupSize> works;
     std::array<std::array<float, 2>, numPads> sendGain {}; // as they are now: a move takes about 5 ms
     bool freshSends = true;
     std::array<std::atomic<float>, numPads> padPeaks {};
