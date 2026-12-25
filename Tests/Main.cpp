@@ -12,6 +12,7 @@ int main (int argc, char* argv[])
     // No update checks from the tests, unless one is asked for
     if (juce::SystemStats::getEnvironmentVariable ("SPACEKIDLABS_UPDATE_TEST", {}).isEmpty())
         setenv ("SPACEKIDLABS_UPDATE_OFF", "1", 1);
+    GranularDrumsProcessor::newOnesPlayForTests = false; // a test turns Play on itself, whatever you chose
 
     if (args.containsOption ("--write-fixture"))
     {
@@ -358,6 +359,40 @@ int main (int argc, char* argv[])
                 shoot();
             }
             return 0;
+        }
+        if (args.containsOption ("--popup")) // the real menu of a button, by its text: --popup=Play:file.png
+        {
+            const auto wanted = args.getValueForOption ("--popup");
+            std::function<juce::TextButton* (juce::Component&)> find = [&] (juce::Component& c) -> juce::TextButton*
+            {
+                for (auto* child : c.getChildren())
+                {
+                    if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == wanted.upToFirstOccurrenceOf (":", false, false))
+                        return b;
+                    if (auto* b = find (*child))
+                        return b;
+                }
+                return nullptr;
+            };
+            auto* button = find (*editor);
+            if (button == nullptr)
+                return 1;
+            auto& desktop = juce::Desktop::getInstance();
+            const int before = desktop.getNumComponents();
+            const auto now = juce::Time::getCurrentTime();
+            static_cast<juce::Component*> (button)->mouseDown ({ desktop.getMainMouseSource(), { 5.0f, 5.0f }, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, button, button, now, { 5.0f, 5.0f }, now, 1, false });
+            if (desktop.getNumComponents() == before && button->onClick)
+                button->onClick();
+            if (desktop.getNumComponents() == before)
+                return 1;
+            auto* menu = desktop.getComponent (desktop.getNumComponents() - 1);
+            std::cout << "menu " << menu->getWidth() << " x " << menu->getHeight() << "\n";
+            const auto picture = menu->createComponentSnapshot (menu->getLocalBounds(), true, 2.0f);
+            const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (wanted.fromFirstOccurrenceOf (":", false, false));
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (picture, out);
+            juce::PopupMenu::dismissAllActiveMenus();
         }
         if (args.containsOption ("--menu"))
         {

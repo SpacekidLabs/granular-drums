@@ -307,6 +307,8 @@ void GranularDrumsProcessor::handleAsyncUpdate()
         if (std::exchange (randomPadsWhenLoaded, false))
         {
             _randomizeAllPads();
+            if (randomPatternWhenLoaded) // not before, or the old kit would play it for a moment
+                _randomizePattern();
             apvts.state.setProperty (kitNameProperty, "Random: " + result.sample->name, nullptr);
         }
     }
@@ -557,6 +559,11 @@ int GranularDrumsProcessor::_createPadSoundSeed()
     return 1 + random.nextInt (0x3fffffff);
 }
 
+bool GranularDrumsProcessor::newOnesPlay()
+{
+    return newOnesPlayForTests.value_or (GranularDrumsEditor::playFile().loadFileAsString().trim() != "off");
+}
+
 void GranularDrumsProcessor::randomizeAllPads()
 {
     _rememberKit();
@@ -571,7 +578,7 @@ void GranularDrumsProcessor::_randomizeAllPads()
             _randomizePad (i);
 }
 
-void GranularDrumsProcessor::randomizeKitAndSound()
+void GranularDrumsProcessor::randomizeKitAndSound (bool andPattern)
 {
     const auto names = getFactorySounds();
     const auto now = getSample();
@@ -581,17 +588,20 @@ void GranularDrumsProcessor::randomizeKitAndSound()
             others.add (i);
 
     // Without the factory sounds it can still roll the pads
+    _rememberKit (andPattern);
     if (others.isEmpty())
     {
-        randomizeAllPads();
+        _randomizeAllPads();
+        if (andPattern)
+            _randomizePattern();
         return;
     }
 
-    _rememberKit();
     const int pick = others[random.nextInt (others.size())];
     const auto file = getFactorySoundFolder().getChildFile (names[pick] + ".flac");
     untouched = false;
     randomPadsWhenLoaded = true;
+    randomPatternWhenLoaded = andPattern;
     analysisEngine.startAnalysis (file, names[pick]);
 }
 
@@ -2151,10 +2161,12 @@ void GranularDrumsProcessor::_rememberPattern()
 }
 
 // What a random roll of the pads or the sound changes
-void GranularDrumsProcessor::_rememberKit()
+void GranularDrumsProcessor::_rememberKit (bool andPattern)
 {
     UndoPoint point;
     point.hasKit = true;
+    if (andPattern)
+        point.pattern = sequencer.getPattern();
     {
         const juce::ScopedLock lock (kitLock);
         point.sample = sample;
@@ -2317,6 +2329,11 @@ void GranularDrumsProcessor::clearPattern()
 void GranularDrumsProcessor::randomizePattern()
 {
     _rememberPattern();
+    _randomizePattern();
+}
+
+void GranularDrumsProcessor::_randomizePattern()
+{
     const juce::ScopedLock lock (kitLock);
     const auto rolled = PatternTools::randomPattern (patternDensity, random);
     Pattern pattern;

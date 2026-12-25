@@ -281,6 +281,42 @@ public:
             expect (loop.getMagnitude (0, loop.getNumSamples()) > 0.05f, "the loop is silent");
         }
 
+        beginTest ("Random with the pattern: they change together when the sound arrives, and one Undo brings all back");
+        {
+            for (bool too : { true, false })
+            {
+                Rig rig (48000.0, 512);
+                rig.proc.randomizePattern();
+                rig.render (512);
+                const auto pattern = rig.proc.getPattern();
+                const auto sound = rig.proc.getSample();
+                const auto region = rig.proc.getPadRegion (3).sampleIndex;
+                std::array<float, 2> knobs { rig.get ("pitch3"), rig.get ("decay3") };
+                rig.proc.randomizeKitAndSound (too);
+                expect (rig.proc.getPattern() == pattern, "not before the sound is there");
+                for (int i = 0; i < 100 && rig.proc.getSample() == sound; ++i)
+                    pumpMessages (50);
+                expect (rig.proc.getSample() != sound);
+                expect ((rig.proc.getPattern() == pattern) != too);
+                int hits = 0;
+                for (const auto& row : rig.proc.getPattern())
+                    for (const auto& step : row)
+                        hits += step.on ? 1 : 0;
+                expect (hits > 0);
+                rig.proc.undo();
+                expect (rig.proc.getPattern() == pattern && rig.proc.getSample() == sound);
+                expectEquals (rig.proc.getPadRegion (3).sampleIndex, region);
+                expectWithinAbsoluteError (rig.get ("pitch3"), knobs[0], 0.001f);
+                expectWithinAbsoluteError (rig.get ("decay3"), knobs[1], 0.001f);
+
+                // Undone while it still loads: nothing changes any more
+                rig.proc.randomizeKitAndSound (too);
+                rig.proc.undo();
+                pumpMessages (1500);
+                expect (rig.proc.getPattern() == pattern && rig.proc.getSample() == sound);
+            }
+        }
+
         beginTest ("A row's dice always gives that pad hits, and new ones");
         {
             Rig rig (48000.0, 512);

@@ -138,8 +138,8 @@ public:
     void updateActiveSlices (bool isNewFileLoaded = false);
     void randomizeAllPads();
     void randomizePad (int padIndex);
-    // The header's random button: a random factory sound, then new pads (#36)
-    void randomizeKitAndSound();
+    // The header's random button: a random factory sound, then new pads (#36), and with them a new pattern
+    void randomizeKitAndSound (bool andPattern = false);
     void setPadRegion (int padIndex, const RegionMarker& region); // for making kits
     bool isPadPlaying (int padIndex) const { return padEngine.isPadPlaying (padIndex); }
 
@@ -156,6 +156,9 @@ public:
     void setPattern (const Pattern& p) { sequencer.setPattern (p); _stateChanged(); }
     bool isSequencerPlaying() const { return sequencerPlaying; }
     void setSequencerPlaying (bool play) { sequencerPlaying = play; _stateChanged(); }
+    // Whether Play is on in a new instance, as chosen in its button's menu; a saved session keeps its own
+    static bool newOnesPlay();
+    static inline std::optional<bool> newOnesPlayForTests;
     double getSequencerBpm() const { return sequencerBpm; }
     void setSequencerBpm (double bpm) { sequencerBpm = bpm; _stateChanged(); }
     int getCurrentActiveStep() const { return sequencer.getCurrentStep(); }
@@ -347,8 +350,9 @@ private:
     void _setPadKinds (const std::array<int, numPads>&);
     static std::array<int, numPads> _readPadKinds (const juce::ValueTree& state);
     void _rememberPattern();
-    void _rememberKit();
+    void _rememberKit (bool andPattern = false);
     void _randomizeAllPads();
+    void _randomizePattern();
     void _randomizePad (int padIndex);
     juce::ValueTree _createSequencerState() const;
     juce::ValueTree _createState();
@@ -412,6 +416,7 @@ private:
     SampleData::Ptr sample;
     PadSlot padSlots[numPads];
     bool randomPadsWhenLoaded = false; // a sound picked by the random button
+    bool randomPatternWhenLoaded = false; // with those pads
     juce::String loadError;
     juce::Random random;
     std::atomic<int> kitVersion { 0 };
@@ -420,7 +425,7 @@ private:
     StepSequencer sequencer;
     std::array<std::atomic<float>*, numPads> muteParams {}, soloParams {};
     std::atomic<float> patternDensity { 0.5f };
-    std::atomic<bool> sequencerPlaying { false };
+    std::atomic<bool> sequencerPlaying { newOnesPlay() };
     std::atomic<double> sequencerBpm { 120.0 };
     std::atomic<bool> ownClock { false };
 

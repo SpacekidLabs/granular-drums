@@ -24,6 +24,7 @@ public:
                             const juce::Drawable* icon, const juce::Colour* textColour) override;
     void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>& area, const juce::String& sectionName) override;
     void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override;
+    void getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& text, int standardMenuItemHeight, int& idealWidth, int& idealHeight, const juce::PopupMenu::Options&) override;
     juce::Font getPopupMenuFont() override;
     int getPopupMenuBorderSize() override { return 6; }
     void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;

@@ -207,11 +207,13 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         if (juce::ModifierKeys::currentModifiers.isAltDown())
             audioProcessor.randomizeAllPads();
         else
-            audioProcessor.randomizeKitAndSound();
+            audioProcessor.randomizeKitAndSound (randomPatternToo);
     };
-    randomKitButton.setTooltip ("A random factory sound with new pads. Option-click (Alt-click): new pads, same sound");
+    randomKitButton.onMenu = [this] { showRandomMenu(); };
+    setPatternRandomToo (randomFile().loadFileAsString().trim() != "sound and pads");
     undoButton.onClick = [this] { audioProcessor.undo(); };
     undoButton.setTooltip ("Undo the last change (Cmd+Z)");
+    playButton.onMenu = [this] { showPlayMenu(); };
     playButton.onClick = [this] { audioProcessor.setSequencerPlaying (! audioProcessor.isSequencerPlaying()); };
 
     bpmSlider.setTitle ("BPM");
@@ -361,6 +363,50 @@ juce::File GranularDrumsEditor::windowSizeFile()
 
 // "off" when you last turned All pads' coloured lanes off; a taste, so for every Granular Drums
 juce::File GranularDrumsEditor::lanesFile() { return windowSizeFile().getSiblingFile ("lanes.txt"); }
+// "sound and pads" when Random leaves the pattern alone
+juce::File GranularDrumsEditor::randomFile() { return windowSizeFile().getSiblingFile ("random.txt"); }
+
+// "off" when a new Granular Drums is to start with Play off
+juce::File GranularDrumsEditor::playFile() { return windowSizeFile().getSiblingFile ("play.txt"); }
+
+void GranularDrumsEditor::showPlayMenu()
+{
+    const bool on = GranularDrumsProcessor::newOnesPlay();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("New instances");
+    menu.addItem (1, "Play on", true, on);
+    menu.addItem (2, "Play off", true, ! on);
+    menu.setLookAndFeel (&lookAndFeel);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (playButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
+    {
+        if (safe != nullptr && id != 0 && safe->isShowing() && playFile().getParentDirectory().createDirectory())
+            playFile().replaceWithText (id == 1 ? "on" : "off");
+    });
+}
+
+void GranularDrumsEditor::setPatternRandomToo (bool too)
+{
+    randomPatternToo = too;
+    randomKitButton.setTooltip (juce::String (too ? "A random factory sound with new pads and a new pattern." : "A random factory sound with new pads; the pattern stays.")
+                                + " Option-click (Alt-click): new pads only. Right-click to choose what it changes");
+}
+
+void GranularDrumsEditor::showRandomMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Random changes");
+    menu.addItem (1, "Sound, pads and pattern", true, randomPatternToo);
+    menu.addItem (2, "Sound and pads", true, ! randomPatternToo);
+    menu.setLookAndFeel (&lookAndFeel);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (randomKitButton), [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)] (int id)
+    {
+        if (safe == nullptr || id == 0)
+            return;
+        safe->setPatternRandomToo (id == 1);
+        if (safe->isShowing() && randomFile().getParentDirectory().createDirectory())
+            randomFile().replaceWithText (id == 1 ? "everything" : "sound and pads");
+    });
+}
 
 void GranularDrumsEditor::layout()
 {
@@ -446,7 +492,7 @@ void GranularDrumsEditor::timerCallback()
     const bool playing = audioProcessor.isSequencerPlaying();
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
-    playButton.setTooltip (playing ? "Stop" : "Play the pattern");
+    playButton.setTooltip (juce::String (playing ? "Stop" : "Play the pattern") + ". Right-click: whether Play is on in a new Granular Drums");
 
     updateHitPictures();
     sequencer.update();

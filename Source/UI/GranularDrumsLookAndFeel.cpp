@@ -538,6 +538,15 @@ void GranularDrumsLookAndFeel::getIdealPopupMenuItemSize (const juce::String& te
     idealHeight = 28;
 }
 
+// As it is drawn below; JUCE would measure it in the items' larger font and add a quarter
+void GranularDrumsLookAndFeel::getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& text, int, int& idealWidth, int& idealHeight, const juce::PopupMenu::Options&)
+{
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText (theme::font (12.0f, theme::Weight::demi), text.toUpperCase(), 0.0f, 0.0f);
+    idealWidth = juce::roundToInt (std::ceil (glyphs.getBoundingBox (0, -1, true).getWidth())) + 28;
+    idealHeight = 28;
+}
+
 void GranularDrumsLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
                                                   bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
                                                   const juce::String& shortcutKeyText, const juce::Drawable*, const juce::Colour*)

@@ -56,6 +56,35 @@ public:
                 expect (p == 5 || ! rig.proc.getSequencerStep (p, 15).on);
         }
 
+        beginTest ("Random's right-click opens its menu and changes nothing; the menu decides about the pattern");
+        {
+            Rig rig;
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            juce::Array<juce::TextButton*> buttons;
+            collect (editor, buttons);
+            juce::TextButton* dice = nullptr;
+            for (auto* b : buttons)
+                if (b->getButtonText() == "Random")
+                    dice = b;
+            expect (dice != nullptr);
+            if (dice == nullptr)
+                return;
+            int clicks = 0;
+            dice->onClick = [&clicks] { ++clicks; };
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent right { juce::Desktop::getInstance().getMainMouseSource(), { 5.0f, 5.0f }, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, dice, dice, now, { 5.0f, 5.0f }, now, 1, false };
+            dynamic_cast<juce::Component*> (dice)->mouseDown (right);
+            dynamic_cast<juce::Component*> (dice)->mouseUp (right);
+            juce::PopupMenu::dismissAllActiveMenus();
+            pumpMessages (100);
+            expectEquals (clicks, 0);
+            editor.setPatternRandomToo (false);
+            expect (! editor.isPatternRandomToo() && dice->getTooltip().contains ("the pattern stays"));
+            editor.setPatternRandomToo (true);
+            expect (editor.isPatternRandomToo() && dice->getTooltip().contains ("a new pattern"));
+        }
+
         beginTest ("Every step can be hit, in one row and in sixteen");
         {
             Rig rig;

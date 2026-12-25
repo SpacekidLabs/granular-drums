@@ -47,6 +47,10 @@ public:
     // The window width you last set, for every new Granular Drums
     static juce::File windowSizeFile();
     static juce::File lanesFile();
+    static juce::File randomFile();
+    static juce::File playFile();
+    bool isPatternRandomToo() const { return randomPatternToo; }
+    void setPatternRandomToo (bool);
 
 private:
     struct Globals : juce::Component
@@ -107,7 +111,23 @@ private:
     SpaceKidLabsLogo logo;
     juce::TextButton padsButton { "Pads" }, mixerButton { "Mixer" }, effectsButton { "Effects" };
     Page page = Page::pads;
-    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, randomKitButton { "Random" }, undoButton { "Undo" }, playButton { "Play" }, syncButton { "Sync" };
+    struct MenuButton : juce::TextButton // a right-click opens its menu, and presses nothing
+    {
+        using juce::TextButton::TextButton;
+        std::function<void()> onMenu;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu())
+                juce::TextButton::mouseDown (e);
+            else if (onMenu)
+                onMenu();
+        }
+    };
+    void showRandomMenu();
+    bool randomPatternToo = true;
+    void showPlayMenu();
+    MenuButton randomKitButton { "Random" }, playButton { "Play" };
+    juce::TextButton soundsButton { "Sounds" }, previousKitButton { "<" }, kitButton { "Kits" }, nextKitButton { ">" }, saveKitButton { "Save" }, undoButton { "Undo" }, syncButton { "Sync" };
     juce::Slider bpmSlider;
     MainWaveformDisplay waveform;
     Globals globals;

@@ -228,7 +228,7 @@ public:
             head.info.setBpm (120.0);
             rig.proc.setPlayHead (&head);
             rig.beforeBlock = [&head] (int pos, int) { head.info.setPpqPosition (pos * bps); };
-            expect (! rig.proc.isSequencerPlaying(), "a new instance doesn't play by itself");
+            expect (! rig.proc.isSequencerPlaying(), "Play is off here");
             expect (rig.render (24000).getMagnitude (0, 24000) == 0.0f);
             expect (rig.render (24000, { Rig::on (5, 100) }).getMagnitude (0, 24000) > 0.01f);
             rig.render (96000);
@@ -338,6 +338,45 @@ public:
                 expect (difference < 1.0e-4f, id + ": " + juce::String (difference));
                 rig.set (id, before);
             }
+        }
+
+        beginTest ("A new instance starts with Play on, or off when chosen so; a saved project keeps its own");
+        {
+            const double bps = 120.0 / 60.0 / 48000.0;
+            juce::MemoryBlock on, off;
+            for (bool play : { true, false })
+            {
+                GranularDrumsProcessor::newOnesPlayForTests = play;
+                Rig rig (48000.0, 512);
+                expect (rig.proc.isSequencerPlaying() == play);
+                expect (rig.load (noise (3.0, 44100.0), 44100.0));
+                for (int s = 0; s < 16; ++s)
+                    rig.proc.setSequencerStep (5, s, { true });
+
+                // On, it still waits for the DAW
+                PlayHead head;
+                head.info.setIsPlaying (false);
+                head.info.setBpm (120.0);
+                head.info.setPpqPosition (0.0);
+                rig.proc.setPlayHead (&head);
+                expect (juce::exactlyEqual (rig.render (24000).getMagnitude (0, 24000), 0.0f));
+                head.info.setIsPlaying (true);
+                rig.beforeBlock = [&head, bps] (int pos, int) { head.info.setPpqPosition (pos * bps); };
+                expect ((rig.render (24000).getMagnitude (0, 24000) > 0.01f) == play);
+                rig.proc.setPlayHead (nullptr);
+                rig.proc.getStateInformation (play ? on : off);
+            }
+            for (bool play : { true, false })
+            {
+                GranularDrumsProcessor::newOnesPlayForTests = play;
+                for (auto* saved : { &on, &off })
+                {
+                    Rig rig (48000.0, 512);
+                    rig.proc.setStateInformation (saved->getData(), (int) saved->getSize());
+                    expect (rig.proc.isSequencerPlaying() == (saved == &on));
+                }
+            }
+            GranularDrumsProcessor::newOnesPlayForTests = false;
         }
 
         beginTest ("A lock can be set, seen and cleared");
