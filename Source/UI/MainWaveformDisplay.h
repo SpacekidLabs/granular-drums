@@ -39,7 +39,8 @@ private:
     std::array<RegionMarker, numPads> regions;
     int selectedPad = 0;
     juce::String message, dropHint;
-    bool analyzing = false;
+    bool analyzing = false, showsProgress = false;
+    juce::uint32 analysisStart = 0;
     float progress = 0.0f;
     float selectionStart = 0.0f, selectionEnd = 1.0f;
     Edge dragging = Edge::none;

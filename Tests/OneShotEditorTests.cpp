@@ -352,6 +352,33 @@ public:
                 }
         }
 
+        beginTest ("A file dragged over a pad marks that pad and leaves the rest of the window as it is");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            pumpMessages (300);
+            const auto changed = [&] (const juce::Image& x, const juce::Image& y)
+            {
+                juce::Rectangle<int> area;
+                for (int row = 0; row < x.getHeight(); ++row)
+                    for (int column = 0; column < x.getWidth(); ++column)
+                        if (x.getPixelAt (column, row) != y.getPixelAt (column, row))
+                            area = area.isEmpty() ? juce::Rectangle<int> (column, row, 1, 1) : area.getUnion ({ column, row, 1, 1 });
+                return area;
+            };
+            const auto pad = editor.getLocalArea (&editor.getPadGrid(), editor.getPadGrid().padBounds (2));
+            const auto before = editor.createComponentSnapshot (editor.getLocalBounds());
+            const juce::StringArray files { a.getFullPathName() };
+            editor.fileDragEnter (files, pad.getCentreX(), pad.getCentreY());
+            const auto marked = changed (before, editor.createComponentSnapshot (editor.getLocalBounds()));
+            expect (! marked.isEmpty() && pad.expanded (4).contains (marked), marked.toString());
+            editor.fileDragExit (files);
+            expect (changed (before, editor.createComponentSnapshot (editor.getLocalBounds())).isEmpty());
+        }
+
         beginTest ("Everything keeps up while the pad's file comes, goes and is undone");
         {
             Rig rig (sr, 512);

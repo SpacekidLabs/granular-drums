@@ -15,7 +15,7 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
     theme::drawPanel (g, getLocalBounds());
     g.setColour (theme::ink);
 
-    if (analyzing)
+    if (showsProgress)
     {
         g.setFont (theme::font (18.0f, theme::Weight::demi));
         g.drawText ("Analysing the sound, " + juce::String (juce::roundToInt (progress * 100.0f)) + "%",
@@ -63,10 +63,15 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
 
     if (dropHint.isNotEmpty())
     {
-        theme::drawBox (g, area, theme::panel.withAlpha (0.92f), 10.0f, 4.0f, theme::chosen);
+        // A ring and a label; the recording stays in view
+        g.setColour (theme::chosen);
+        g.drawRoundedRectangle (area.reduced (2.0f), 9.0f, 4.0f);
+        const auto font = theme::font (15.0f, theme::Weight::bold);
+        const auto label = area.withSizeKeepingCentre (juce::GlyphArrangement::getStringWidth (font, dropHint) + 28.0f, 30.0f);
+        theme::drawBox (g, label, theme::panel, 7.0f);
         g.setColour (theme::ink);
-        g.setFont (theme::font (22.0f, theme::Weight::demi));
-        g.drawText (dropHint, getLocalBounds(), juce::Justification::centred, true);
+        g.setFont (font);
+        g.drawText (dropHint, label, juce::Justification::centred, false);
     }
     else if (! hasSound())
     {
@@ -222,15 +227,21 @@ void MainWaveformDisplay::setMessage (const juce::String& text)
 
 void MainWaveformDisplay::setDropHint (const juce::String& text)
 {
-    dropHint = text;
-    repaint();
+    if (std::exchange (dropHint, text) != text)
+        repaint();
 }
 
 void MainWaveformDisplay::setAnalysisState (bool isAnalyzing, float newProgress)
 {
-    if (analyzing != isAnalyzing || std::abs (progress - newProgress) > 0.005f)
+    // The bar only for a sound that takes a while: for a short one it would flash by
+    constexpr juce::uint32 patience = 300;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (isAnalyzing && ! analyzing)
+        analysisStart = now;
+    analyzing = isAnalyzing;
+    const bool shows = analyzing && (showsProgress || now - analysisStart >= patience);
+    if (std::exchange (showsProgress, shows) != shows || (shows && std::abs (progress - newProgress) > 0.005f))
     {
-        analyzing = isAnalyzing;
         progress = newProgress;
         repaint();
     }

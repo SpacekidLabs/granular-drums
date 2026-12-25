@@ -40,6 +40,7 @@ public:
     void fileDragMove (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
     PadPanel& getPadPanel() { return padPanel; }
+    PadGridComponent& getPadGrid() { return padGrid; }
 
     // The window width you last set, for every new Granular Drums
     static juce::File windowSizeFile();

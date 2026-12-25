@@ -837,23 +837,8 @@ void GranularDrumsEditor::DragOverlay::paint (juce::Graphics& g)
 {
     if (overPads)
     {
-        // Two places to drop: a pad, or the recording for the whole kit
-        g.setColour (theme::ground.withAlpha (0.6f));
-        g.fillRect (editor.globals.getBounds().expanded (2));
-        g.fillRect (editor.sequencer.getBounds().expanded (2));
-        const auto wave = editor.waveform.getBounds().toFloat();
-        theme::drawBox (g, wave, theme::panel.withAlpha (0.93f), 10.0f);
-        juce::Path line, dashed;
-        line.addRoundedRectangle (wave.reduced (10.0f), 6.0f);
-        const float dashes[] = { 7.0f, 5.0f };
-        juce::PathStrokeType (2.0f).createDashedStroke (dashed, line, dashes, 2);
-        g.setColour (theme::mute);
-        g.fillPath (dashed);
-        g.setColour (theme::ink);
-        g.setFont (theme::font (20.0f, theme::Weight::demi));
-        g.drawText (editor.audioProcessor.getSample() != nullptr ? "New recording for the whole kit" : "Recording for the whole kit", wave, juce::Justification::centred, false);
-        g.setColour (theme::chosen);
-        g.drawRoundedRectangle (editor.padGrid.getBounds().toFloat().expanded (5.0f), 13.0f, 4.0f);
+        // Only the pad it goes to is marked. Nothing else fades or is covered: with a quick
+        // drop that was a flicker of half the window (2026-12-24)
         if (pad >= 0)
         {
             const auto box = editor.padGrid.padBounds (pad).translated (editor.padGrid.getX(), editor.padGrid.getY()).toFloat();
