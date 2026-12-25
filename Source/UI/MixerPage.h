@@ -18,6 +18,9 @@ public:
     // On the editor's timer: what the host, a hit or an undo changed. outMeter: left and right, dB
     void update (const std::array<float, 2>& outMeter);
 
+    // The menu of a strip's DAW channel: what is in use, the next free one, and all pads at once
+    juce::PopupMenu makeChannelMenu (int strip);
+
     void paint (juce::Graphics&) override;
     void resized() override;
 

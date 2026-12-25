@@ -105,8 +105,10 @@ PadVoice& PadEngine::findFreeVoice()
             quietest = &v;
     }
 
-    residual[0] += quietest->getLastLeft();
-    residual[1] += quietest->getLastRight();
+    const int channel = voiceChannel[(size_t) (quietest - voices.data())];
+    const int own = channel > 0 ? 6 + 2 * (channel - 1) : 0;
+    residual[own] += quietest->getLastLeft();
+    residual[own + 1] += quietest->getLastRight();
     for (size_t send = 0; send < 2; ++send)
     {
         const float gain = sendGain[(size_t) quietest->getPad()][send];
@@ -144,10 +146,12 @@ void PadEngine::trigger (const PadEvent& e, const KitSettings& kit, double beat)
     if (std::abs (walked) > 1.0f)
         walked = (walked > 0.0f ? 2.0f : -2.0f) - walked;
 
-    findFreeVoice().start (sound, e.pad, e.velocity, kit[(size_t) e.pad], e.locks, sampleRate, hitSeed, walked, beat);
+    auto& voice = findFreeVoice();
+    voiceChannel[(size_t) (&voice - voices.data())] = juce::jlimit (0, numDawChannels, kit[(size_t) e.pad].channel);
+    voice.start (sound, e.pad, e.velocity, kit[(size_t) e.pad], e.locks, sampleRate, hitSeed, walked, beat);
 }
 
-void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings& kit, const ModClock& clock)
+void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings& kit, const ModClock& clock, const DawChannels* dawChannels)
 {
     using Math = juce::FloatVectorOperations;
     const int channels = juce::jmin (2, output.getNumChannels());
@@ -165,6 +169,15 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
         }
     freshSends = false;
 
+    // A DAW channel's side, or Main's where the host has no such channel
+    auto destination = [&] (int channel, int side) -> float*
+    {
+        if (channel > 0 && dawChannels != nullptr)
+            if (const auto& own = (*dawChannels)[(size_t) channel - 1]; own[0] != nullptr && own[1] != nullptr)
+                return own[(size_t) side] + start;
+        return side < channels ? output.getWritePointer (side, start) : nullptr;
+    };
+
     float* const voiceL = voiceOut[0].data();
     float* const voiceR = voiceOut[1].data();
     for (auto& v : voices)
@@ -176,9 +189,10 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
         Math::clear (voiceR, numSamples);
         v.render (voiceL, voiceR, numSamples, kit[pad], { clock.beat + start * clock.beatsPerSample, clock.beatsPerSample });
 
-        Math::add (output.getWritePointer (0, start), voiceL, numSamples);
-        if (channels > 1)
-            Math::add (output.getWritePointer (1, start), voiceR, numSamples);
+        const int channel = voiceChannel[(size_t) (&v - voices.data())];
+        Math::add (destination (channel, 0), voiceL, numSamples);
+        if (auto* right = destination (channel, 1))
+            Math::add (right, voiceR, numSamples);
 
         const auto l = Math::findMinAndMax (voiceL, numSamples), r = Math::findMinAndMax (voiceR, numSamples);
         holdPeak (padPeaks[pad], juce::jmax (-l.getStart(), l.getEnd(), -r.getStart(), r.getEnd()));
@@ -196,12 +210,16 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
 
     if (std::any_of (std::begin (residual), std::end (residual), [] (float r) { return r != 0.0f; }))
     {
-        float* to[6] = { output.getWritePointer (0, start), channels > 1 ? output.getWritePointer (1, start) : nullptr };
+        std::array<float*, std::extent_v<decltype (residual)>> to { destination (0, 0), destination (0, 1) };
+        for (int k = 0; k < 2 * numDawChannels; ++k)
+            to[(size_t) (6 + k)] = destination (1 + k / 2, k % 2);
         for (int ch = 0; ch < 4 && sent != nullptr; ++ch)
-            to[2 + ch] = sent->getWritePointer (ch, start);
+            to[(size_t) (2 + ch)] = sent->getWritePointer (ch, start);
         float left = 0.0f;
-        for (int k = 0; k < 6; ++k)
+        for (size_t k = 0; k < std::size (residual); ++k)
         {
+            if (residual[k] == 0.0f)
+                continue;
             for (int i = 0; i < numSamples; ++i)
             {
                 residual[k] *= residualDecay;
@@ -215,7 +233,7 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
     }
 }
 
-void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent, const ModClock& clock)
+void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent, const ModClock& clock, const DawChannels* channels)
 {
     takePendingSounds();
 
@@ -227,7 +245,7 @@ void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& e
     auto renderUpTo = [&] (int from, int to)
     {
         for (; from < to; from += pieceSize)
-            renderVoices (output, sent, from, juce::jmin (pieceSize, to - from), kit, clock);
+            renderVoices (output, sent, from, juce::jmin (pieceSize, to - from), kit, clock, channels);
     };
 
     const auto triggers = pendingTriggers.exchange (0);

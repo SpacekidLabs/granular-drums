@@ -201,6 +201,14 @@ int main (int argc, char* argv[])
             }
             press ("Mixer");
         }
+        if (args.containsOption ("--channels")) // on DAW channels: --channels=1,1,0,0,2...
+        {
+            rig.proc.enableAllBuses();
+            const auto channels = juce::StringArray::fromTokens (args.getValueForOption ("--channels"), ",", "");
+            for (int strip = 0; strip < juce::jmin (channels.size(), numPads + fx::numSends); ++strip)
+                rig.proc.setChannel (strip, channels[strip].getIntValue());
+            gdtest::pumpMessages (300);
+        }
         if (args.containsOption ("--allpads"))
         {
             // Press "All pads", as a user would
@@ -260,6 +268,33 @@ int main (int argc, char* argv[])
             juce::FileOutputStream out (file);
             juce::PNGImageFormat().writeImageToStream (menuImage, out);
         }
+        if (args.containsOption ("--channel-menu"))
+        {
+            auto& lf = editor->getLookAndFeel();
+            MixerPage page (rig.proc);
+            const auto menu = page.makeChannelMenu (8);
+            const int w = 330, border = lf.getPopupMenuBorderSize();
+            int h = 2 * border;
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                h += it.getItem().isSeparator ? 11 : 28;
+            juce::Image image (juce::Image::ARGB, w * 2, h * 2, true);
+            juce::Graphics g (image);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            lf.drawPopupMenuBackground (g, w, h);
+            int y = border;
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+            {
+                const auto& item = it.getItem();
+                const int rh = item.isSeparator ? 11 : 28;
+                lf.drawPopupMenuItem (g, { border, y, w - 2 * border, rh }, item.isSeparator, item.isEnabled, false, item.isTicked, false, item.text,
+                                      item.shortcutKeyDescription, nullptr, nullptr);
+                y += rh;
+            }
+            const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--channel-menu"));
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (image, out);
+        }
         if (args.containsOption ("--hover")) // a knob by its title, as under the mouse
         {
             std::function<void (juce::Component&)> mark = [&] (juce::Component& c)
@@ -272,6 +307,12 @@ int main (int argc, char* argv[])
             mark (*editor);
         }
         const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+        if (args.containsOption ("--state")) // the session as it stands, for trying it in a host
+        {
+            juce::MemoryBlock state;
+            rig.proc.getStateInformation (state);
+            juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--state")).replaceWithData (state.getData(), state.getSize());
+        }
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot"));
         file.deleteFile();
         juce::FileOutputStream out (file);
@@ -409,6 +450,12 @@ int main (int argc, char* argv[])
             for (int k = 0; k < fx::numKnobs; ++k)
                 rig.set (fx::paramId (ids[k], s), info.defaults[(size_t) k]);
             rig.set (fx::paramId ("fxMix", s), info.mix);
+        }
+        if (args.containsOption ("--channels")) // every pad on a DAW channel of its own
+        {
+            rig.proc.enableAllBuses();
+            rig.proc.prepareToPlay (48000.0, 512);
+            rig.proc.setAllPadChannels ([] (int pad) { return 1 + pad; });
         }
         if (args.containsOption ("--sends"))
         {

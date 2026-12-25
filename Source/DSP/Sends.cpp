@@ -39,6 +39,7 @@ void Sends::connect (juce::AudioProcessorValueTreeState& state)
         r.pan = state.getRawParameterValue (returnParameter ("returnPan", send));
         r.mute = state.getRawParameterValue (returnParameter ("returnMute", send));
         r.solo = state.getRawParameterValue (returnParameter ("returnSolo", send));
+        r.channel = state.getRawParameterValue (returnParameter ("returnChannel", send));
     }
 }
 
@@ -58,7 +59,7 @@ bool Sends::isEmpty() const
     return true;
 }
 
-void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& sent, const fx::Transport& transport, bool anyPadSoloed)
+void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& sent, const fx::Transport& transport, bool anyPadSoloed, const DawChannels* dawChannels)
 {
     const int numSamples = out.getNumSamples(), channels = juce::jmin (2, out.getNumChannels());
     if (channels == 0 || numSamples == 0 || returns[0].level == nullptr)
@@ -92,6 +93,10 @@ void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& se
             const float next = step (dryGain, dryTarget);
             for (int ch = 0; ch < channels; ++ch)
                 out.applyGainRamp (ch, start, n, dryGain, next);
+            if (dawChannels != nullptr)
+                for (const auto& own : *dawChannels)
+                    if (own[0] != nullptr && own[1] != nullptr)
+                        juce::AudioBuffer<float> (own.data(), 2, start, n).applyGainRamp (0, n, dryGain, next);
             dryGain = next;
         }
 
@@ -101,7 +106,10 @@ void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& se
         juce::AudioBuffer<float> bus (sent.getArrayOfWritePointers() + 2 * send, 2, numSamples);
         r.rack.process (bus, transport);
 
-        const bool heard = r.mute->load() < 0.5f && (! anySolo || r.solo->load() > 0.5f);
+        const int channelNext = separate ? numDawChannels + 1 + send : juce::roundToInt (r.channel->load());
+        if (fresh || (r.gain[0] == 0.0f && r.gain[1] == 0.0f))
+            r.channelNow = channelNext;
+        const bool heard = r.channelNow == channelNext && r.mute->load() < 0.5f && (! anySolo || r.solo->load() > 0.5f);
         const float level = heard ? juce::Decibels::decibelsToGain (r.level->load(), silentLevelDb) : 0.0f;
         const float angle = (r.pan->load() + 1.0f) * juce::MathConstants<float>::pi * 0.25f; // as the pads'
         const std::array<float, 2> target { level * std::cos (angle) * juce::MathConstants<float>::sqrt2, level * std::sin (angle) * juce::MathConstants<float>::sqrt2 };
@@ -122,10 +130,15 @@ void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& se
         if (! has[(size_t) send])
             continue;
 
+        const std::array<float*, 2> own = r.channelNow > 0 && dawChannels != nullptr ? (*dawChannels)[(size_t) r.channelNow - 1] : std::array<float*, 2> {};
+        const bool hasOwn = own[0] != nullptr && own[1] != nullptr;
+
         // To one output channel, half of each side, as the kit effects do it
         for (int ch = 0; ch < 2; ++ch)
         {
-            if (channels == 2)
+            if (hasOwn)
+                juce::FloatVectorOperations::add (own[(size_t) ch], bus.getReadPointer (ch), numSamples);
+            else if (channels == 2)
                 out.addFrom (ch, 0, bus, ch, 0, numSamples);
             else
                 out.addFrom (0, 0, bus, ch, 0, numSamples, 0.5f);

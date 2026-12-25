@@ -21,6 +21,8 @@ FetchContent_Declare(
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     # AU crash fix: a host asking for a parameter's current value as text (cmake/patch-juce-au.cmake)
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce-au.cmake
+    # Dragging files out with Cmd held (cmake/patch-juce-drag.cmake)
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce-drag.cmake
 )
 FetchContent_Declare(
     clap-juce-extensions

@@ -575,7 +575,11 @@ void GranularDrumsLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce:
     if (shortcutKeyText.isNotEmpty())
     {
         g.setColour (lit ? theme::panel.withAlpha (0.7f) : theme::mute);
-        g.drawText (shortcutKeyText, inside, juce::Justification::centredRight, false);
+        // What a DAW channel holds is a list, in a column beside its name
+        if (text.startsWith ("Ch "))
+            g.drawText (shortcutKeyText, inside.withTrimmedLeft (52.0f), juce::Justification::centredLeft, true);
+        else
+            g.drawText (shortcutKeyText, inside, juce::Justification::centredRight, false);
         g.setColour (colour);
     }
     g.drawFittedText (text, inside.toNearestInt(), juce::Justification::centredLeft, 1);

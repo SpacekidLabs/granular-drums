@@ -45,6 +45,10 @@ private:
     int count = 0;
 };
 
+// Where the DAW channels are in this block, left and right each; null where the host has none.
+// The last two are only for drag-outs, where the returns A and B get a place of their own
+using DawChannels = std::array<std::array<float*, 2>, numDawChannels + 2>;
+
 // Sixteen one-shot pads. Sounds are handed to the audio thread without locks.
 class PadEngine
 {
@@ -65,9 +69,10 @@ public:
     // Audio thread, or while no audio runs
     void prepare (double sampleRate);
     // sent, if there are effects to send to, gets what the pads send: channels 0 and 1 to A,
-    // 2 and 3 to B, added like the output
+    // 2 and 3 to B, added like the output. A hit on a pad with a DAW channel plays there in place
+    // of the output, to its end; where the host has no such channel it plays in the output
     void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&, juce::AudioBuffer<float>* sent = nullptr,
-                  const ModClock& = {});
+                  const ModClock& = {}, const DawChannels* channels = nullptr);
     void allSoundOff();
     void restartHits() { hitCount.fill (0); walk.fill (0.0f); } // for a loop whose every pass sounds the same
 
@@ -75,9 +80,10 @@ private:
     void takePendingSounds();
     void trigger (const PadEvent&, const KitSettings&, double beat);
     PadVoice& findFreeVoice();
-    void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&, const ModClock&);
+    void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&, const ModClock&, const DawChannels*);
 
     std::array<PadVoice, 48> voices;
+    std::array<int, 48> voiceChannel {}; // each hit stays on the DAW channel it started on; 0: Main
     std::array<PadSound::Ptr, numPads> current;         // audio thread
     std::array<std::atomic<PadSound*>, numPads> pending; // each owns a reference
 
@@ -101,7 +107,8 @@ private:
     std::array<std::atomic<float>, numPads> padPeaks {};
 
     // Takes up the step left by a voice that had to be stolen: left and right, then the same for the sends
-    float residual[6] = {};
+    // (a stolen voice of a DAW channel leaves its step there)
+    float residual[6 + 2 * numDawChannels] = {};
     float residualDecay = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadEngine)

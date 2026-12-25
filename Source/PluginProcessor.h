@@ -219,6 +219,15 @@ public:
     bool isReturnSoloed (int send) const;
     void setReturnMuted (int send, bool);
     void setReturnSoloed (int send, bool);
+
+    // The DAW channel a strip of the Mixer plays on: the pads, then the returns A and B. 0 is
+    // Main; a pad on another leaves after its Level and Pan, without Drive, Out's Level and the
+    // kit effects. Loading a kit keeps them
+    static juce::String channelParameter (int strip); // channel0..15, returnChannelA, returnChannelB
+    int getChannel (int strip) const;
+    void setChannel (int strip, int channel);
+    void setAllPadChannels (const std::function<int (int)>& channelOf);
+    bool isChannelOpen (int channel) const; // whether the host has turned it on; until then Main plays it
     float getPatternDensity() const { return patternDensity; }
     void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); _stateChanged(); }
 
@@ -231,14 +240,17 @@ public:
     juce::Array<juce::File> exportWavs (const juce::File& folder) const; // every pad's one-shot
     juce::File exportOneShot (int pad, const juce::File& folder) const;
     juce::File exportLoop (const juce::File& folder) const;
+    juce::Array<juce::File> exportTracks (const juce::File& folder) const; // renderTracks, a file for each that sounds
     // The pattern as one seamless loop through the output, four bars long; more passes
     // before the one kept only for the tests
     juce::AudioBuffer<float> renderLoop (int extraPasses = 0) const;
+    juce::AudioBuffer<float> renderTracks() const; // 36 channels: every pad's, then the two returns'
 
     void setRandomSeed (juce::int64 seed) { random.setSeed (seed); } // for repeatable tests
     void setMasterBypassForTests (bool bypass) { masterBypassForTests = bypass; } // Mackity off, for exact comparisons
 
 private:
+    static BusesProperties _makeOutputs();
     void handleAsyncUpdate() override;
     bool untouched = true; // nothing was loaded or restored yet
     struct PadSlot
@@ -350,6 +362,8 @@ private:
     juce::AudioBuffer<float> sentAudio; // what the pads send in this block
     std::unique_ptr<fx::Rack> _makeExportEffects (double rate) const;
     std::unique_ptr<Sends> _makeExportSends (double rate) const;
+    juce::AudioBuffer<float> _renderPattern (int extraPasses, bool asTracks) const;
+    void _keepChannels (juce::ValueTree& state) const;
     std::array<std::atomic<float>, 2> outputPeaks {};
     std::atomic<bool> masterBypassForTests { false };
     std::atomic<float>* distortionDrive;

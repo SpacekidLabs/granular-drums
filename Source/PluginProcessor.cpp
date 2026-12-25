@@ -221,16 +221,19 @@ std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree, int numSa
 }
 }
 
+// Main, and a stereo output for each DAW channel. They are off until the host turns them on,
+// so one that knows only one output is as before
+juce::AudioProcessor::BusesProperties GranularDrumsProcessor::_makeOutputs()
+{
+    auto buses = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
+    for (int i = 1; i <= numDawChannels; ++i)
+        buses = buses.withOutput ("Ch " + juce::String (i), juce::AudioChannelSet::stereo(), false);
+    return buses;
+}
+
 GranularDrumsProcessor::GranularDrumsProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
-     : AudioProcessor (BusesProperties()
-                     #if ! JucePlugin_IsMidiEffect
-                      #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                      #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                     #endif
-                       ),
+     : AudioProcessor (_makeOutputs()),
 #else
     :
 #endif
@@ -738,18 +741,31 @@ bool GranularDrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
         return false;
    #endif
 
+    // The DAW channels are stereo, or not there
+    for (int i = 1; i < layouts.outputBuses.size(); ++i)
+        if (! layouts.outputBuses[i].isDisabled() && layouts.outputBuses[i] != juce::AudioChannelSet::stereo())
+            return false;
+
     return true;
   #endif
 }
 
-void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& hostBuffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
 
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
+        hostBuffer.clear (i, 0, hostBuffer.getNumSamples());
+
+    // Main alone from here on; the DAW channels the host has turned on beside it
+    auto buffer = getBusBuffer (hostBuffer, false, 0);
+    DawChannels channels {};
+    for (int i = 1; i < getBusCount (false); ++i)
+        if (const auto* bus = getBus (false, i); bus->isEnabled() && bus->getNumberOfChannels() == 2)
+            if (const int first = getChannelIndexInProcessBlockBuffer (false, i, 0); first + 1 < hostBuffer.getNumChannels())
+                channels[(size_t) i - 1] = { hostBuffer.getWritePointer (first), hostBuffer.getWritePointer (first + 1) };
 
     int numSamples = buffer.getNumSamples();
     double sampleRate = getSampleRate();
@@ -838,8 +854,8 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     auto kit = kitSettings.read();
     for (size_t pad = 0; pad < kit.size(); ++pad)
         kit[pad].modulation = blockModulation[pad].any() ? &blockModulation[pad] : nullptr;
-    padEngine.process (buffer, blockEvents, kit, sends.isEmpty() ? nullptr : &sentAudio, modClock);
-    sends.process (buffer, sentAudio, transport, isAnyPadSoloed());
+    padEngine.process (buffer, blockEvents, kit, sends.isEmpty() ? nullptr : &sentAudio, modClock, &channels);
+    sends.process (buffer, sentAudio, transport, isAnyPadSoloed(), &channels);
 
     // Mackity is always on (2026-12-11): only its Drive is a control. The tests can bypass it
     mackityProcessor.processBlock (buffer, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
@@ -1226,13 +1242,14 @@ juce::String GranularDrumsProcessor::loadKit (const Kit& kit, bool withPattern)
     if (kit.isInit())
     {
         // Everything as a new instance has it: no sound, every control at its default,
-        // no steps. Only the window size and your clock choice stay
+        // no steps. Only the window size, your clock choice and the DAW channels stay
         auto state = std::make_unique<GranularDrumsProcessor>()->_createState();
         for (auto* property : { "winWidth", "winHeight" })
             if (apvts.state.hasProperty (property))
                 state.setProperty (property, apvts.state.getProperty (property), nullptr);
         state.setProperty (kitNameProperty, kit.name, nullptr);
         state.setProperty (kitSourceProperty, kit.source(), nullptr);
+        _keepChannels (state);
         _rememberPattern();
         state.getChildWithName ("SEQUENCER").setProperty ("ownClock", ownClock.load(), nullptr);
         state.getChildWithName ("SEQUENCER").setProperty ("playState", sequencerPlaying ? "1" : "0", nullptr);
@@ -1355,6 +1372,7 @@ juce::String GranularDrumsProcessor::_loadKitData (const juce::MemoryBlock& cont
         setParam (state, "mute" + juce::String (i), isPadMuted (i) ? 1.0f : 0.0f);
         setParam (state, "solo" + juce::String (i), isPadSoloed (i) ? 1.0f : 0.0f);
     }
+    _keepChannels (state);
     for (int send = 0; send < fx::numSends; ++send)
     {
         setParam (state, Sends::returnParameter ("returnMute", send), isReturnMuted (send) ? 1.0f : 0.0f);
@@ -1824,6 +1842,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         addFloat ("sampleFade", "Fade", { 0.0f, 2000.0f, 0.1f, 0.3f }, 5.0f);
         addFloat ("sampleGrains", "Direct to Grains", { 0.0f, 1.0f, 0.01f }, 0.0f);
     }
+
+    // The DAW channel of each strip in the Mixer (2026-12-25). Part of how the session is wired,
+    // so not for automation
+    juce::StringArray places { "Main" };
+    for (int i = 1; i <= numDawChannels; ++i)
+        places.add ("Ch " + juce::String (i));
+    for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID (channelParameter (strip), 1),
+            (strip < numPads ? "Pad " + juce::String (strip + 1) : "Send " + Sends::name (strip - numPads)) + " Channel",
+            places, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
     return { params.begin(), params.end() };
 }
 
@@ -2185,6 +2214,47 @@ void GranularDrumsProcessor::setPadSoloed (int pad, bool on) { setBool (apvts, "
 void GranularDrumsProcessor::setReturnMuted (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnMute", send), on); }
 void GranularDrumsProcessor::setReturnSoloed (int send, bool on) { setBool (apvts, Sends::returnParameter ("returnSolo", send), on); }
 
+juce::String GranularDrumsProcessor::channelParameter (int strip)
+{
+    return strip < numPads ? "channel" + juce::String (strip) : Sends::returnParameter ("returnChannel", strip - numPads);
+}
+
+int GranularDrumsProcessor::getChannel (int strip) const
+{
+    return juce::roundToInt (apvts.getRawParameterValue (channelParameter (strip))->load());
+}
+
+void GranularDrumsProcessor::setChannel (int strip, int channel)
+{
+    if (auto* p = apvts.getParameter (channelParameter (strip)); p != nullptr && getChannel (strip) != channel)
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) channel));
+        p->endChangeGesture();
+    }
+}
+
+void GranularDrumsProcessor::setAllPadChannels (const std::function<int (int)>& channelOf)
+{
+    beginEdit(); // one undo step
+    for (int pad = 0; pad < numPads; ++pad)
+        setChannel (pad, channelOf (pad));
+    endEdit();
+}
+
+bool GranularDrumsProcessor::isChannelOpen (int channel) const
+{
+    const auto* bus = getBus (false, channel);
+    return bus != nullptr && bus->isEnabled();
+}
+
+// They belong to the session in the DAW, not to the kit
+void GranularDrumsProcessor::_keepChannels (juce::ValueTree& state) const
+{
+    for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+        setParam (state, channelParameter (strip), (float) getChannel (strip));
+}
+
 juce::AudioBuffer<float> GranularDrumsProcessor::renderPad (int padIndex, juce::AudioBuffer<float>* sent, double atMostSeconds) const
 {
     const auto sound = padEngine.getPadSound (padIndex);
@@ -2323,7 +2393,13 @@ juce::Array<juce::File> GranularDrumsProcessor::exportWavs (const juce::File& fo
 // steps' chances (the same every pass), each hit's variation restarts each pass, and the
 // passes run until every tail and Mackity's loudness match have settled. The last pass
 // is kept: its start holds the tails of its own end, as when it loops.
-juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) const
+juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) const { return _renderPattern (extraPasses, false); }
+
+// The same four bars before Out, taken apart: left and right of each pad after its Level and
+// Pan, then of what comes back from A and B
+juce::AudioBuffer<float> GranularDrumsProcessor::renderTracks() const { return _renderPattern (0, true); }
+
+juce::AudioBuffer<float> GranularDrumsProcessor::_renderPattern (int extraPasses, bool asTracks) const
 {
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
     const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
@@ -2331,7 +2407,9 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
     constexpr int bars = 4;
     const int loopLength = juce::roundToInt (bars * numSteps * StepSequencer::beatsPerStep * samplesPerBeat);
     KitModulation storage;
-    const auto kit = _readKit (storage);
+    auto kit = _readKit (storage);
+    for (int pad = 0; pad < numPads; ++pad)
+        kit[(size_t) pad].channel = asTracks ? pad + 1 : 0;
     const auto pattern = getPattern();
 
     std::vector<PadEvent> hits;
@@ -2372,7 +2450,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
         engine->setPadSound (pad, padEngine.getPadSound (pad));
     MackityProcessor output;
     output.prepareToPlay (rate);
-    auto effects = _makeExportEffects (rate);
+    auto effects = asTracks ? nullptr : _makeExportEffects (rate);
     auto mixer = _makeExportSends (rate);
     for (const bool rings : { effects != nullptr, mixer != nullptr })
         tail += rings ? 6.0 : 0.0; // echoes and reverb settle too
@@ -2389,12 +2467,18 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
         late = juce::jmin (effects->getLatency(), loopLength);
     }
     const int passes = 1 + (int) std::ceil ((tail + 6.0) * rate / loopLength) + extraPasses + (late > 0 ? 1 : 0);
-    juce::AudioBuffer<float> pass (2, loopLength), previous (2, loopLength);
+    static_assert (numDawChannels >= numPads);
+    const int channels = asTracks ? 2 * (numPads + fx::numSends) : 2;
+    juce::AudioBuffer<float> pass (channels, loopLength), previous (channels, late > 0 ? loopLength : 0);
     constexpr int blockSize = 512;
+    juce::AudioBuffer<float> nowhere (2, blockSize); // Main of the tracks: everything has its own place
+    if (asTracks && mixer != nullptr)
+        mixer->separateReturns();
     for (int p = 0; p < passes; ++p)
     {
         engine->restartHits();
-        previous.makeCopyOf (pass);
+        if (late > 0)
+            previous.makeCopyOf (pass);
         pass.clear();
         size_t next = 0;
         for (int start = 0; start < loopLength; start += blockSize)
@@ -2407,7 +2491,15 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
                 e.sample -= start;
                 events.add (e);
             }
-            juce::AudioBuffer<float> block (pass.getArrayOfWritePointers(), 2, start, n);
+            juce::AudioBuffer<float> block (asTracks ? nowhere.getArrayOfWritePointers() : pass.getArrayOfWritePointers(), 2, asTracks ? 0 : start, n);
+            DawChannels places {};
+            if (asTracks)
+            {
+                block.clear();
+                for (size_t i = 0; i < (size_t) (numPads + fx::numSends); ++i)
+                    places[i < numPads ? i : numDawChannels + i - numPads] = { pass.getWritePointer (2 * (int) i, start), pass.getWritePointer (2 * (int) i + 1, start) };
+            }
+            const auto* own = asTracks ? &places : nullptr;
             const fx::Transport transport { bpm, (start + (double) p * loopLength) / samplesPerBeat, true };
             // The LFOs' slowest cycle is the loop's length, so each pass is the same to them
             const ModClock clock { start / samplesPerBeat, 1.0 / samplesPerBeat };
@@ -2415,13 +2507,15 @@ juce::AudioBuffer<float> GranularDrumsProcessor::renderLoop (int extraPasses) co
             {
                 juce::AudioBuffer<float> sentBlock (sent.getArrayOfWritePointers(), 4, n);
                 sentBlock.clear();
-                engine->process (block, events, kit, &sentBlock, clock);
-                mixer->process (block, sentBlock, transport, isAnyPadSoloed());
+                engine->process (block, events, kit, &sentBlock, clock, own);
+                mixer->process (block, sentBlock, transport, isAnyPadSoloed(), own);
             }
             else
             {
-                engine->process (block, events, kit, nullptr, clock);
+                engine->process (block, events, kit, nullptr, clock, own);
             }
+            if (asTracks)
+                continue;
             output.processBlock (block, distortionDrive->load(), distortionOutput->load(), ! masterBypassForTests.load());
             if (effects != nullptr)
                 effects->process (block, transport);
@@ -2468,6 +2562,26 @@ juce::File GranularDrumsProcessor::exportLoop (const juce::File& folder) const
     const double bpm = isSyncedToHost() ? getHostBpm() : getSequencerBpm();
     const auto file = folder.getChildFile ("Granular Drums loop " + juce::String (juce::roundToInt (bpm)) + " BPM 4 bars.wav");
     return writeWav (file, audio, getSampleRate() > 0.0 ? getSampleRate() : 44100.0) ? file : juce::File();
+}
+
+// For a DAW track each: what plays in the pattern, every file as long as the loop. What a pad
+// sends to A and B is in the returns' own files
+juce::Array<juce::File> GranularDrumsProcessor::exportTracks (const juce::File& folder) const
+{
+    auto audio = renderTracks();
+    const int length = audio.getNumSamples();
+    juce::Array<juce::File> files;
+    folder.createDirectory();
+    for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+    {
+        const juce::AudioBuffer<float> track (audio.getArrayOfWritePointers() + 2 * strip, 2, length);
+        if (track.getMagnitude (0, length) < 1.0e-5f)
+            continue;
+        const auto name = strip < numPads ? juce::String (strip + 1).paddedLeft ('0', 2) + " " + roleName (strip) : "Send " + Sends::name (strip - numPads);
+        if (const auto file = folder.getChildFile (name + ".wav"); writeWav (file, track, getSampleRate() > 0.0 ? getSampleRate() : 44100.0))
+            files.add (file);
+    }
+    return files;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

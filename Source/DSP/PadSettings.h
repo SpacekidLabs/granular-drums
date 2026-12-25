@@ -7,6 +7,7 @@ constexpr int numPads = 16;
 constexpr int firstPadNote = 36;
 constexpr float silentLevelDb = -60.0f;
 constexpr int numChokeGroups = 4;
+constexpr int numDawChannels = 16; // stereo outputs beside Main, so every pad can have its own
 
 // A pan as text: C, L20, R15
 inline juce::AudioParameterFloatAttributes panAttributes()
@@ -49,6 +50,7 @@ struct PadSettings
     float pan = 0.0f;   // -1 to 1
     int choke = 0;      // 0: none
     std::array<float, 2> send {}; // to the mixer's A and B, a gain after level and pan
+    int channel = 0;              // the DAW channel its next hits play on; 0: Main
     float grainSizeMs = 30.0f;
     float grainSprayMs = 10.0f;
     float grainDensity = 150.0f; // grains per second at the start
@@ -156,6 +158,7 @@ private:
         std::atomic<float>* pan = nullptr;
         std::atomic<float>* choke = nullptr;
         std::array<std::atomic<float>*, 2> send {};
+        std::atomic<float>* channel = nullptr;
         std::atomic<float>* grainSize = nullptr;
         std::atomic<float>* grainSpray = nullptr;
         std::atomic<float>* grainDensity = nullptr;

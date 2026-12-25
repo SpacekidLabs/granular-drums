@@ -23,6 +23,7 @@ KitSettingsReader::KitSettingsReader (juce::AudioProcessorValueTreeState& state)
         p.pan = param ("pan" + n);
         p.choke = param ("choke" + n);
         p.send = { param ("sendA" + n), param ("sendB" + n) };
+        p.channel = param ("channel" + n);
         p.grainSize = param ("grainSize" + n);
         p.grainSpray = param ("grainSpray" + n);
         p.grainDensity = param ("grainDensity" + n);
@@ -63,6 +64,7 @@ KitSettings KitSettingsReader::read() const
         s.pan = pads[i].pan->load();
         s.choke = juce::roundToInt (pads[i].choke->load());
         s.send = { pads[i].send[0]->load(), pads[i].send[1]->load() };
+        s.channel = juce::roundToInt (pads[i].channel->load());
         s.grainSizeMs = pads[i].grainSize->load();
         s.grainSprayMs = pads[i].grainSpray->load();
         s.grainDensity = pads[i].grainDensity->load();

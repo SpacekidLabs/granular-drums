@@ -70,7 +70,7 @@ private:
     juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear steps" };
     juce::Label densityLabel;
     juce::Slider densitySlider;
-    FileDragButton dragMidiButton { "MIDI" }, dragWavsButton { "Loop" };
+    FileDragButton dragMidiButton { "MIDI" }, dragWavsButton { "Loop" }, dragTracksButton { "Tracks" };
     int dragDivider = 0;
     juce::Rectangle<int> densityBox;
     juce::Rectangle<int> numbersArea; // the step numbers over the grid

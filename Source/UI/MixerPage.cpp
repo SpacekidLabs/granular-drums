@@ -109,6 +109,37 @@ namespace
         const juce::Colour fill;
     };
 
+    // The DAW channel a strip plays on: black once it isn't Main
+    class ChannelButton : public juce::Button
+    {
+    public:
+        ChannelButton() : juce::Button ("Channel") {}
+
+        void show (int c)
+        {
+            if (std::exchange (channel, c) != c)
+                repaint();
+        }
+
+        void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto area = getLocalBounds().toFloat();
+            theme::drawBox (g, area, channel > 0 ? theme::ink : highlighted || down ? theme::well : theme::panel, 4.0f, 1.5f);
+            const auto text = channel > 0 ? "Ch " + juce::String (channel) : juce::String ("Main");
+            const auto font = theme::font (11.0f, theme::Weight::bold);
+            const float width = juce::GlyphArrangement::getStringWidth (font, text), x = area.getCentreX() - (width + 9.0f) * 0.5f, y = area.getCentreY();
+            g.setColour (channel > 0 ? theme::panel : theme::ink);
+            g.setFont (font);
+            g.drawText (text, area.withX (x).withWidth (width + 2.0f), juce::Justification::centredLeft, false);
+            juce::Path arrow;
+            arrow.addTriangle (x + width + 3.0f, y - 1.5f, x + width + 9.0f, y - 1.5f, x + width + 6.0f, y + 2.5f);
+            g.fillPath (arrow);
+        }
+
+    private:
+        int channel = 0;
+    };
+
     // Falls back slowly, about 20 dB a second at the editor's 30 frames. True if it moved
     bool fall (float& shown, float peak)
     {
@@ -168,6 +199,12 @@ public:
         solo.onClick = [this] { isPad() ? processor.setPadSoloed (pad, ! processor.isPadSoloed (pad)) : processor.setReturnSoloed (send, ! processor.isReturnSoloed (send)); showState(); };
         addAndMakeVisible (mute);
         addAndMakeVisible (solo);
+        channelButton.setTitle (title + " Channel");
+        channelButton.onClick = [this, channel]
+        {
+            owner.makeChannelMenu (channel).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (channelButton));
+        };
+        addAndMakeVisible (channelButton);
         showState();
     }
 
@@ -214,7 +251,8 @@ public:
         }
 
         constexpr int buttonW = 20, buttonH = 19, buttonGap = 3;
-        const int buttonX = centre - (2 * buttonW + buttonGap) / 2, buttonY = h - 9 - buttonH;
+        const int buttonX = centre - (2 * buttonW + buttonGap) / 2, buttonY = h - 33 - buttonH;
+        channelButton.setBounds (isPad() ? 4 : 10, h - 28, w - (isPad() ? 8 : 20), 20);
         mute.setBounds (buttonX, buttonY, buttonW, buttonH);
         solo.setBounds (buttonX + buttonW + buttonGap, buttonY, buttonW, buttonH);
 
@@ -290,6 +328,14 @@ private:
     {
         mute.setToggleState (isPad() ? processor.isPadMuted (pad) : processor.isReturnMuted (send), juce::dontSendNotification);
         solo.setToggleState (isPad() ? processor.isPadSoloed (pad) : processor.isReturnSoloed (send), juce::dontSendNotification);
+        const int channel = processor.getChannel (isPad() ? pad : numPads + send);
+        const bool open = processor.isChannelOpen (channel);
+        channelButton.show (channel);
+        if (std::exchange (shownChannel, open ? channel : -channel) != (open ? channel : -channel))
+            channelButton.setTooltip (channel == 0 ? "Where it goes in your DAW: Main, or a channel of its own"
+                                      : ! open     ? "Your DAW hasn't opened Ch " + juce::String (channel) + ", so it still plays in Main"
+                                      : isPad()    ? "On its own channel it skips Drive, Out's Level and the FX page. Pick Ch " + juce::String (channel) + " on a track in your DAW to hear it"
+                                                   : "Pick Ch " + juce::String (channel) + " on a track in your DAW to hear it");
         const bool now = isPad() ? processor.isPadAudible (pad) : ! processor.isReturnMuted (send);
         if (std::exchange (audible, now) == now)
             return;
@@ -308,6 +354,8 @@ private:
     juce::OwnedArray<StripSlider> sends;
     StripSlider pan, level;
     LetterButton mute { "M", theme::ink }, solo { "S", theme::solo };
+    ChannelButton channelButton;
+    int shownChannel = -100;
     std::array<float, 2> meter { silentLevelDb, silentLevelDb };
     juce::Rectangle<int> tile, meterArea;
     bool selected = false, playing = false, audible = true;
@@ -391,6 +439,39 @@ void MixerPage::setSelectedPad (int pad)
 {
     for (int i = 0; i < numPads; ++i)
         strips[i]->setSelected (i == pad);
+}
+
+juce::PopupMenu MixerPage::makeChannelMenu (int strip)
+{
+    std::array<juce::StringArray, numDawChannels + 1> holds;
+    for (int s = 0; s < numPads + fx::numSends; ++s)
+        holds[(size_t) processor.getChannel (s)].add (s < numPads ? juce::String (s + 1) + " " + roleName (s) : "Send " + Sends::name (s - numPads));
+
+    const int now = processor.getChannel (strip);
+    auto pick = [&p = processor, strip] (int channel) { return [&p, strip, channel] { p.setChannel (strip, channel); }; };
+    juce::PopupMenu menu;
+    menu.addItem ("Main", true, now == 0, pick (0));
+    bool foundFree = false;
+    for (int channel = 1; channel <= numDawChannels; ++channel)
+    {
+        const auto& names = holds[(size_t) channel];
+        if (names.isEmpty() && std::exchange (foundFree, true))
+            continue; // one free channel is enough
+        juce::PopupMenu::Item item ("Ch " + juce::String (channel));
+        item.shortcutKeyDescription = names.isEmpty()   ? juce::String ("new")
+                                      : names.size() < 6 ? names.joinIntoString (", ")
+                                                         : names.joinIntoString (", ", 0, 4) + " and " + juce::String (names.size() - 4) + " more";
+        menu.addItem (item.setTicked (now == channel).setAction (pick (channel)));
+    }
+    if (strip < numPads)
+    {
+        auto all = [&p = processor] (std::function<int (int)> channelOf) { return [&p, channelOf] { p.setAllPadChannels (channelOf); }; };
+        menu.addSeparator();
+        menu.addItem ("All pads: Main", all ([] (int) { return 0; }));
+        menu.addItem ("All pads: 4 groups", all ([] (int pad) { return 1 + pad / 4; })); // kicks, snares, hats, toms and percussion
+        menu.addItem ("All pads: a channel each", all ([] (int pad) { return 1 + pad; }));
+    }
+    return menu;
 }
 
 void MixerPage::updateSlots()

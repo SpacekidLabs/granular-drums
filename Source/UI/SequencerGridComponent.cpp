@@ -61,18 +61,29 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         const auto file = processor.exportLoop (folder());
         return file == juce::File() ? juce::StringArray() : juce::StringArray (file.getFullPathName());
     };
+    // And taken apart: a file for each pad that plays, for a DAW track each
+    dragTracksButton.makeFiles = [this, folder]
+    {
+        juce::StringArray paths;
+        for (const auto& file : processor.exportTracks (folder()))
+            paths.add (file.getFullPathName());
+        return paths;
+    };
+    dragTracksButton.setTooltip ("Drag the pattern out as 4-bar WAVs, one for each pad that plays, without Drive, Out's Level and the FX page. "
+                                 "In Live, hold Cmd (Ctrl on Windows) to get a track for each");
     dragMidiButton.setTooltip ("Drag the pattern out as a MIDI file");
     dragWavsButton.setTooltip ("Drag the pattern out as a 4-bar WAV loop, as you hear it. Drag a pad for its one-shot");
     addAndMakeVisible (dragMidiButton);
     addAndMakeVisible (dragWavsButton);
+    addAndMakeVisible (dragTracksButton);
 
     const char* const glyphs[] = { "steps", "velocity", "chance", "ratchet", "locks", "mod" };
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->getProperties().set ("glyph", glyphs[i]);
     for (auto [button, glyph] : { std::pair<juce::Button*, const char*> { &allPadsButton, "rows" }, { &randomizeButton, "random" }, { &clearButton, "bin" },
-                                  { &dragMidiButton, "out" }, { &dragWavsButton, "out" } })
+                                  { &dragMidiButton, "out" }, { &dragWavsButton, "out" }, { &dragTracksButton, "out" } })
         button->getProperties().set ("glyph", glyph);
-    for (auto* button : std::initializer_list<juce::Button*> { &allPadsButton, &dragMidiButton, &dragWavsButton })
+    for (auto* button : std::initializer_list<juce::Button*> { &allPadsButton, &dragMidiButton, &dragWavsButton, &dragTracksButton })
         button->getProperties().set ("words", true);
     for (auto* button : modeButtons)
         button->getProperties().set ("words", true);
@@ -149,7 +160,7 @@ void SequencerGridComponent::setEditMode (EditMode mode)
         allPadsButton.setToggleState (false, juce::dontSendNotification);
     }
     modStrip.setVisible (mod);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton, &dragTracksButton })
         c->setVisible (! mod);
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
@@ -380,6 +391,8 @@ void SequencerGridComponent::resized()
     allPadsButton.setBounds (bar.removeFromLeft (88));
 
     // From the right: drag out, a divider, then what makes and clears the pattern
+    dragTracksButton.setBounds (bar.removeFromRight (74));
+    bar.removeFromRight (6);
     dragWavsButton.setBounds (bar.removeFromRight (66));
     bar.removeFromRight (6);
     dragMidiButton.setBounds (bar.removeFromRight (66));
