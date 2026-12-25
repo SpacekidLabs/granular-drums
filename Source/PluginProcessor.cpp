@@ -222,12 +222,18 @@ std::vector<RegionMarker> readMarkerTree (const juce::ValueTree& tree, int numSa
 }
 
 // Main, and a stereo output for each DAW channel. They are off until the host turns them on,
-// so one that knows only one output is as before
+// so one that knows only one output is as before. Each is named after the strip that gets it
+// from "a channel each", so that the names make sense in a host that reads them only once
+juce::String GranularDrumsProcessor::_stripName (int strip)
+{
+    return strip < numPads ? juce::String (strip + 1) + " " + roleName (strip) : "Send " + Sends::name (strip - numPads);
+}
+
 juce::AudioProcessor::BusesProperties GranularDrumsProcessor::_makeOutputs()
 {
     auto buses = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
     for (int i = 1; i <= numDawChannels; ++i)
-        buses = buses.withOutput ("Ch " + juce::String (i), juce::AudioChannelSet::stereo(), false);
+        buses = buses.withOutput (_stripName (i - 1) + " (Ch " + juce::String (i) + ")", juce::AudioChannelSet::stereo(), false);
     return buses;
 }
 
@@ -249,6 +255,7 @@ GranularDrumsProcessor::GranularDrumsProcessor()
         muteParams[(size_t) i] = apvts.getRawParameterValue ("mute" + juce::String (i));
         soloParams[(size_t) i] = apvts.getRawParameterValue ("solo" + juce::String (i));
     }
+    firstChannelParameter = apvts.getParameter (channelParameter (0))->getParameterIndex(); // they are the last ones
     for (auto* parameter : getParameters())
         parameter->addListener (this);
     fxRack.connect (apvts);
@@ -260,6 +267,7 @@ GranularDrumsProcessor::~GranularDrumsProcessor()
     for (auto* parameter : getParameters())
         parameter->removeListener (this);
     hostNotifier.cancelPendingUpdate();
+    channelNamer.cancelPendingUpdate();
     latencyNotifier.cancelPendingUpdate();
     analysisEngine.cancel();
     analysisEngine.onResultReady = nullptr;
@@ -1113,6 +1121,13 @@ void GranularDrumsProcessor::setStateInformation (const void* data, int sizeInBy
     undoHistory.clear();
     editDepth = 0;
     _applyState (state);
+
+    // A host that reads the outputs' names right after this gets the session's; the others are told
+    if (juce::MessageManager::existsAndIsCurrentThread() && _nameChannels())
+    {
+        channelNamer.untold = true;
+        channelNamer.triggerAsyncUpdate();
+    }
 }
 
 void GranularDrumsProcessor::_applyState (juce::ValueTree newState)
@@ -2234,12 +2249,70 @@ void GranularDrumsProcessor::setChannel (int strip, int channel)
     }
 }
 
-void GranularDrumsProcessor::setAllPadChannels (const std::function<int (int)>& channelOf)
+void GranularDrumsProcessor::setAllChannels (const std::function<int (int)>& channelOf)
 {
     beginEdit(); // one undo step
-    for (int pad = 0; pad < numPads; ++pad)
-        setChannel (pad, channelOf (pad));
+    for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+        setChannel (strip, channelOf (strip));
     endEdit();
+}
+
+// What the DAW lists it as: "1 kick (Ch 1)", "9-12 hat (Ch 9)", "13, 15 tom, perc (Ch 13)"
+juce::String GranularDrumsProcessor::getChannelName (int channel) const
+{
+    const auto number = "Ch " + juce::String (channel);
+    juce::StringArray numbers, roles, names;
+    for (int pad = 0; pad < numPads; ++pad)
+    {
+        if (getChannel (pad) != channel)
+            continue;
+        int last = pad;
+        while (last + 1 < numPads && getChannel (last + 1) == channel)
+            ++last;
+        numbers.add (juce::String (pad + 1) + (last > pad ? "-" + juce::String (last + 1) : juce::String()));
+        for (int p = pad; p <= last; ++p)
+            roles.addIfNotAlreadyThere (roleName (p));
+        pad = last;
+    }
+    if (! numbers.isEmpty())
+        names.add (numbers.joinIntoString (", ") + " " + roles.joinIntoString (", "));
+    for (int strip = numPads; strip < numPads + fx::numSends; ++strip)
+        if (getChannel (strip) == channel)
+            names.add (_stripName (strip));
+    // Nothing on it: the strip it is for, unless that went elsewhere
+    if (names.isEmpty() && getChannel (channel - 1) == 0)
+        names.add (_stripName (channel - 1));
+    return names.isEmpty() ? number : names.joinIntoString (", ") + " (" + number + ")";
+}
+
+// Not as an Audio Unit: names that differ from a new instance's can crash Live 11 when it
+// duplicates a plug-in with more than 16 outputs (JUCE CHANGES.txt in its AudioUnitSDK)
+bool GranularDrumsProcessor::_nameChannels()
+{
+    bool changed = false;
+    if (wrapperType != wrapperType_AudioUnit)
+        for (int channel = 1; channel <= numDawChannels; ++channel)
+            if (const auto name = getChannelName (channel); getBus (false, channel)->getName() != name)
+            {
+                getBus (false, channel)->setName (name);
+                changed = true;
+            }
+    return changed;
+}
+
+void GranularDrumsProcessor::parameterValueChanged (int index, float)
+{
+    if (index >= firstChannelParameter)
+        channelNamer.triggerAsyncUpdate();
+}
+
+void GranularDrumsProcessor::ChannelNamer::handleAsyncUpdate()
+{
+    if (! owner._nameChannels() && ! std::exchange (untold, false))
+        return;
+    ChangeDetails details;
+    details.busNamesChanged = true;
+    owner.updateHostDisplay (details);
 }
 
 bool GranularDrumsProcessor::isChannelOpen (int channel) const
@@ -2467,7 +2540,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::_renderPattern (int extraPasses
         late = juce::jmin (effects->getLatency(), loopLength);
     }
     const int passes = 1 + (int) std::ceil ((tail + 6.0) * rate / loopLength) + extraPasses + (late > 0 ? 1 : 0);
-    static_assert (numDawChannels >= numPads);
+    static_assert (numDawChannels == numPads + fx::numSends);
     const int channels = asTracks ? 2 * (numPads + fx::numSends) : 2;
     juce::AudioBuffer<float> pass (channels, loopLength), previous (channels, late > 0 ? loopLength : 0);
     constexpr int blockSize = 512;
@@ -2497,7 +2570,7 @@ juce::AudioBuffer<float> GranularDrumsProcessor::_renderPattern (int extraPasses
             {
                 block.clear();
                 for (size_t i = 0; i < (size_t) (numPads + fx::numSends); ++i)
-                    places[i < numPads ? i : numDawChannels + i - numPads] = { pass.getWritePointer (2 * (int) i, start), pass.getWritePointer (2 * (int) i + 1, start) };
+                    places[i] = { pass.getWritePointer (2 * (int) i, start), pass.getWritePointer (2 * (int) i + 1, start) };
             }
             const auto* own = asTracks ? &places : nullptr;
             const fx::Transport transport { bpm, (start + (double) p * loopLength) / samplesPerBeat, true };

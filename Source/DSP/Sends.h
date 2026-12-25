@@ -32,7 +32,7 @@ public:
     // For a drag-out of one hit, where the pads' solos don't count either
     void ignoreSolos() { solosCount = false; }
 
-    // For a drag-out of every track: the returns to the last two places of DawChannels
+    // For a drag-out of every track: the returns to channels of their own, after the pads'
     void separateReturns() { separate = true; }
 
     static juce::String padParameter (int send, int pad); // sendA0..15, sendB0..15

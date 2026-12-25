@@ -451,26 +451,28 @@ juce::PopupMenu MixerPage::makeChannelMenu (int strip)
     auto pick = [&p = processor, strip] (int channel) { return [&p, strip, channel] { p.setChannel (strip, channel); }; };
     juce::PopupMenu menu;
     menu.addItem ("Main", true, now == 0, pick (0));
-    bool foundFree = false;
+    // One free channel is enough: the strip's own, which the DAW has named after it, or the first
+    int free = strip + 1;
+    if (! holds[(size_t) free].isEmpty())
+        for (free = 1; free <= numDawChannels && ! holds[(size_t) free].isEmpty();)
+            ++free;
     for (int channel = 1; channel <= numDawChannels; ++channel)
     {
         const auto& names = holds[(size_t) channel];
-        if (names.isEmpty() && std::exchange (foundFree, true))
-            continue; // one free channel is enough
+        if (names.isEmpty() && channel != free)
+            continue;
         juce::PopupMenu::Item item ("Ch " + juce::String (channel));
         item.shortcutKeyDescription = names.isEmpty()   ? juce::String ("new")
                                       : names.size() < 6 ? names.joinIntoString (", ")
                                                          : names.joinIntoString (", ", 0, 4) + " and " + juce::String (names.size() - 4) + " more";
         menu.addItem (item.setTicked (now == channel).setAction (pick (channel)));
     }
-    if (strip < numPads)
-    {
-        auto all = [&p = processor] (std::function<int (int)> channelOf) { return [&p, channelOf] { p.setAllPadChannels (channelOf); }; };
-        menu.addSeparator();
-        menu.addItem ("All pads: Main", all ([] (int) { return 0; }));
-        menu.addItem ("All pads: 4 groups", all ([] (int pad) { return 1 + pad / 4; })); // kicks, snares, hats, toms and percussion
-        menu.addItem ("All pads: a channel each", all ([] (int pad) { return 1 + pad; }));
-    }
+    auto all = [&p = processor] (std::function<int (int)> channelOf) { return [&p, channelOf] { p.setAllChannels (channelOf); }; };
+    menu.addSeparator();
+    menu.addItem ("All: Main", all ([] (int) { return 0; }));
+    // Kicks, snares, hats, toms and percussion, each on its first pad's channel; the returns in Main
+    menu.addItem ("All: 4 groups", all ([] (int s) { return s < numPads ? 1 + s / 4 * 4 : 0; }));
+    menu.addItem ("All: a channel each", all ([] (int s) { return 1 + s; }));
     return menu;
 }
 

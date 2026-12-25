@@ -45,9 +45,8 @@ private:
     int count = 0;
 };
 
-// Where the DAW channels are in this block, left and right each; null where the host has none.
-// The last two are only for drag-outs, where the returns A and B get a place of their own
-using DawChannels = std::array<std::array<float*, 2>, numDawChannels + 2>;
+// Where the DAW channels are in this block, left and right each; null where the host has none
+using DawChannels = std::array<std::array<float*, 2>, numDawChannels>;
 
 // Sixteen one-shot pads. Sounds are handed to the audio thread without locks.
 class PadEngine

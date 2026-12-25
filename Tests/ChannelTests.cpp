@@ -106,7 +106,8 @@ public:
             expectEquals (proc.getBusCount (false), 1 + numDawChannels);
             expectEquals (proc.getTotalNumOutputChannels(), 2);
             expectEquals (proc.getBus (false, 0)->getName(), juce::String ("Main"));
-            expectEquals (proc.getBus (false, 16)->getName(), juce::String ("Ch 16"));
+            expectEquals (proc.getBus (false, 1)->getName(), juce::String ("1 kick (Ch 1)"));
+            expectEquals (proc.getBus (false, 18)->getName(), juce::String ("Send B (Ch 18)"));
             for (int strip = 0; strip < numPads + fx::numSends; ++strip)
             {
                 expectEquals (proc.getChannel (strip), 0);
@@ -177,7 +178,7 @@ public:
 
         beginTest ("A channel changed while a pad sounds: that hit ends where it began, without a step");
         {
-            rig.proc.setAllPadChannels ([] (int) { return 0; });
+            rig.proc.setAllChannels ([] (int) { return 0; });
             const std::vector<MidiHit> twice { Rig::on (0), Rig::on (0, 48000) };
             const auto still = play (rig, twice);
             const auto moved = play (rig, twice, length, [&] (int pos) { if (pos == 2048) rig.proc.setChannel (0, 1); });
@@ -194,7 +195,7 @@ public:
 
         beginTest ("More hits than voices: nothing of a pad on a channel leaks into Main");
         {
-            rig.proc.setAllPadChannels ([] (int pad) { return 1 + pad; });
+            rig.proc.setAllChannels ([] (int strip) { return 1 + strip; });
             std::vector<MidiHit> many;
             for (int k = 0; k < 40; ++k)
                 for (int pad = 0; pad < numPads; ++pad)
@@ -203,7 +204,7 @@ public:
             expectEquals (peak (pair (all, 0)), 0.0f);
             for (int place = 1; place <= numPads; ++place)
                 expect (peak (pair (all, place)) > 0.001f);
-            rig.proc.setAllPadChannels ([] (int) { return 0; });
+            rig.proc.setAllChannels ([] (int) { return 0; });
             const auto together = play (rig, many, 24000);
             expect (difference (sum (all), pair (together, 0)) < 1.0e-4f);
         }
@@ -279,26 +280,71 @@ public:
         {
             Rig a;
             MixerPage page (a.proc);
-            expectEquals (texts (page.makeChannelMenu (0)).joinIntoString ("|"),
-                          juce::String ("*Main|Ch 1: new|All pads: Main|All pads: 4 groups|All pads: a channel each"));
-            expectEquals (texts (page.makeChannelMenu (numPads)).joinIntoString ("|"), juce::String ("*Main|Ch 1: new"));
+            const juce::String all ("|All: Main|All: 4 groups|All: a channel each");
+            expectEquals (texts (page.makeChannelMenu (0)).joinIntoString ("|"), "*Main|Ch 1: new" + all);
+            expectEquals (texts (page.makeChannelMenu (4)).joinIntoString ("|"), "*Main|Ch 5: new" + all, "its own number first");
+            expectEquals (texts (page.makeChannelMenu (numPads)).joinIntoString ("|"), "*Main|Ch 17: new" + all);
             const int steps = a.proc.getUndoSteps();
-            choose (page.makeChannelMenu (3), "All pads: 4 groups");
+            choose (page.makeChannelMenu (3), "All: 4 groups");
             expectEquals (a.proc.getUndoSteps(), steps + 1);
             expectEquals (texts (page.makeChannelMenu (9)).joinIntoString ("|"),
-                          juce::String ("Main|Ch 1: 1 kick, 2 kick, 3 kick, 4 kick|Ch 2: 5 snare, 6 snare, 7 snare, 8 snare|*Ch 3: 9 hat, 10 hat, 11 hat, 12 hat|"
-                                        "Ch 4: 13 tom, 14 tom, 15 perc, 16 perc|Ch 5: new|All pads: Main|All pads: 4 groups|All pads: a channel each"));
-            choose (page.makeChannelMenu (9), "Ch 5");
-            expectEquals (a.proc.getChannel (9), 5);
-            choose (page.makeChannelMenu (0), "All pads: a channel each");
-            for (int pad = 0; pad < numPads; ++pad)
-                expectEquals (a.proc.getChannel (pad), pad + 1);
+                          "Main|Ch 1: 1 kick, 2 kick, 3 kick, 4 kick|Ch 5: 5 snare, 6 snare, 7 snare, 8 snare|*Ch 9: 9 hat, 10 hat, 11 hat, 12 hat|"
+                          "Ch 10: new|Ch 13: 13 tom, 14 tom, 15 perc, 16 perc" + all);
+            expectEquals (texts (page.makeChannelMenu (0)).joinIntoString ("|").fromFirstOccurrenceOf ("Ch 2", true, false).substring (0, 9), juce::String ("Ch 2: new"));
+            choose (page.makeChannelMenu (9), "Ch 10");
+            expectEquals (a.proc.getChannel (9), 10);
+            choose (page.makeChannelMenu (numPads), "All: a channel each");
+            for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+                expectEquals (a.proc.getChannel (strip), strip + 1);
             a.proc.undo();
-            expectEquals (a.proc.getChannel (9), 5);
+            expectEquals (a.proc.getChannel (9), 10);
+            expectEquals (a.proc.getChannel (numPads), 0);
             a.proc.undo();
             a.proc.undo();
-            for (int pad = 0; pad < numPads; ++pad)
-                expectEquals (a.proc.getChannel (pad), 0);
+            for (int strip = 0; strip < numPads + fx::numSends; ++strip)
+                expectEquals (a.proc.getChannel (strip), 0);
+        }
+
+        beginTest ("The DAW's list names each output after what plays on it, and hears when that changes");
+        {
+            struct Listener : juce::AudioProcessorListener
+            {
+                void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+                void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override { told += details.busNamesChanged ? 1 : 0; }
+                int told = 0;
+            } listener;
+            Rig a;
+            auto name = [] (Rig& r, int channel) { return r.proc.getBus (false, channel)->getName(); };
+            a.proc.addListener (&listener);
+            a.proc.setAllChannels ([] (int strip) { return 1 + strip; });
+            pumpMessages (50);
+            expectEquals (listener.told, 0, "a channel each: they had these names already");
+            expectEquals (name (a, 16), juce::String ("16 perc (Ch 16)"));
+            expectEquals (name (a, 17), juce::String ("Send A (Ch 17)"));
+
+            a.proc.setAllChannels ([] (int strip) { return strip < numPads ? 1 + strip / 4 * 4 : 0; });
+            pumpMessages (50);
+            expectEquals (listener.told, 1);
+            expectEquals (name (a, 1), juce::String ("1-4 kick (Ch 1)"));
+            expectEquals (name (a, 13), juce::String ("13-16 tom, perc (Ch 13)"));
+            expectEquals (name (a, 2), juce::String ("Ch 2"));
+            a.proc.setChannel (1, 0);
+            a.proc.setChannel (numPads, 1);
+            pumpMessages (50);
+            expectEquals (name (a, 1), juce::String ("1, 3-4 kick, Send A (Ch 1)"));
+            expectEquals (name (a, 2), juce::String ("2 kick (Ch 2)"));
+
+            juce::MemoryBlock state;
+            a.proc.getStateInformation (state);
+            Rig b;
+            Listener other;
+            b.proc.addListener (&other);
+            b.proc.setStateInformation (state.getData(), (int) state.getSize());
+            expectEquals (name (b, 1), name (a, 1), "at once with a session");
+            pumpMessages (50);
+            expect (other.told > 0);
+            a.proc.removeListener (&listener);
+            b.proc.removeListener (&other);
         }
 
         beginTest ("Tracks: a file for each pad that plays, all as long as the Loop, and together the same");

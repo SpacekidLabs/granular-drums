@@ -23,11 +23,14 @@ FetchContent_Declare(
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce-au.cmake
     # Dragging files out with Cmd held (cmake/patch-juce-drag.cmake)
     COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce-drag.cmake
+    # Renaming the outputs while the plugin runs
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce-names.cmake
 )
 FetchContent_Declare(
     clap-juce-extensions
     GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
     GIT_TAG        3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-clap-names.cmake
 )
 FetchContent_MakeAvailable(juce clap-juce-extensions)
 

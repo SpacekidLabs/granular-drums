@@ -7,7 +7,7 @@ constexpr int numPads = 16;
 constexpr int firstPadNote = 36;
 constexpr float silentLevelDb = -60.0f;
 constexpr int numChokeGroups = 4;
-constexpr int numDawChannels = 16; // stereo outputs beside Main, so every pad can have its own
+constexpr int numDawChannels = numPads + 2; // stereo outputs beside Main: one for every pad and both returns
 
 // A pan as text: C, L20, R15
 inline juce::AudioParameterFloatAttributes panAttributes()

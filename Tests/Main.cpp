@@ -455,7 +455,7 @@ int main (int argc, char* argv[])
         {
             rig.proc.enableAllBuses();
             rig.proc.prepareToPlay (48000.0, 512);
-            rig.proc.setAllPadChannels ([] (int pad) { return 1 + pad; });
+            rig.proc.setAllChannels ([] (int strip) { return 1 + strip; });
         }
         if (args.containsOption ("--sends"))
         {

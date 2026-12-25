@@ -106,7 +106,7 @@ void Sends::process (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& se
         juce::AudioBuffer<float> bus (sent.getArrayOfWritePointers() + 2 * send, 2, numSamples);
         r.rack.process (bus, transport);
 
-        const int channelNext = separate ? numDawChannels + 1 + send : juce::roundToInt (r.channel->load());
+        const int channelNext = separate ? numPads + 1 + send : juce::roundToInt (r.channel->load());
         if (fresh || (r.gain[0] == 0.0f && r.gain[1] == 0.0f))
             r.channelNow = channelNext;
         const bool heard = r.channelNow == channelNext && r.mute->load() < 0.5f && (! anySolo || r.solo->load() > 0.5f);

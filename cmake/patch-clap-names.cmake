@@ -1,0 +1,15 @@
+# Run by FetchContent (PATCH_COMMAND) inside clap-juce-extensions' source folder, after
+# patch-juce-names.cmake: tells a CLAP host that the outputs have new names.
+set(file "${CMAKE_CURRENT_SOURCE_DIR}/src/wrapper/clap-juce-wrapper.cpp")
+file(READ "${file}" text)
+set(old "        if (details.programChanged)\n        {\n            // At the moment, CLAP")
+set(new "        if (details.busNamesChanged) // SpaceKidLabs\n            runOnMainThread([this] {\n                if (!isBeingDestroyed() && _host.canUseAudioPorts())\n                    _host.audioPortsRescan(CLAP_AUDIO_PORTS_RESCAN_NAMES);\n            });\n")
+string(FIND "${text}" "busNamesChanged" done)
+if(done EQUAL -1)
+    string(FIND "${text}" "${old}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "patch-clap-names: the line to patch is not in ${file} (clap-juce-extensions changed?)")
+    endif()
+    string(REPLACE "${old}" "${new}${old}" text "${text}")
+    file(WRITE "${file}" "${text}")
+endif()

@@ -226,7 +226,8 @@ public:
     static juce::String channelParameter (int strip); // channel0..15, returnChannelA, returnChannelB
     int getChannel (int strip) const;
     void setChannel (int strip, int channel);
-    void setAllPadChannels (const std::function<int (int)>& channelOf);
+    void setAllChannels (const std::function<int (int)>& channelOf);
+    juce::String getChannelName (int channel) const; // 1.., what the DAW lists it as
     bool isChannelOpen (int channel) const; // whether the host has turned it on; until then Main plays it
     float getPatternDensity() const { return patternDensity; }
     void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); _stateChanged(); }
@@ -251,6 +252,19 @@ public:
 
 private:
     static BusesProperties _makeOutputs();
+    static juce::String _stripName (int strip); // "1 kick", "Send A"
+    bool _nameChannels(); // message thread; true if a name changed
+    int firstChannelParameter = 0;
+
+    // The outputs' names follow what plays on them, and the host hears of it
+    struct ChannelNamer : juce::AsyncUpdater
+    {
+        explicit ChannelNamer (GranularDrumsProcessor& p) : owner (p) {}
+        void handleAsyncUpdate() override;
+        GranularDrumsProcessor& owner;
+        bool untold = false; // renamed, but the host wasn't told
+    };
+    ChannelNamer channelNamer { *this };
     void handleAsyncUpdate() override;
     bool untouched = true; // nothing was loaded or restored yet
     struct PadSlot
@@ -290,7 +304,7 @@ private:
     Snapshot _snapshot() const;
     Snapshot editStart;
     int editDepth = 0;
-    void parameterValueChanged (int, float) override {}
+    void parameterValueChanged (int index, float) override;
     void parameterGestureChanged (int, bool gestureIsStarting) override;
 
     // The host hears of changes it can't see, such as the pattern and the sound, on the message thread
