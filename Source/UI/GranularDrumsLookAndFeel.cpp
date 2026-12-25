@@ -1,6 +1,7 @@
 #include "GranularDrumsLookAndFeel.h"
 #include "FileDragButton.h"
 #include "Theme.h"
+#include "../DSP/PadRole.h"
 
 GranularDrumsLookAndFeel::GranularDrumsLookAndFeel()
 {
@@ -180,6 +181,14 @@ static void drawGlyph (juce::Graphics& g, const juce::String& name, juce::Point<
         for (const float y : { -4.6f, 0.0f, 4.6f })
             for (const float x : { -5.0f, 0.0f, 5.0f })
                 g.fillRoundedRectangle (juce::Rectangle<float> (3.8f, 3.2f).withCentre (at (x, y)), 0.8f);
+    }
+    else if (name == "lanes") // three pads' colours
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            g.setColour (roleColour (4 * i));
+            g.fillRoundedRectangle (juce::Rectangle<float> (13.0f, 3.6f).withCentre (at (0.0f, -4.6f + 4.6f * (float) i)), 1.0f);
+        }
     }
     else if (name == "bin")
     {

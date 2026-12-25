@@ -64,6 +64,18 @@ struct WavePeaks
             c = { c.getStart() / peak, c.getEnd() / peak };
     }
 
+    // How far a hit can be seen: to its last sample over 3 % of the loudest
+    static int soundingLength (const juce::AudioBuffer<float>& hit)
+    {
+        const int length = hit.getNumSamples();
+        const float least = 0.03f * hit.getMagnitude (0, length);
+        for (int i = length; --i > 0;)
+            for (int ch = 0; ch < hit.getNumChannels(); ++ch)
+                if (std::abs (hit.getSample (ch, i)) > least)
+                    return i + 1;
+        return length;
+    }
+
     void draw (juce::Graphics& g, juce::Rectangle<float> area) const
     {
         g.fillPath (outline (area, 0.5f));

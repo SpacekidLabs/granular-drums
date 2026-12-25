@@ -13,23 +13,31 @@ public:
     ~SequencerGridComponent() override { if (editOpen) processor.endEdit(); }
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void update();
 
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
 
     // One row for the selected pad, or a row for each
     void setAllPads (bool);
     bool isShowingAllPads() const { return allPads; }
+    // With All pads on: each row a lane in its pad's colour, or a box for every step
+    void setLanes (bool);
+    bool isShowingLanes() const { return lanes; }
     void setSelectedPad (int pad);
     void setPadWaveformData (int pad, SampleData::Ptr sample, int startSample, int numSamples);
-    void setPadPeaks (int pad, const WavePeaks& p) { peaks[(size_t) pad] = p; repaint(); } // the hit as it sounds
+    // The hit as it sounds: over the time every pad's picture has, and for the lanes over its own length
+    void setPadPeaks (int pad, const WavePeaks& p, const WavePeaks& whole) { peaks[(size_t) pad] = p; shapes[(size_t) pad] = whole; repaint(); }
     int getLockStep() const { return lockStep; }
     int getLockHit() const { return lockHit; } // within a ratchet; 0 is the first
 
     std::function<void()> onViewChanged;             // the edit mode, or which pads show
+    std::function<void()> onLanesChanged;            // by its button
     std::function<void (int pad)> onPadClicked;      // a row's name
     std::function<void (int pad, const juce::MouseEvent&, bool dropped)> onPadDragged; // by its name, with All pads on
     std::function<void (int pad)> onStepPressed;     // any of its steps
@@ -56,6 +64,10 @@ private:
     juce::Rectangle<int> nameBounds (int row) const { return rowBounds (row).removeFromLeft (nameWidth); }
     enum class Toggle { random, mute, solo };
     juce::Rectangle<int> toggleBounds (int row, Toggle) const; // the row's dice, M or S
+    bool showsToggles (int row) const; // in lanes only the chosen pad's and the one under the mouse
+    void setHoveredRow (int row);
+    void paintLane (juce::Graphics&, int row) const;
+    void paintLaneName (juce::Graphics&, int row, bool lit) const;
     void showRowMenu (int pad);
     int stepAt (int x) const; // -1: left of the first
     int rowAt (int y) const;
@@ -64,6 +76,7 @@ private:
     void dragValue (const juce::MouseEvent&);
     void showClearMenu();
     void paintStep (juce::Graphics&, juce::Rectangle<float> cell, const Step&, juce::Colour, int stepIndex, bool now) const;
+    void paintOffLocks (juce::Graphics&, juce::Rectangle<float> cell, const Step&) const;
     bool shiftClick (int pad, int step); // false: nothing left to edit
     void dragSelection (float change);
 
@@ -76,7 +89,7 @@ private:
     ModStrip modStrip;
     ModPage modPage;
     juce::OwnedArray<juce::TextButton> modeButtons;
-    juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear steps" };
+    juce::TextButton allPadsButton { "All pads" }, lanesButton { "Lanes" }, randomizeButton { "Random pattern" }, clearButton { "Clear steps" };
     juce::Label densityLabel;
     juce::Slider densitySlider;
     FileDragButton dragMidiButton { "MIDI" }, dragWavsButton { "Loop" }, dragTracksButton { "Tracks" };
@@ -85,11 +98,12 @@ private:
     juce::Rectangle<int> numbersArea; // the step numbers over the grid
 
     EditMode editMode = EditMode::steps;
-    bool allPads = false;
+    bool allPads = false, lanes = true;
+    int hoveredRow = -1; // the mouse is on its name
     int selectedPad = 0;
     int lockStep = 0, lockHit = 0;
     juce::Rectangle<int> gridArea;
-    std::array<WavePeaks, numPads> peaks;
+    std::array<WavePeaks, numPads> peaks, shapes;
 
     int carriedPad = -1; // pressed on its name
     bool carrying = false, atRest = false;

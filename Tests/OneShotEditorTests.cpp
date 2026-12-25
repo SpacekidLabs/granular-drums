@@ -899,6 +899,109 @@ public:
             }
         }
 
+        beginTest ("All pads in coloured lanes: only hits are boxes, a row's buttons are its own, and it can be turned off");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& steps = editor.getSequencer();
+            rig.proc.clearPattern();
+            juce::TextButton *lanes = nullptr, *all = nullptr;
+            for (auto* child : steps.getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*> (child))
+                {
+                    if (b->getButtonText() == "Lanes") lanes = b;
+                    if (b->getButtonText() == "All pads") all = b;
+                }
+            expect (lanes != nullptr && all != nullptr && ! lanes->isVisible());
+            if (lanes == nullptr || all == nullptr)
+                return;
+            steps.setLanes (true);
+            all->onClick();
+            editor.selectPad (0);
+            editor.tickForBench();
+            expect (lanes->isVisible() && lanes->getToggleState() && lanes->getX() < all->getRight() && lanes->getRight() > all->getRight() + 20);
+            for (auto* child : steps.getChildren())
+                expect (child == lanes || child == all || ! child->isVisible() || ! child->getBounds().intersects (lanes->getBounds()), child->getName());
+
+            const auto shot = [&] (int row) { return steps.createComponentSnapshot (steps.getRowBounds (row)); };
+            const auto countOf = [] (const juce::Image& picture, int fromX, juce::Colour colour)
+            {
+                int count = 0;
+                for (int y = 0; y < picture.getHeight(); ++y)
+                    for (int x = fromX; x < picture.getWidth(); ++x)
+                        count += picture.getPixelAt (x, y) == colour ? 1 : 0;
+                return count;
+            };
+            const int first = steps.getCellBounds (0, 0).getX() - steps.getRowBounds (0).getX();
+            for (int row : { 0, 5, 9, 15 })
+            {
+                expectEquals (countOf (shot (row), first, theme::ink), 0); // no boxes without a hit
+                expect (countOf (shot (row), first, roleColour (row).interpolatedWith (theme::panel, 0.72f)) > 5000);
+            }
+
+            // The dice, M and S: where they can't be seen they can't be pressed
+            const auto at = [&] (int row, int fromRight) { return juce::Point<float> ((float) steps.getCellBounds (row, 0).getX() - 3.0f - (float) fromRight, (float) steps.getRowBounds (row).getCentreY()); };
+            const auto mouse = [&] (juce::Point<float> p)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &steps, &steps, now, p, now, 1, false);
+            };
+            const auto plain = shot (5);
+            steps.mouseDown (mouse (at (5, 12)));
+            steps.mouseUp (mouse (at (5, 12)));
+            expect (! rig.proc.isPadSoloed (5) && ! rig.proc.isPadMuted (5));
+            editor.selectPad (0);
+            steps.mouseMove (mouse (at (5, 12)));
+            expect (countOf (shot (5), 0, theme::panel) > countOf (plain, 0, theme::panel) + 200, "they show under the mouse");
+            steps.mouseDown (mouse (at (5, 12)));
+            steps.mouseUp (mouse (at (5, 12)));
+            expect (rig.proc.isPadSoloed (5));
+            steps.mouseExit (mouse (at (5, 12)));
+            expect (countOf (shot (5), 0, theme::solo) > 50, "an S that is on stays");
+            rig.proc.setPadSoloed (5, false);
+
+            // The names: a band in the pad's colour up to the lane, an outline for the chosen pad only
+            const auto inkAtEdge = [&] (int row)
+            {
+                const auto picture = shot (row);
+                int count = 0;
+                for (int x = 10; x < first - 10; ++x)
+                    count += picture.getPixelAt (x, 0) == theme::ink ? 1 : 0;
+                return count;
+            };
+            for (int row = 0; row < numPads; ++row)
+                expect (row == 0 ? inkAtEdge (row) > 100 : inkAtEdge (row) == 0, juce::String (row));
+            // A short hit fills its place as a long one does
+            juce::AudioBuffer<float> hit (2, 48000);
+            hit.clear();
+            for (int i = 0; i < 2400; ++i)
+                hit.setSample (1, i, i % 2 == 0 ? 0.5f : -0.5f);
+            expectEquals (WavePeaks::soundingLength (hit), 2400);
+            hit.clear();
+            expectEquals (WavePeaks::soundingLength (hit), 48000);
+
+            // Off: a box for every step, and every row's buttons, as before
+            lanes->onClick();
+            expect (! steps.isShowingLanes() && ! lanes->getToggleState());
+            for (int row : { 0, 5, 9, 15 })
+                expect (countOf (shot (row), first, theme::well) > 3000);
+            steps.mouseDown (mouse (at (9, 12)));
+            steps.mouseUp (mouse (at (9, 12)));
+            expect (rig.proc.isPadSoloed (9));
+            rig.proc.setPadSoloed (9, false);
+            lanes->onClick();
+            expect (steps.isShowingLanes());
+
+            steps.setEditMode (SequencerGridComponent::EditMode::mod);
+            expect (! lanes->isVisible());
+            steps.setEditMode (SequencerGridComponent::EditMode::steps);
+            expect (lanes->isVisible());
+            all->onClick();
+            expect (! lanes->isVisible());
+        }
+
         beginTest ("What is dragged moves: the mark glides from pad to pad without going out, and a drop fades in");
         {
             Rig rig (sr, 512);

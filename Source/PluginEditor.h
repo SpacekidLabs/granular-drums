@@ -46,6 +46,7 @@ public:
 
     // The window width you last set, for every new Granular Drums
     static juce::File windowSizeFile();
+    static juce::File lanesFile();
 
 private:
     struct Globals : juce::Component

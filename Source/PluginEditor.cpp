@@ -263,6 +263,12 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
         if (dropped && target >= 0)
             knobs.connect (source, target);
     };
+    sequencer.setLanes (lanesFile().loadFileAsString().trim() != "off");
+    sequencer.onLanesChanged = [this]
+    {
+        if (isShowing() && lanesFile().getParentDirectory().createDirectory())
+            lanesFile().replaceWithText (sequencer.isShowingLanes() ? "on" : "off");
+    };
     sequencer.onStepPressed = [this] (int pad) { selectPad (pad); };
     sequencer.onViewChanged = [this]
     {
@@ -352,6 +358,9 @@ juce::File GranularDrumsEditor::windowSizeFile()
     return base.getChildFile ("SpaceKidLabs/Granular Drums/window width.txt");
    #endif
 }
+
+// "off" when you last turned All pads' coloured lanes off; a taste, so for every Granular Drums
+juce::File GranularDrumsEditor::lanesFile() { return windowSizeFile().getSiblingFile ("lanes.txt"); }
 
 void GranularDrumsEditor::layout()
 {
@@ -530,11 +539,12 @@ void GranularDrumsEditor::updateHitPictures()
     {
         if (((peaksToFind >> pad) & 1u) == 0)
             continue;
-        WavePeaks big, small;
+        WavePeaks big, small, whole;
         big.findHit (hits[(size_t) pad], span, 90);
         small.findHit (hits[(size_t) pad], span, 40);
+        whole.findHit (hits[(size_t) pad], WavePeaks::soundingLength (hits[(size_t) pad]), 80);
         padGrid.setPadPeaks (pad, big);
-        sequencer.setPadPeaks (pad, small);
+        sequencer.setPadPeaks (pad, small, whole);
     }
     peaksToFind = 0;
 }

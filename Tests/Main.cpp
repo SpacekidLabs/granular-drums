@@ -246,6 +246,9 @@ int main (int argc, char* argv[])
                 rig.proc.setChannel (strip, channels[strip].getIntValue());
             gdtest::pumpMessages (300);
         }
+        if (args.containsOption ("--muted"))
+            rig.proc.setPadMuted (args.getValueForOption ("--muted").getIntValue(), true);
+        dynamic_cast<GranularDrumsEditor*> (editor.get())->getSequencer().setLanes (! args.containsOption ("--boxes")); // not what the user last chose
         if (args.containsOption ("--allpads"))
         {
             // Press "All pads", as a user would
@@ -286,6 +289,12 @@ int main (int argc, char* argv[])
             for (const auto& pair : juce::StringArray::fromTokens (args.getValueForOption ("--set"), ",", ""))
                 rig.set (pair.upToFirstOccurrenceOf (":", false, false), pair.fromFirstOccurrenceOf (":", false, false).getFloatValue());
             gdtest::pumpMessages (200);
+        }
+        if (args.containsOption ("--playing")) // the pattern, stopped in its middle
+        {
+            rig.proc.setSequencerPlaying (true);
+            rig.render (52800);
+            dynamic_cast<GranularDrumsEditor*> (editor.get())->tickForBench();
         }
         if (args.containsOption ("--hit")) // the pad just played
         {
@@ -658,6 +667,7 @@ int main (int argc, char* argv[])
             std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditor());
             auto* editor = dynamic_cast<GranularDrumsEditor*> (base.get());
             editor->setSize (width, juce::roundToInt ((float) width * 0.7f));
+            editor->getSequencer().setLanes (true);
             editor->getSequencer().setAllPads (allPads);
             editor->getSequencer().setEditMode ((SequencerGridComponent::EditMode) mode);
             editor->selectPad (pad);

@@ -18,6 +18,16 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     }
     allPadsButton.onClick = [this] { setAllPads (! allPads); };
     addAndMakeVisible (allPadsButton);
+    lanesButton.onClick = [this]
+    {
+        setLanes (! lanes);
+        if (onLanesChanged)
+            onLanesChanged();
+    };
+    lanesButton.setToggleState (lanes, juce::dontSendNotification);
+    lanesButton.setTooltip ("Each pad's colour behind its steps");
+    lanesButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    addChildComponent (lanesButton); // with All pads on
 
     randomizeButton.onClick = [this] { processor.randomizePattern(); };
     randomizeButton.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -77,7 +87,7 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
     const char* const glyphs[] = { "steps", "velocity", "chance", "ratchet", "locks", "mod" };
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->getProperties().set ("glyph", glyphs[i]);
-    for (auto [button, glyph] : { std::pair<juce::Button*, const char*> { &allPadsButton, "rows" }, { &randomizeButton, "random" }, { &clearButton, "bin" },
+    for (auto [button, glyph] : { std::pair<juce::Button*, const char*> { &allPadsButton, "rows" }, { &lanesButton, "lanes" }, { &randomizeButton, "random" }, { &clearButton, "bin" },
                                   { &dragMidiButton, "out" }, { &dragWavsButton, "out" }, { &dragTracksButton, "out" } })
         button->getProperties().set ("glyph", glyph);
     for (auto* button : std::initializer_list<juce::Button*> { &allPadsButton, &dragMidiButton, &dragWavsButton, &dragTracksButton })
@@ -165,6 +175,8 @@ void SequencerGridComponent::showView()
     const bool wasOpen = modPage.isVisible();
     modStrip.setVisible (editMode == EditMode::mod);
     modPage.setVisible (isModOpen());
+    lanesButton.setVisible (allPads && editMode != EditMode::mod);
+    allPadsButton.setConnectedEdges (lanesButton.isVisible() ? juce::Button::ConnectedOnRight : 0);
     if (isModOpen() != wasOpen)
     {
         modStrip.setOpen (isModOpen());
@@ -198,6 +210,35 @@ void SequencerGridComponent::setAllPads (bool all)
     showView();
 }
 
+void SequencerGridComponent::setLanes (bool on)
+{
+    lanes = on;
+    lanesButton.setToggleState (on, juce::dontSendNotification);
+    repaint();
+}
+
+bool SequencerGridComponent::showsToggles (int row) const
+{
+    return ! allPads || ! lanes || padOfRow (row) == selectedPad || (row == hoveredRow && ! atRest);
+}
+
+void SequencerGridComponent::setHoveredRow (int row)
+{
+    if (row == hoveredRow)
+        return;
+    for (const int r : { std::exchange (hoveredRow, row), row })
+        if (r >= 0 && r < numRows())
+            repaint (nameBounds (r).expanded (2));
+}
+
+void SequencerGridComponent::mouseMove (const juce::MouseEvent& e)
+{
+    const int row = rowAt (e.y);
+    setHoveredRow (allPads && editMode != EditMode::mod && nameBounds (row).contains (e.getPosition()) ? row : -1);
+}
+
+void SequencerGridComponent::mouseExit (const juce::MouseEvent&) { setHoveredRow (-1); }
+
 void SequencerGridComponent::setSelectedPad (int pad)
 {
     selectedPad = pad;
@@ -210,6 +251,7 @@ void SequencerGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample
 {
     auto& p = peaks[(size_t) pad];
     p.columns.clear();
+    shapes[(size_t) pad].columns.clear();
     if (sample != nullptr)
         p.find (sample->buffer, start, length, 120);
     repaint();
@@ -248,7 +290,7 @@ juce::String SequencerGridComponent::getTooltip()
     if (editMode == EditMode::mod)
         return {};
     for (int row = 0; row < numRows(); ++row)
-        if (toggleBounds (row, Toggle::random).expanded (1).contains (mouse))
+        if (showsToggles (row) && toggleBounds (row, Toggle::random).expanded (1).contains (mouse))
             return "A random pattern for this pad only";
         else if (allPads && nameBounds (row).contains (mouse) && ! toggleBounds (row, Toggle::mute).getUnion (toggleBounds (row, Toggle::solo)).contains (mouse))
             return "Drag onto another pad to swap them";
@@ -281,6 +323,53 @@ int SequencerGridComponent::rowAt (int y) const
     return row;
 }
 
+// All pads mockup 2 "Coloured lanes" (2026-12-25): a band in the pad's colour, cut by the steps
+// and more clearly by the beats, so that only the hits are boxes
+void SequencerGridComponent::paintLane (juce::Graphics& g, int row) const
+{
+    const auto lane = rowBounds (row).toFloat();
+    const int pad = padOfRow (row);
+    g.setColour (processor.padColour (pad).interpolatedWith (theme::panel, processor.isPadAudible (pad) ? 0.72f : 0.88f));
+    g.fillRoundedRectangle (lane, 5.0f);
+    for (int step = 1; step < numSteps; ++step)
+    {
+        const bool beat = step % 4 == 0;
+        const float x = (float) (getCellBounds (row, step).getX() + getCellBounds (row, step - 1).getRight()) * 0.5f;
+        g.setColour (theme::panel.withAlpha (beat ? 1.0f : 0.8f));
+        g.fillRect (juce::Rectangle<float> (beat ? 3.0f : 1.5f, lane.getHeight()).withCentre ({ x, lane.getCentreY() }));
+    }
+}
+
+// Names mockup 1 "One band" (2026-12-25): the lane's start in the full colour, without an outline,
+// so that only the hits and the chosen pad have one
+void SequencerGridComponent::paintLaneName (juce::Graphics& g, int row, bool lit) const
+{
+    const int pad = padOfRow (row);
+    const auto name = nameBounds (row);
+    const auto band = name.toFloat().withTrimmedRight (-1.0f);
+    juce::Path p;
+    p.addRoundedRectangle (band.getX(), band.getY(), band.getWidth(), band.getHeight(), 5.0f, 5.0f, true, false, true, false);
+    g.setColour (lit ? theme::ink : processor.padColour (pad));
+    g.fillPath (p);
+
+    const auto colour = lit ? theme::panel : theme::ink;
+    g.setColour (colour);
+    g.setFont (theme::font (13.0f, theme::Weight::bold));
+    g.drawText (juce::String ((shownPlace >= 0 ? shownPlace : pad) + 1) + " " + processor.padName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
+    if (! showsToggles (row)) // beside the buttons there is no room for the sound; an M or S that is on leaves some
+    {
+        const int right = processor.isPadMuted (pad) ? toggleBounds (row, Toggle::mute).getX() - 5
+                        : processor.isPadSoloed (pad) ? toggleBounds (row, Toggle::solo).getX() - 5 : name.getRight() - 6;
+        g.setColour (colour.withAlpha (0.8f));
+        shapes[(size_t) pad].draw (g, name.reduced (0, 3).withLeft (name.getX() + 66).withRight (right).toFloat());
+    }
+    if (pad == selectedPad)
+    {
+        g.setColour (theme::ink);
+        g.drawRoundedRectangle (name.toFloat().reduced (1.0f), 5.0f, 2.0f);
+    }
+}
+
 void SequencerGridComponent::paint (juce::Graphics& g)
 {
     if (isModOpen())
@@ -309,7 +398,14 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         const bool lit = ! atRest && processor.isPadPlaying (pad);
         const auto name = nameBounds (row);
         const auto diceBox = toggleBounds (row, Toggle::random), muteBox = toggleBounds (row, Toggle::mute), soloBox = toggleBounds (row, Toggle::solo);
-        if (allPads)
+        const bool inLanes = allPads && lanes, toggles = showsToggles (row);
+        const bool muted = processor.isPadMuted (pad), soloed = processor.isPadSoloed (pad);
+        if (inLanes)
+        {
+            paintLane (g, row);
+            paintLaneName (g, row, lit);
+        }
+        else if (allPads)
         {
             theme::drawBox (g, name.toFloat(), lit ? theme::ink : processor.padColour (pad), 5.0f, pad == selectedPad ? 4.0f : 2.0f);
             const auto colour = lit ? theme::panel : theme::ink;
@@ -339,20 +435,25 @@ void SequencerGridComponent::paint (juce::Graphics& g)
         }
 
         // The dice: three pips across it
-        theme::drawBox (g, diceBox.toFloat(), theme::panel, 4.0f, 1.5f);
-        g.setColour (theme::ink);
-        for (int i = 0; i < 3; ++i)
+        if (toggles)
         {
-            const float t = 0.28f + 0.22f * (float) i;
-            const auto c = diceBox.toFloat().getRelativePoint (t, t);
-            g.fillEllipse (juce::Rectangle<float> (3.4f, 3.4f).withCentre (c));
+            theme::drawBox (g, diceBox.toFloat(), theme::panel, 4.0f, 1.5f);
+            g.setColour (theme::ink);
+            for (int i = 0; i < 3; ++i)
+            {
+                const float t = 0.28f + 0.22f * (float) i;
+                const auto c = diceBox.toFloat().getRelativePoint (t, t);
+                g.fillEllipse (juce::Rectangle<float> (3.4f, 3.4f).withCentre (c));
+            }
         }
 
         // Mute and solo
         const auto font = theme::font (juce::jmin (12.0f, (float) muteBox.getHeight() * 0.7f), theme::Weight::bold);
-        for (auto [box, on, fill, letter] : { std::tuple { muteBox, processor.isPadMuted (pad), theme::ink, "M" },
-                                              std::tuple { soloBox, processor.isPadSoloed (pad), theme::solo, "S" } })
+        for (auto [box, on, fill, letter] : { std::tuple { muteBox, muted, theme::ink, "M" },
+                                              std::tuple { soloBox, soloed, theme::solo, "S" } })
         {
+            if (! toggles && ! on)
+                continue;
             theme::drawBox (g, box.toFloat(), on ? fill : theme::panel, 4.0f, 1.5f);
             g.setColour (on && fill == theme::ink ? theme::panel : theme::ink);
             g.setFont (font);
@@ -366,6 +467,17 @@ void SequencerGridComponent::paint (juce::Graphics& g)
             const auto cell = getCellBounds (row, step).toFloat();
             if (! g.clipRegionIntersects (getCellBounds (row, step).expanded (2)))
                 continue;
+            if (inLanes && ! processor.getSequencerStep (pad, step).on)
+            {
+                if (step == now)
+                {
+                    g.setColour (theme::ink.withAlpha (0.25f));
+                    g.fillRoundedRectangle (cell, 5.0f);
+                }
+                if (editMode == EditMode::locks)
+                    paintOffLocks (g, cell, processor.getSequencerStep (pad, step));
+            }
+            else
             {
                 juce::Graphics::ScopedSaveState faded (g);
                 if (! audible)
@@ -393,6 +505,15 @@ void SequencerGridComponent::paint (juce::Graphics& g)
     }
 }
 
+// Both on they'd be one black box: a line between them, as they are two buttons
+void SequencerGridComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (! lanesButton.isVisible() || ! lanes)
+        return;
+    g.setColour (theme::panel.withAlpha (0.45f));
+    g.fillRect (lanesButton.getX(), lanesButton.getY() + 7, 2, lanesButton.getHeight() - 14);
+}
+
 void SequencerGridComponent::resized()
 {
     auto area = getLocalBounds().reduced (10, 8);
@@ -415,8 +536,9 @@ void SequencerGridComponent::resized()
     const int modeWidths[] = { 78, 80, 76, 80, 70, 64 };
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setBounds (bar.removeFromLeft (modeWidths[i]).withTrimmedRight (-2)); // the outlines overlap
-    bar.removeFromLeft (14);
+    bar.removeFromLeft (10);
     allPadsButton.setBounds (bar.removeFromLeft (88));
+    lanesButton.setBounds (bar.removeFromLeft (30).withTrimmedLeft (-2)); // its place stays empty without All pads
 
     // From the right: drag out, a divider, then what makes and clears the pattern
     dragTracksButton.setBounds (bar.removeFromRight (74));
@@ -428,11 +550,20 @@ void SequencerGridComponent::resized()
     dragDivider = bar.getRight();
     bar.removeFromRight (16);
     clearButton.setBounds (bar.removeFromRight (34));
-    densityBox = bar.removeFromRight (156).expanded (2, 0);
+    densityBox = bar.removeFromRight (136).expanded (2, 0);
     randomizeButton.setBounds (bar.removeFromRight (34));
     auto density = densityBox.reduced (12, 0);
     densityLabel.setBounds (density.removeFromLeft (46));
     densitySlider.setBounds (density.withTrimmedLeft (2));
+}
+
+// An off step can hold locks for when it is turned on (#44)
+void SequencerGridComponent::paintOffLocks (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step) const
+{
+    if (! step.ownLocks (0).any())
+        return;
+    g.setColour (theme::ink);
+    g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withPosition (cell.getX() + 4.0f, cell.getY() + 4.0f));
 }
 
 void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float> cell, const Step& step, juce::Colour colour, int stepIndex, bool now) const
@@ -441,12 +572,8 @@ void SequencerGridComponent::paintStep (juce::Graphics& g, juce::Rectangle<float
     if (! step.on)
     {
         theme::drawBox (g, cell, now ? theme::mute : theme::well, corner, stepIndex % 4 == 0 ? 2.0f : 1.0f, now ? theme::ink : theme::mute);
-        // An off step can hold locks for when it is turned on (#44)
-        if (editMode == EditMode::locks && step.ownLocks (0).any())
-        {
-            g.setColour (theme::ink);
-            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withPosition (cell.getX() + 4.0f, cell.getY() + 4.0f));
-        }
+        if (editMode == EditMode::locks)
+            paintOffLocks (g, cell, step);
         return;
     }
 
@@ -587,11 +714,12 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
             if (! nameBounds (row).contains (e.getPosition()))
                 continue;
             const int pad = padOfRow (row);
-            if (toggleBounds (row, Toggle::random).expanded (1).contains (e.getPosition()))
+            const bool buttons = showsToggles (row); // never one that can't be seen
+            if (buttons && toggleBounds (row, Toggle::random).expanded (1).contains (e.getPosition()))
                 processor.randomizeRow (pad);
-            else if (toggleBounds (row, Toggle::mute).expanded (1).contains (e.getPosition()))
+            else if (buttons && toggleBounds (row, Toggle::mute).expanded (1).contains (e.getPosition()))
                 processor.setPadMuted (pad, ! processor.isPadMuted (pad));
-            else if (toggleBounds (row, Toggle::solo).expanded (1).contains (e.getPosition()))
+            else if (buttons && toggleBounds (row, Toggle::solo).expanded (1).contains (e.getPosition()))
                 processor.setPadSoloed (pad, ! processor.isPadSoloed (pad));
             else if (e.mods.isPopupMenu())
                 showRowMenu (pad);
