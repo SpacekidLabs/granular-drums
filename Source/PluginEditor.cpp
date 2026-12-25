@@ -4,7 +4,6 @@
 namespace
 {
     constexpr int halfGap = 5; // of what lies between the parts of the window
-    const juce::String exportFolder = "Granular Drums export"; // where pads and loops dragged out are written
     constexpr int minWidth = 900, maxWidth = 1600;
     constexpr double aspect = (double) theme::width / (double) theme::height;
 }
@@ -328,6 +327,7 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
 GranularDrumsEditor::~GranularDrumsEditor()
 {
     stopTimer();
+    audioProcessor.endAllEdits(); // closed while something was being dragged
     tooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
@@ -472,6 +472,10 @@ void GranularDrumsEditor::timerCallback()
     waveform.setAnalysisState (audioProcessor.isAnalyzing(), audioProcessor.getAnalysisProgress());
     if (audioProcessor.getKitVersion() != shownKitVersion || audioProcessor.isSourceCharacter() != shownSource)
         updateSound();
+    // Undo and the DAW's automation move the recording's points too
+    const auto& points = audioProcessor.getAPVTS();
+    if (const std::pair now { points.getRawParameterValue ("selectionStart")->load(), points.getRawParameterValue ("selectionEnd")->load() }; std::exchange (shownSelection, now) != now)
+        waveform.setSelectionRatios (now.first, now.second);
 
     const bool synced = audioProcessor.isSyncedToHost();
     if (! bpmSlider.isMouseButtonDown())
@@ -597,9 +601,9 @@ void GranularDrumsEditor::updateHitPictures()
 
 void GranularDrumsEditor::showPage (Page newPage)
 {
+    if (newPage != Page::pads && sequencer.isShowingAllPads())
+        sequencer.setAllPads (false); // calls onViewChanged, which may choose the Pads page itself
     page = newPage;
-    if (page != Page::pads && sequencer.isShowingAllPads())
-        sequencer.setAllPads (false); // calls layout
     layout();
     if (page == Page::effects)
         effectsPage.update();
@@ -954,7 +958,15 @@ void GranularDrumsEditor::padDragged (int pad, const juce::MouseEvent& e, bool d
     if (out)
     {
         draggedOut = pad;
-        draggedOutPath = padGrid.dragOut (pad).getFullPathName();
+        draggedOutPath = padGrid.dragOut (pad, [safe = juce::Component::SafePointer<GranularDrumsEditor> (this)]
+        {
+            // A drop on this window comes a moment after the drag's end. From then on it is a file like any other
+            juce::Timer::callAfterDelay (500, [safe]
+            {
+                if (safe != nullptr)
+                    safe->draggedOut = -1;
+            });
+        }).getFullPathName();
     }
 }
 
@@ -982,7 +994,7 @@ void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int x,
                     meltPads();
                 swapPads (draggedOut, pad);
             }
-            else if (pad >= 0 && ! path.contains (exportFolder)) // not a pad let go of again over the pads
+            else if (pad >= 0)
                 putOnPad (pad, file);
             break; // only the first
         }

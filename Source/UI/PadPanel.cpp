@@ -80,7 +80,7 @@ public:
         juce::Path clip;
         clip.addRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
         const auto wave = area();
-        const float start = xOf (value ("sampleStart")), end = juce::jmax (start, xOf (value ("sampleEnd")));
+        const float start = startX(), end = endX();
         {
             juce::Graphics::ScopedSaveState saved (g);
             g.reduceClipRegion (clip);
@@ -122,7 +122,7 @@ public:
         dragged = nearest (e.position.x);
         if (dragged == nullptr)
             return;
-        grip = e.position.x - xOf (dragged->convertFrom0to1 (dragged->getValue())); // it doesn't leap to the mouse
+        grip = e.position.x - (dragged == parameter ("sampleStart") ? startX() : endX()); // it doesn't leap to the mouse
         dragged->beginChangeGesture();
     }
     void mouseDrag (const juce::MouseEvent& e) override
@@ -148,9 +148,15 @@ private:
     float xOf (float share) const { return area().getX() + area().getWidth() * share; }
     juce::RangedAudioParameter* nearest (float x) const
     {
-        const float a = std::abs (x - xOf (value ("sampleStart"))), b = std::abs (x - xOf (value ("sampleEnd")));
-        return juce::jmin (a, b) > 12.0f ? nullptr : parameter (a < b ? "sampleStart" : "sampleEnd");
+        const float a = std::abs (x - startX()), b = std::abs (x - endX());
+        if (juce::jmin (a, b) > 12.0f)
+            return nullptr;
+        // On top of each other: the one with more room to go
+        const bool first = juce::exactlyEqual (a, b) ? startX() > area().getCentreX() : a < b;
+        return parameter (first ? "sampleStart" : "sampleEnd");
     }
+    float startX() const { return xOf (value ("sampleStart")); }
+    float endX() const { return juce::jmax (startX(), xOf (value ("sampleEnd"))); } // where it is drawn
 
     GranularDrumsProcessor& processor;
     int pad = 0;

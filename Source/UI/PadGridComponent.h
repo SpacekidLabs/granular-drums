@@ -13,7 +13,7 @@ public:
 
     std::function<void (int)> onPadClicked;
     std::function<void (int pad, const juce::MouseEvent&, bool dropped)> onPadDragged;
-    juce::File dragOut (int pad); // from here on the drag is a file's, for the DAW or the Finder
+    juce::File dragOut (int pad, std::function<void()> whenOver); // from here on the drag is a file's, for the DAW or the Finder
     juce::Image padPicture (int pad, int place, float scale); // with the number of that place
     void showKinds(); // after pads were swapped
 

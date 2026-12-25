@@ -185,6 +185,8 @@ void DragOverlay::liftPad (int pad, juce::Colour ground, PlaceOf places, Picture
 
 void DragOverlay::carryPad (juce::Point<float> topLeft, int onto)
 {
+    if (! isCarryingPad())
+        return;
     repaintAll();
     carried.now = carried.home.withPosition (topLeft);
     if (std::exchange (carried.onto, onto) != onto)
@@ -206,6 +208,8 @@ void DragOverlay::carryPad (juce::Point<float> topLeft, int onto)
 
 void DragOverlay::letGoOfPad()
 {
+    if (! isCarryingPad())
+        return;
     repaintAll();
     carried.landing = true;
     placeOf = nullptr;

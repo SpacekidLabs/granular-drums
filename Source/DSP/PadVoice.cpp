@@ -580,7 +580,8 @@ void PadVoice::collectPart (Work& work, int numSamples, PadSettings s)
         const bool grainsOff = own && s.directToGrains <= 0.0f && direct < 1.0e-4;
         if (own && ! fading)
         {
-            const bool directOver = directPlayhead >= sourceLength - 1 || (direct >= 0.5 && phase >= transientEndFade);
+            // As a float, as the gains take it: turned to 50 % while it rings, `direct` stops just under it
+            const bool directOver = directPlayhead >= sourceLength - 1 || ((float) direct >= 0.5f && phase >= transientEndFade);
             if (directOver && (grainsOff || ownPlayhead >= sourceLength))
                 fadeOut();
         }

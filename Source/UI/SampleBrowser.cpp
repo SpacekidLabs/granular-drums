@@ -47,9 +47,16 @@ private:
                 look.seconds = (double) audio->lengthInSamples / audio->sampleRate;
                 const int length = (int) juce::jmin (audio->lengthInSamples, (juce::int64) (GranularDrumsProcessor::maxOwnSeconds * audio->sampleRate));
                 juce::AudioBuffer<float> buffer (1, length);
-                if (audio->read (&buffer, 0, length, 0, true, false))
+                // In parts, so that a slow disk doesn't hold up a window that is closing
+                constexpr int part = 65536;
+                bool whole = true;
+                for (int at = 0; at < length && whole; at += part)
+                    whole = ! threadShouldExit() && audio->read (&buffer, at, juce::jmin (part, length - at), at, true, false);
+                if (whole)
                     look.peaks.find (buffer, 0, length, 95);
             }
+            if (threadShouldExit())
+                return;
             {
                 const juce::ScopedLock sl (browser.looksLock);
                 browser.looks[file.getFullPathName()] = std::move (look);
@@ -189,15 +196,34 @@ juce::File SampleBrowser::foldersFile()
    #endif
 }
 
-SampleBrowser::SampleBrowser (GranularDrumsProcessor& p)
-    : processor (p), folderModel (std::make_unique<FolderList> (*this)), soundModel (std::make_unique<SoundList> (*this)),
-      level (p, "level", "Volume", " dB", ValueSlider::Style::row), reader (std::make_unique<Reader> (*this))
+void SampleBrowser::readFolders()
 {
+    added.clear();
     juce::StringArray lines;
     foldersFile().readLines (lines);
     for (const auto& line : lines)
         if (juce::File::isAbsolutePath (line.trim()))
             added.addIfNotAlreadyThere (juce::File (line.trim()));
+}
+
+// From the list as it is now: another window may have changed it meanwhile
+void SampleBrowser::changeFolders (const std::function<void (juce::Array<juce::File>&)>& change)
+{
+    if (foldersFile().existsAsFile())
+        readFolders();
+    change (added);
+    juce::StringArray lines;
+    for (const auto& f : added)
+        lines.add (f.getFullPathName());
+    if (foldersFile().getParentDirectory().createDirectory())
+        foldersFile().replaceWithText (lines.joinIntoString ("\n"));
+}
+
+SampleBrowser::SampleBrowser (GranularDrumsProcessor& p)
+    : processor (p), folderModel (std::make_unique<FolderList> (*this)), soundModel (std::make_unique<SoundList> (*this)),
+      level (p, "level", "Volume", " dB", ValueSlider::Style::row), reader (std::make_unique<Reader> (*this))
+{
+    readFolders();
 
     folderList.setModel (folderModel.get());
     folderList.setTitle ("Sample folders");
@@ -252,9 +278,12 @@ void SampleBrowser::showPad (int newPad)
         level.showParameter (pad);
     if (! isVisible())
         return;
-    // To the folder of the pad's sound, if it has one
-    if (const auto own = processor.getOwnSound (pad); own != nullptr && juce::File::isAbsolutePath (own->path))
-        if (const auto folder = juce::File (own->path).getParentDirectory(); folder != current && folder.isDirectory())
+    // To the folder of the pad's sound, if it has one: when that sound is new here, not when you looked
+    // into another folder meanwhile
+    const auto own = processor.getOwnSound (pad);
+    const auto path = own != nullptr ? own->path : juce::String();
+    if (std::exchange (followed, path) != path && juce::File::isAbsolutePath (path))
+        if (const auto folder = juce::File (path).getParentDirectory(); folder != current && folder.isDirectory())
             openFolder (folder);
     soundList.repaint();
 }
@@ -262,9 +291,15 @@ void SampleBrowser::showPad (int newPad)
 void SampleBrowser::visibilityChanged()
 {
     if (! isVisible())
+    {
+        reader->read ({}); // nobody is looking
         return;
+    }
+    followed = {};
     if (current == juce::File() && ! added.isEmpty())
         openFolder (added[0]);
+    else
+        reader->read (sounds); // what it hadn't got to
     showPad (pad);
     buildFolders();
 }
@@ -330,23 +365,14 @@ void SampleBrowser::chooseFolder()
         const auto folder = c.getResult();
         if (safe == nullptr || ! folder.isDirectory())
             return;
-        safe->added.addIfNotAlreadyThere (folder);
-        juce::StringArray lines;
-        for (const auto& f : safe->added)
-            lines.add (f.getFullPathName());
-        if (foldersFile().getParentDirectory().createDirectory())
-            foldersFile().replaceWithText (lines.joinIntoString ("\n"));
+        safe->changeFolders ([&folder] (juce::Array<juce::File>& list) { list.addIfNotAlreadyThere (folder); });
         safe->openFolder (folder);
     });
 }
 
 void SampleBrowser::removeFolder (const juce::File& folder)
 {
-    added.removeAllInstancesOf (folder);
-    juce::StringArray lines;
-    for (const auto& f : added)
-        lines.add (f.getFullPathName());
-    foldersFile().replaceWithText (lines.joinIntoString ("\n"));
+    changeFolders ([&folder] (juce::Array<juce::File>& list) { list.removeAllInstancesOf (folder); });
     if (current == folder || current.isAChildOf (folder))
     {
         current = added.isEmpty() ? juce::File() : added[0];

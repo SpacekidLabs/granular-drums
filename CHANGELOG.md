@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0
+
+Your own one-shots on the pads, modulation, and a DAW channel for every pad.
+
+- **One-shots.** Drop a sound file on any pad and the pad plays that file, as it was recorded. It has Start, End and Fade, and **Grains** turns it from the plain file into grains. **Files** in the pad panel shows your sample folders with their waves: click a sound to hear it on the chosen pad, or drag it onto any pad. The arrows beside the name step through the folder. The files are saved inside sessions and kits.
+- **Modulation.** A Mod tab with five sources for the whole kit: Envelope, LFO 1, LFO 2, Random and Velocity. Drag a source onto a knob to connect it, and turn the dot at the knob to set how much.
+- **DAW channels.** In the Mixer every pad, and what comes back from sends A and B, can go to a channel of its own in your DAW, named after the pad. Everything starts in Main, as before. A pad on its own channel skips Drive, Out's Level and the FX page. In VST3 a pad stays in Main until your DAW opens its channel. In AU and CLAP it leaves Main at once, so pick the channel on a track to hear it.
+- **Tracks.** Beside Loop: drag out the four bars as one WAV for each pad that plays.
+- **Swap pads.** Drag a pad onto another and the two trade places, with their sound, settings, steps, modulation and DAW channel.
+- **All pads in colour.** Each row is a lane in its pad's colour, and only hits are boxes. A button turns the colours off.
+- **Locks and Mod** have new pages, with every knob you can lock or modulate in view.
+- **Random** in the top bar now rolls the pattern too, along with the sound and the pads, as one Undo. Right-click it to leave the pattern alone, as before.
+- **Play** is on in a new Granular Drums. Right-click it to start with Play off.
+- New top bar, pad header and step row, with icons.
+- **Less CPU for the same sound, bit for bit**: about 20% less for the pads, and up to 30% less for a busy kit.
+- Dropping a sound no longer makes the window flicker, and the start and end points go smoothly up to the edge.
+- Undo also moves the start and end points in the window, and it keeps working after the window was closed in the middle of a drag.
+
+Sessions and kits from before sound the same.
+
 ## 0.8.0
 
 A Mixer with two send channels, and a Source mode that lets the recording decide more of the sound.

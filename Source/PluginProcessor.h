@@ -216,6 +216,7 @@ public:
     // last endEdit keeps what changed, if anything did. Knob gestures open one by themselves.
     void beginEdit();
     void endEdit();
+    void endAllEdits(); // the window closed in the middle of one
 
     // How often the host was asked to mark the session changed, so that it saves it (#48).
     // Restoring a session doesn't count.
@@ -242,7 +243,7 @@ public:
     void setChannel (int strip, int channel);
     void setAllChannels (const std::function<int (int)>& channelOf);
     juce::String getChannelName (int channel) const; // 1.., what the DAW lists it as
-    bool isChannelOpen (int channel) const; // whether the host has turned it on; until then Main plays it
+    bool isChannelOpen (int channel) const; // whether the host has turned it on; until then Main plays it. AU and CLAP always say yes
     float getPatternDensity() const { return patternDensity; }
     void setPatternDensity (float density) { patternDensity = juce::jlimit (0.0f, 1.0f, density); _stateChanged(); }
 
@@ -319,6 +320,7 @@ private:
     Snapshot _snapshot() const;
     Snapshot editStart;
     int editDepth = 0;
+    std::vector<int> openGestures; // the parameters being turned by hand
     void parameterValueChanged (int index, float) override;
     void parameterGestureChanged (int, bool gestureIsStarting) override;
 

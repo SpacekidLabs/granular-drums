@@ -470,6 +470,7 @@ juce::PopupMenu MixerPage::makeChannelMenu (int strip)
     const int now = processor.getChannel (strip);
     auto pick = [&p = processor, strip] (int channel) { return [&p, strip, channel] { p.setChannel (strip, channel); }; };
     juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());
     menu.addItem ("Main", true, now == 0, pick (0));
     // One free channel is enough: the strip's own, which the DAW has named after it, or the first
     int free = strip + 1;

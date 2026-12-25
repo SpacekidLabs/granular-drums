@@ -77,6 +77,7 @@ private:
     void swapPads (int from, int onto);
     int draggedOut = -1; // the pad whose WAV is being dragged, and that file
     juce::String draggedOutPath;
+    std::pair<float, float> shownSelection { 0.0f, 1.0f };
     int padForDrop (juce::Point<int> inContent, bool& overPads) const;
     void showDropPlace (const juce::StringArray& files, int x, int y);
     void putOnPad (int pad, const juce::File&);

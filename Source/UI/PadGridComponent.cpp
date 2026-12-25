@@ -101,14 +101,14 @@ public:
     }
 
     // Out of the window it is its one-shot as a WAV, as it sounds
-    juce::File dragOut()
+    juce::File dragOut (std::function<void()> whenOver)
     {
         wentOut = true;
         const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Granular Drums export")
                                 .getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), {});
         const auto file = processor.exportOneShot (index, folder);
         if (file != juce::File())
-            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this, std::move (whenOver));
         return file;
     }
 
@@ -234,7 +234,7 @@ void PadGridComponent::setPadPeaks (int pad, const WavePeaks& p) { pads[pad]->se
 void PadGridComponent::setOwnName (int pad, const juce::String& name) { pads[pad]->setOwnName (name); }
 juce::Image PadGridComponent::padPicture (int pad, int place, float scale) { return pads[pad]->picture (place, scale); }
 void PadGridComponent::playUnlit (int pad) { pads[pad]->playUnlit(); }
-juce::File PadGridComponent::dragOut (int pad) { return pads[pad]->dragOut(); }
+juce::File PadGridComponent::dragOut (int pad, std::function<void()> whenOver) { return pads[pad]->dragOut (std::move (whenOver)); }
 void PadGridComponent::showKinds()
 {
     for (auto* pad : pads)

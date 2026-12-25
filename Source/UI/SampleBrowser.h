@@ -42,6 +42,9 @@ private:
     GranularDrumsProcessor& processor;
     int pad = 0;
     juce::Array<juce::File> added;
+    juce::String followed; // the file whose folder the list last went to
+    void readFolders();
+    void changeFolders (const std::function<void (juce::Array<juce::File>&)>&);
     juce::Array<Folder> folders;
     juce::File current;
     juce::Array<juce::File> sounds;

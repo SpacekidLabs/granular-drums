@@ -56,11 +56,11 @@ public:
             expect (rig.proc.getSample() != nullptr);
             expectEquals (rig.proc.getOwnSoundName (3), juce::String ("b"));
 
-            // A pad dragged out and let go over the pads again
+            // A pad's WAV that was dragged out earlier is a file like any other
             const auto out = rig.proc.exportOneShot (3, tempDir().getChildFile ("Granular Drums export").getChildFile ("now"));
             expect (out.existsAsFile());
             editor.filesDropped (juce::StringArray (out.getFullPathName()), 50, 330);
-            expect (rig.proc.getOwnSound (0) == nullptr);
+            expect (rig.proc.getOwnSound (0) != nullptr);
         }
 
         beginTest ("Every knob takes a source, and what can't be seen takes none");

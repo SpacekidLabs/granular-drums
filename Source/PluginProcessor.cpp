@@ -777,7 +777,7 @@ void GranularDrumsProcessor::processBlock (juce::AudioBuffer<float>& hostBuffer,
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
 
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
+    for (auto i = totalNumInputChannels; i < juce::jmin (totalNumOutputChannels, hostBuffer.getNumChannels()); ++i)
         hostBuffer.clear (i, 0, hostBuffer.getNumSamples());
 
     // Main alone from here on; the DAW channels the host has turned on beside it
@@ -1941,7 +1941,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         const juce::String n (i);
         auto addFloat = [&] (const char* id, const char* name, juce::NormalisableRange<float> range, float defaultValue)
         {
-            params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id + n, 1),
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (id + n, 2),
                                                                            "Pad " + juce::String (i + 1) + " Sample " + name, range, defaultValue));
         };
         addFloat ("sampleStart", "Start", { 0.0f, 1.0f, 0.0001f }, 0.0f);
@@ -1957,7 +1957,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GranularDrumsProcessor::crea
         places.add ("Ch " + juce::String (i));
     for (int strip = 0; strip < numPads + fx::numSends; ++strip)
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID (channelParameter (strip), 1),
+            juce::ParameterID (channelParameter (strip), 2),
             (strip < numPads ? "Pad " + juce::String (strip + 1) : "Send " + Sends::name (strip - numPads)) + " Channel",
             places, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
     return { params.begin(), params.end() };
@@ -2042,7 +2042,7 @@ void GranularDrumsProcessor::updateActiveSlices (bool isNewFileLoaded)
 
         const auto moved = _updateSourceRegions();
         for (int i = 0; i < numPads; ++i)
-            if (toAssign[(size_t) i] || moved[(size_t) i])
+            if ((toAssign[(size_t) i] || moved[(size_t) i]) && (padSlots[i].own == nullptr || isNewFileLoaded)) // a one-shot is heard in place of its slice
                 _assignSliceToPad (i);
     }
 
@@ -2313,13 +2313,29 @@ void GranularDrumsProcessor::endEdit()
 }
 
 // A knob, a button or a slider of the plug-in's own, turned by hand
-void GranularDrumsProcessor::parameterGestureChanged (int, bool gestureIsStarting)
+void GranularDrumsProcessor::parameterGestureChanged (int index, bool gestureIsStarting)
 {
     if (! juce::MessageManager::existsAndIsCurrentThread())
         return;
     if (gestureIsStarting)
+    {
+        openGestures.push_back (index);
         beginEdit();
+    }
     else
+    {
+        if (const auto at = std::find (openGestures.begin(), openGestures.end(), index); at != openGestures.end())
+            openGestures.erase (at);
+        endEdit();
+    }
+}
+
+void GranularDrumsProcessor::endAllEdits()
+{
+    const auto open = openGestures;
+    for (const int index : open)
+        getParameters()[index]->endChangeGesture();
+    while (editDepth > 0)
         endEdit();
 }
 
@@ -2351,7 +2367,8 @@ void GranularDrumsProcessor::clearRow (int pad)
 {
     if (! juce::isPositiveAndBelow (pad, numPads))
         return;
-    _rememberPattern();
+    if (editDepth == 0) // else that edit is the undo step
+        _rememberPattern();
     for (int step = 0; step < numSteps; ++step)
         sequencer.setStep (pad, step, {});
     _stateChanged();
@@ -2362,7 +2379,8 @@ void GranularDrumsProcessor::randomizeRow (int pad)
 {
     if (! juce::isPositiveAndBelow (pad, numPads))
         return;
-    _rememberPattern();
+    if (editDepth == 0) // else that edit is the undo step
+        _rememberPattern();
     const juce::ScopedLock lock (kitLock);
     // A kit's pattern often leaves a pad out (it plays one of the two kicks, one of the
     // hats...), so roll until this pad plays, and plays something new

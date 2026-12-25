@@ -184,6 +184,8 @@ private:
         void mouseUp (const juce::MouseEvent& e) override { if (! rightClicked) juce::Slider::mouseUp (e); }
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            if (rightClicked)
+                return;
             if (onDoubleClick)
                 onDoubleClick();
             else
