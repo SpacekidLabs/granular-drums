@@ -210,26 +210,24 @@ float PadModulation::lowest (StepLock target, float value) const
 
 void ModulationStore::setPad (int pad, const PadModulation& m)
 {
-    auto& to = values[(size_t) pad];
     size_t i = 0;
     for (const auto& source : m.amount)
         for (float a : source)
-            to[i++].store (a, std::memory_order_relaxed);
-    for (float k : m.knob)
-        to[i++].store (k, std::memory_order_relaxed);
+            amounts[(size_t) pad][i++].store (a, std::memory_order_relaxed);
+    for (size_t k = 0; k < knobs.size(); ++k)
+        knobs[k].store (m.knob[k], std::memory_order_relaxed);
     changes.fetch_add (1, std::memory_order_release);
 }
 
 PadModulation ModulationStore::getPad (int pad) const
 {
     PadModulation m;
-    const auto& from = values[(size_t) pad];
     size_t i = 0;
     for (auto& source : m.amount)
         for (float& a : source)
-            a = from[i++].load (std::memory_order_relaxed);
-    for (float& k : m.knob)
-        k = from[i++].load (std::memory_order_relaxed);
+            a = amounts[(size_t) pad][i++].load (std::memory_order_relaxed);
+    for (size_t k = 0; k < knobs.size(); ++k)
+        m.knob[k] = knobs[k].load (std::memory_order_relaxed);
     return m;
 }
 

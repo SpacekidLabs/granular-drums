@@ -15,6 +15,7 @@ public:
     std::function<void (int)> onPadSelected; // elsewhere on a strip
 
     void setSelectedPad (int pad);
+    void showKinds(); // after pads were swapped
     // On the editor's timer: what the host, a hit or an undo changed. outMeter: left and right, dB
     void update (const std::array<float, 2>& outMeter);
 

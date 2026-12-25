@@ -105,21 +105,32 @@ public:
     static bool canLoadSound (const juce::String& path);
     static constexpr double maxOwnSeconds = 30.0; // longer files are cut there
 
-    // Modulation (Modulation.h). wholeKit makes the same change to every pad. Wrap a gesture in
-    // beginEdit and endEdit, as with any edit by hand
+    // Modulation (Modulation.h). The amounts are the pad's, the sources' knobs every pad's. Wrap a
+    // gesture in beginEdit and endEdit, as with any edit by hand
     PadModulation getModulation (int padIndex) const { return modulation.getPad (padIndex); }
     juce::uint32 getModulationVersion() const { return modulation.getVersion(); }
     template <typename Change>
-    void changeModulation (int padIndex, bool wholeKit, Change&& change)
+    void changeModulation (int padIndex, Change&& change)
     {
-        for (int pad = wholeKit ? 0 : padIndex; pad < (wholeKit ? numPads : padIndex + 1); ++pad)
-        {
-            auto m = modulation.getPad (pad);
-            change (m);
-            modulation.setPad (pad, m);
-        }
+        auto m = modulation.getPad (padIndex);
+        change (m);
+        modulation.setPad (padIndex, m);
         _stateChanged();
     }
+    // Two pads trade places with all that is theirs: sound, kind, knobs, modulation, steps, mute and
+    // solo, sends and DAW channel. So nothing sounds different; only the pads, their MIDI notes and
+    // what the DAW automates by pad number are the other's now. One undo step
+    void swapPads (int a, int b);
+    // What a pad is for goes with it: which of the sixteen kinds of PadRole.h it is, first its own number
+    int getPadKind (int pad) const { return padKinds[(size_t) juce::jlimit (0, numPads - 1, pad)].load (std::memory_order_relaxed); }
+    std::array<int, numPads> getPadKinds() const;
+    const RoleShape& padShape (int pad) const { return roleShape (getPadKind (pad)); }
+    juce::String padName (int pad) const { return roleName (getPadKind (pad)); }
+    juce::Colour padColour (int pad) const { return roleColour (getPadKind (pad)); }
+
+    bool isAnythingModulated() const;
+    void disconnectModulation (int padIndex); // -1: on every pad. One undo step, like the next
+    void copyModulation (StepLock target, int fromPad); // what moves this knob, to every other pad
 
     // Goes up whenever the sample or the pads change
     int getKitVersion() const { return kitVersion.load(); }
@@ -252,7 +263,7 @@ public:
 
 private:
     static BusesProperties _makeOutputs();
-    static juce::String _stripName (int strip); // "1 kick", "Send A"
+    juce::String _stripName (int strip) const; // "1 kick", "Send A"
     bool _nameChannels(); // message thread; true if a name changed
     int firstChannelParameter = 0;
 
@@ -288,6 +299,7 @@ private:
         std::vector<std::pair<juce::String, float>> parameters; // normalised
         juce::var kitName, kitSource;
         std::optional<KitModulation> modulation;
+        std::array<int, numPads> kinds {}; // the order of the pads then; _remember fills it in
     };
     std::vector<UndoPoint> undoHistory;
 
@@ -330,6 +342,10 @@ private:
     void _kitChanged() { ++kitVersion; _stateChanged(); }
 
     void _remember (UndoPoint);
+    void _swapPads (int a, int b);
+    void _arrangePads (const std::array<int, numPads>& kinds); // swaps until they are in this order
+    void _setPadKinds (const std::array<int, numPads>&);
+    static std::array<int, numPads> _readPadKinds (const juce::ValueTree& state);
     void _rememberPattern();
     void _rememberKit();
     void _randomizeAllPads();
@@ -364,6 +380,13 @@ private:
     PadEngine padEngine;
     PadEventList blockEvents;
     ModulationStore modulation;
+    // Held while two pads trade places. The audio thread only tries it: a block that comes in the
+    // middle plays on with the settings of the one before
+    juce::SpinLock movingPads;
+    KitSettings blockKit;
+    std::array<bool, numPads> blockAudible {};
+    bool blockSoloed = false;
+    std::array<std::atomic<int>, numPads> padKinds {};
     KitModulation blockModulation; // the audio thread's copy
     juce::uint32 blockModulationVersion = 0;
     double freeBeat = 0.0; // the LFOs' position while nothing plays

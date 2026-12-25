@@ -135,7 +135,7 @@ public:
         const auto area = juce::Rectangle<int> (width, height);
         if (on)
         {
-            theme::drawBox (g, area.toFloat(), roleColour (browser.pad), 6.0f);
+            theme::drawBox (g, area.toFloat(), browser.processor.padColour (browser.pad), 6.0f);
         }
         else
         {

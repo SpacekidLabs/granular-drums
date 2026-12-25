@@ -44,6 +44,7 @@ public:
     bool isActive() const { return active; }
     bool isFading() const { return fading; }
     int getPad() const { return pad; }
+    void setPad (int p) { pad = p; } // the pad it belongs to was moved
     float getFadeGain() const { return fadeGain; }
     float getLastLeft() const { return lastLeft; }
     float getLastRight() const { return lastRight; }

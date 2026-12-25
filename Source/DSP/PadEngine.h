@@ -58,6 +58,8 @@ public:
     // Any thread but the audio thread
     void setPadSound (int pad, PadSound::Ptr newSound);
     PadSound::Ptr getPadSound (int pad) const;
+    // Two pads trade places: their sounds, and the hits that still ring go along
+    void swapPads (int a, int b);
 
     // Any thread
     void triggerPad (int pad) { pendingTriggers.fetch_or (1u << pad); }
@@ -71,12 +73,13 @@ public:
     // 2 and 3 to B, added like the output. A hit on a pad with a DAW channel plays there in place
     // of the output, to its end; where the host has no such channel it plays in the output
     void process (juce::AudioBuffer<float>& output, const PadEventList&, const KitSettings&, juce::AudioBuffer<float>* sent = nullptr,
-                  const ModClock& = {}, const DawChannels* channels = nullptr);
+                  const ModClock& = {}, const DawChannels* channels = nullptr, bool takesChanges = true); // false: the pads are just being moved
     void allSoundOff();
     void restartHits() { hitCount.fill (0); walk.fill (0.0f); } // for a loop whose every pass sounds the same
 
 private:
     void takePendingSounds();
+    void takeMoves();
     void trigger (const PadEvent&, const KitSettings&, double beat);
     PadVoice& findFreeVoice();
     void renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffer<float>* sent, int start, int numSamples, const KitSettings&, const ModClock&, const DawChannels*);
@@ -90,6 +93,10 @@ private:
     juce::CriticalSection controlLock;
     juce::ReferenceCountedArray<PadSound> keepAlive;
     std::array<PadSound::Ptr, numPads> assigned;
+
+    // Where each pad went since the last block, four bits each
+    static constexpr juce::uint64 noMoves = 0xfedcba9876543210ull;
+    std::atomic<juce::uint64> moves { noMoves };
 
     std::atomic<juce::uint32> pendingTriggers { 0 };
     std::atomic<juce::uint32> playingPads { 0 };

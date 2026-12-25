@@ -66,19 +66,35 @@ struct WavePeaks
 
     void draw (juce::Graphics& g, juce::Rectangle<float> area) const
     {
+        g.fillPath (outline (area, 0.5f));
+    }
+
+    // In a colour, with a line around it that is all that's left where the sound is quiet
+    void drawOutlined (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour fill, juce::Colour line, float thickness) const
+    {
+        const auto path = outline (area.reduced (thickness * 0.5f), 0.2f);
+        g.setColour (fill);
+        g.fillPath (path);
+        g.setColour (line);
+        g.strokePath (path, juce::PathStrokeType (thickness, juce::PathStrokeType::curved));
+    }
+
+private:
+    juce::Path outline (juce::Rectangle<float> area, float least) const
+    {
+        juce::Path path;
         if (columns.size() < 2)
-            return;
+            return path;
         const float step = area.getWidth() / (float) (columns.size() - 1), half = area.getHeight() * 0.5f;
         const float middle = area.getCentreY();
-        juce::Path path;
         for (size_t i = 0; i < columns.size(); ++i)
         {
-            const juce::Point<float> p (area.getX() + (float) i * step, middle - juce::jmax (0.5f, columns[i].getEnd() * half));
+            const juce::Point<float> p (area.getX() + (float) i * step, middle - juce::jmax (least, columns[i].getEnd() * half));
             if (i == 0) path.startNewSubPath (p); else path.lineTo (p);
         }
         for (size_t i = columns.size(); i-- > 0;)
-            path.lineTo (area.getX() + (float) i * step, middle + juce::jmax (0.5f, -columns[i].getStart() * half));
+            path.lineTo (area.getX() + (float) i * step, middle + juce::jmax (least, -columns[i].getStart() * half));
         path.closeSubPath();
-        g.fillPath (path);
+        return path;
     }
 };

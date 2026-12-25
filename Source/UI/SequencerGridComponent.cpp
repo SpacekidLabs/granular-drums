@@ -2,9 +2,11 @@
 #include "Theme.h"
 
 SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
-    : processor (proc), modStrip (proc)
+    : processor (proc), modStrip (proc), modPage (proc)
 {
     addChildComponent (modStrip); // under the buttons
+    addChildComponent (modPage);
+    modPage.onPadClicked = [this] (int pad) { if (onPadClicked) onPadClicked (pad); };
     const char* modes[] = { "Steps", "Velocity", "Chance", "Ratchet", "Locks", "Mod" };
     for (int i = 0; i < 6; ++i)
     {
@@ -14,12 +16,7 @@ SequencerGridComponent::SequencerGridComponent (GranularDrumsProcessor& proc)
         button->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 5 ? juce::Button::ConnectedOnRight : 0));
         addAndMakeVisible (button);
     }
-    allPadsButton.onClick = [this]
-    {
-        if (editMode == EditMode::mod) // there are no rows in it
-            setEditMode (EditMode::steps);
-        setAllPads (! allPads);
-    };
+    allPadsButton.onClick = [this] { setAllPads (! allPads); };
     addAndMakeVisible (allPadsButton);
 
     randomizeButton.onClick = [this] { processor.randomizePattern(); };
@@ -96,6 +93,8 @@ void SequencerGridComponent::update()
     if (editMode == EditMode::mod)
     {
         modStrip.update();
+        if (allPads)
+            modPage.update();
         return;
     }
 
@@ -154,16 +153,24 @@ void SequencerGridComponent::setEditMode (EditMode mode)
 {
     editMode = mode;
     const bool mod = mode == EditMode::mod;
-    if (mod && allPads)
-    {
-        allPads = false;
-        allPadsButton.setToggleState (false, juce::dontSendNotification);
-    }
-    modStrip.setVisible (mod);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &randomizeButton, &clearButton, &densityLabel, &densitySlider, &dragMidiButton, &dragWavsButton, &dragTracksButton })
         c->setVisible (! mod);
     for (int i = 0; i < modeButtons.size(); ++i)
         modeButtons[i]->setToggleState (i == (int) mode, juce::dontSendNotification);
+    showView();
+}
+
+void SequencerGridComponent::showView()
+{
+    const bool wasOpen = modPage.isVisible();
+    modStrip.setVisible (editMode == EditMode::mod);
+    modPage.setVisible (isModOpen());
+    if (isModOpen() != wasOpen)
+    {
+        modStrip.setOpen (isModOpen());
+        modPage.showPad (selectedPad);
+        resized();
+    }
     repaint();
     if (onViewChanged)
         onViewChanged();
@@ -172,7 +179,7 @@ void SequencerGridComponent::setEditMode (EditMode mode)
 void SequencerGridComponent::showClearMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem (1, "This pad's steps: " + juce::String (selectedPad + 1) + " " + roleName (selectedPad));
+    menu.addItem (1, "This pad's steps: " + juce::String (selectedPad + 1) + " " + processor.padName (selectedPad));
     menu.addItem (2, "All pads' steps");
     menu.setLookAndFeel (&getLookAndFeel());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clearButton), [safe = juce::Component::SafePointer<SequencerGridComponent> (this), pad = selectedPad] (int id)
@@ -188,15 +195,14 @@ void SequencerGridComponent::setAllPads (bool all)
 {
     allPads = all;
     allPadsButton.setToggleState (all, juce::dontSendNotification);
-    if (onViewChanged)
-        onViewChanged();
-    repaint();
+    showView();
 }
 
 void SequencerGridComponent::setSelectedPad (int pad)
 {
     selectedPad = pad;
     modStrip.showPad (pad);
+    modPage.showPad (pad);
     repaint();
 }
 
@@ -214,6 +220,13 @@ juce::Rectangle<int> SequencerGridComponent::rowBounds (int row) const
     const int n = numRows(), h = gridArea.getHeight() + gap;
     const int top = gridArea.getY() + row * h / n;
     return { gridArea.getX(), top, gridArea.getWidth(), (row + 1) * h / n - row * h / n - gap };
+}
+
+juce::Image SequencerGridComponent::rowPicture (int row, int place, float scale)
+{
+    const juce::ScopedValueSetter<int> number (shownPlace, place);
+    const juce::ScopedValueSetter<bool> rest (atRest, true);
+    return createComponentSnapshot (rowBounds (row), true, scale);
 }
 
 // The row's dice (a random pattern for this pad only), M and S, side by side
@@ -237,6 +250,8 @@ juce::String SequencerGridComponent::getTooltip()
     for (int row = 0; row < numRows(); ++row)
         if (toggleBounds (row, Toggle::random).expanded (1).contains (mouse))
             return "A random pattern for this pad only";
+        else if (allPads && nameBounds (row).contains (mouse) && ! toggleBounds (row, Toggle::mute).getUnion (toggleBounds (row, Toggle::solo)).contains (mouse))
+            return "Drag onto another pad to swap them";
     return {};
 }
 
@@ -268,7 +283,9 @@ int SequencerGridComponent::rowAt (int y) const
 
 void SequencerGridComponent::paint (juce::Graphics& g)
 {
-    theme::drawPanel (g, getLocalBounds());
+    if (isModOpen())
+        theme::drawPanel (g, getLocalBounds().withHeight (ModStrip::openedPanel));
+    theme::drawPanel (g, getLocalBounds().withTrimmedTop (isModOpen() ? ModStrip::openedBar : 0));
     if (editMode == EditMode::mod)
         return;
     // Random, Density and Clear are one box: this is its middle
@@ -289,33 +306,35 @@ void SequencerGridComponent::paint (juce::Graphics& g)
     for (int row = 0; row < numRows(); ++row)
     {
         const int pad = padOfRow (row);
-        const bool lit = processor.isPadPlaying (pad);
+        const bool lit = ! atRest && processor.isPadPlaying (pad);
         const auto name = nameBounds (row);
         const auto diceBox = toggleBounds (row, Toggle::random), muteBox = toggleBounds (row, Toggle::mute), soloBox = toggleBounds (row, Toggle::solo);
         if (allPads)
         {
-            theme::drawBox (g, name.toFloat(), lit ? theme::ink : roleColour (pad), 5.0f, pad == selectedPad ? 4.0f : 2.0f);
+            theme::drawBox (g, name.toFloat(), lit ? theme::ink : processor.padColour (pad), 5.0f, pad == selectedPad ? 4.0f : 2.0f);
             const auto colour = lit ? theme::panel : theme::ink;
             g.setColour (colour.withAlpha (0.7f));
             peaks[(size_t) pad].draw (g, name.reduced (5, 4).withRight (diceBox.getX() - 4).removeFromRight (24).toFloat());
             g.setColour (colour);
             g.setFont (theme::font (13.0f, theme::Weight::bold));
-            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
+            g.drawText (juce::String ((shownPlace >= 0 ? shownPlace : pad) + 1) + " " + processor.padName (pad), name.reduced (8, 0), juce::Justification::centredLeft, false);
         }
         else
         {
             // Pad box P2 "Open label" (2026-12-11): no box, so it doesn't read as a step.
             // A dot in the pad's colour (ink while it plays), the name, the dice, M and S,
-            // the sound in ink under them, and a line before the steps
+            // the sound in the pad's colour under them (mockup 1 "Coloured sound", 2026-12-25),
+            // and a line before the steps
             const auto dot = juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ (float) name.getX() + 8.0f, (float) muteBox.getCentreY() });
-            g.setColour (lit ? theme::ink : roleColour (pad));
+            g.setColour (lit ? theme::ink : processor.padColour (pad));
             g.fillEllipse (dot);
             g.setColour (theme::ink);
             g.drawEllipse (dot.reduced (1.0f), 2.0f);
             g.setFont (theme::font (15.0f, theme::Weight::bold));
-            g.drawText (juce::String (pad + 1) + " " + roleName (pad), name.withLeft ((int) dot.getRight() + 6).withRight (diceBox.getX() - 4).withY (muteBox.getY()).withHeight (muteBox.getHeight()),
+            g.drawText (juce::String (pad + 1) + " " + processor.padName (pad), name.withLeft ((int) dot.getRight() + 6).withRight (diceBox.getX() - 4).withY (muteBox.getY()).withHeight (muteBox.getHeight()),
                         juce::Justification::centredLeft, true);
-            peaks[(size_t) pad].draw (g, name.withTrimmedRight (14).withTop (muteBox.getBottom() + 6).toFloat());
+            peaks[(size_t) pad].drawOutlined (g, name.withTrimmedRight (14).withTop (muteBox.getBottom() + 6).toFloat(), processor.padColour (pad), theme::ink, 1.5f);
+            g.setColour (theme::ink);
             g.fillRect (name.getRight() - 4, name.getY() - 2, 2, name.getHeight() + 4);
         }
 
@@ -351,7 +370,7 @@ void SequencerGridComponent::paint (juce::Graphics& g)
                 juce::Graphics::ScopedSaveState faded (g);
                 if (! audible)
                     g.beginTransparencyLayer (0.35f);
-                paintStep (g, cell, processor.getSequencerStep (pad, step), roleColour (pad), step, step == now);
+                paintStep (g, cell, processor.getSequencerStep (pad, step), processor.padColour (pad), step, step == now);
                 if (! audible)
                     g.endTransparencyLayer();
             }
@@ -377,7 +396,16 @@ void SequencerGridComponent::paint (juce::Graphics& g)
 void SequencerGridComponent::resized()
 {
     auto area = getLocalBounds().reduced (10, 8);
-    modStrip.setBounds (area);
+    if (isModOpen())
+    {
+        modStrip.setBounds (area.withHeight (ModStrip::openedBar + 28));
+        area.removeFromTop (ModStrip::openedBar);
+        modPage.setBounds (getLocalBounds().reduced (12, 10).withTop (area.getY() + 38));
+    }
+    else
+    {
+        modStrip.setBounds (area);
+    }
     auto bar = area.removeFromTop (28);
     area.removeFromTop (4);
     numbersArea = area.removeFromTop (14);
@@ -532,12 +560,15 @@ bool SequencerGridComponent::findCell (juce::Point<int> pos, int& pad, int& step
 }
 
 // From mouse down to mouse up is one undo step (#48)
-void SequencerGridComponent::mouseUp (const juce::MouseEvent&)
+void SequencerGridComponent::mouseUp (const juce::MouseEvent& e)
 {
     if (editMode == EditMode::mod)
         return;
     if (std::exchange (editOpen, false))
         processor.endEdit();
+    const int pad = std::exchange (carriedPad, -1);
+    if (std::exchange (carrying, false) && pad >= 0 && onPadDragged)
+        onPadDragged (pad, e, true);
 }
 
 void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
@@ -546,7 +577,8 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
         return;
     if (! std::exchange (editOpen, true))
         processor.beginEdit();
-    pressedPad = -1;
+    pressedPad = carriedPad = -1;
+    carrying = false;
     if (! findCell (e.getPosition(), pressedPad, pressedStep))
     {
         pressedPad = -1;
@@ -563,8 +595,13 @@ void SequencerGridComponent::mouseDown (const juce::MouseEvent& e)
                 processor.setPadSoloed (pad, ! processor.isPadSoloed (pad));
             else if (e.mods.isPopupMenu())
                 showRowMenu (pad);
-            else if (onPadClicked)
-                onPadClicked (pad);
+            else
+            {
+                if (allPads)
+                    carriedPad = pad;
+                if (onPadClicked)
+                    onPadClicked (pad);
+            }
             repaint();
         }
         return;
@@ -654,7 +691,7 @@ bool SequencerGridComponent::shiftClick (int pad, int step)
 void SequencerGridComponent::showRowMenu (int pad)
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Pad " + juce::String (pad + 1) + " " + roleName (pad));
+    menu.addSectionHeader ("Pad " + juce::String (pad + 1) + " " + processor.padName (pad));
     menu.addItem ("Randomise this row", [this, pad] { processor.randomizeRow (pad); repaint(); });
     menu.addItem ("Clear this row", [this, pad] { processor.clearRow (pad); repaint(); });
     menu.addSeparator();
@@ -669,6 +706,13 @@ void SequencerGridComponent::mouseDrag (const juce::MouseEvent& e)
 {
     if (editMode == EditMode::mod)
         return;
+    if (carriedPad >= 0 && (carrying || e.getDistanceFromDragStart() >= 6))
+    {
+        carrying = true;
+        if (onPadDragged)
+            onPadDragged (carriedPad, e, false);
+        return;
+    }
     if (pressedPad < 0 || editMode == EditMode::locks || (selecting && editMode == EditMode::steps))
         return;
 

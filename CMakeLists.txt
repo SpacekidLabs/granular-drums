@@ -102,6 +102,8 @@ target_sources(GranularDrums
         Source/DSP/RegionAnalysisEngine.h
         Source/UI/GranularDrumsLookAndFeel.cpp
         Source/UI/GranularDrumsLookAndFeel.h
+        Source/UI/DragOverlay.cpp
+        Source/UI/DragOverlay.h
         Source/UI/PadGridComponent.cpp
         Source/UI/PadGridComponent.h
         Source/UI/MainWaveformDisplay.cpp
@@ -116,6 +118,10 @@ target_sources(GranularDrums
         Source/UI/MixerPage.cpp
         Source/UI/MixerPage.h
         Source/UI/PadPanel.h
+        Source/UI/ModKnobs.cpp
+        Source/UI/ModKnobs.h
+        Source/UI/ModPage.cpp
+        Source/UI/ModPage.h
         Source/UI/ModStrip.cpp
         Source/UI/ModStrip.h
         Source/UI/SampleBrowser.cpp

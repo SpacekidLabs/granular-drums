@@ -9,12 +9,12 @@ public:
 
     static void route (Rig& rig, int pad, ModSource s, StepLock t, float amount)
     {
-        rig.proc.changeModulation (pad, false, [&] (PadModulation& m) { m.of (s, t) = amount; });
+        rig.proc.changeModulation (pad, [&] (PadModulation& m) { m.of (s, t) = amount; });
     }
 
     static void turn (Rig& rig, int pad, ModKnob k, float value)
     {
-        rig.proc.changeModulation (pad, false, [&] (PadModulation& m) { m.knob[(size_t) k] = value; });
+        rig.proc.changeModulation (pad, [&] (PadModulation& m) { m.knob[(size_t) k] = value; });
     }
 
     // A two-second tone on pad 1, clean
@@ -179,16 +179,30 @@ public:
             expect (std::isfinite (peak) && peak < 60.0f, juce::String (peak));
         }
 
-        beginTest ("Whole kit, undo, sessions and kits");
+        beginTest ("One set of sources, amounts per pad; undo, sessions and kits");
         {
             Rig rig (sr, 256);
             rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0);
             pumpMessages (700);
             rig.proc.beginEdit();
-            rig.proc.changeModulation (4, true, [] (PadModulation& m) { m.of (ModSource::lfo2, StepLock::cutoff) = -0.4f; m.knob[(size_t) ModKnob::lfo2Rate] = 2.0f; });
+            rig.proc.changeModulation (4, [] (PadModulation& m) { m.of (ModSource::lfo2, StepLock::cutoff) = -0.4f; m.knob[(size_t) ModKnob::lfo2Rate] = 2.0f; });
             rig.proc.endEdit();
             for (int pad = 0; pad < numPads; ++pad)
-                expectEquals (rig.proc.getModulation (pad).of (ModSource::lfo2, StepLock::cutoff), -0.4f);
+            {
+                expectEquals (rig.proc.getModulation (pad).of (ModSource::lfo2, StepLock::cutoff), pad == 4 ? -0.4f : 0.0f);
+                expectEquals (rig.proc.getModulation (pad)[ModKnob::lfo2Rate], 2.0f, "the same LFO on every pad");
+            }
+            rig.proc.copyModulation (StepLock::cutoff, 4);
+            for (int pad = 0; pad < numPads; ++pad)
+                expect (rig.proc.getModulation (pad) == rig.proc.getModulation (4), "the same on all pads");
+            rig.proc.disconnectModulation (3);
+            expect (! rig.proc.getModulation (3).any() && rig.proc.getModulation (4).any());
+            rig.proc.disconnectModulation (-1);
+            expect (! rig.proc.isAnythingModulated());
+            expectEquals (rig.proc.getModulation (0)[ModKnob::lfo2Rate], 2.0f, "the sources stay as they are");
+            for (int i = 0; i < 3; ++i)
+                rig.proc.undo();
+            expect (rig.proc.getModulation (4).any() && ! rig.proc.getModulation (7).any());
             juce::MemoryBlock state;
             rig.proc.getStateInformation (state);
             const auto kit = tempDir().getChildFile ("modulation.gdkit");
@@ -201,7 +215,8 @@ public:
                 else
                     other.proc.setStateInformation (state.getData(), (int) state.getSize());
                 pumpMessages (50);
-                expect (other.proc.getModulation (7) == rig.proc.getModulation (7));
+                for (int pad : { 4, 7 })
+                    expect (other.proc.getModulation (pad) == rig.proc.getModulation (pad));
             }
             rig.proc.undo();
             expect (rig.proc.getModulation (4) == PadModulation());
@@ -210,6 +225,35 @@ public:
             route (rig, 1, ModSource::random, StepLock::pan, 1.0f);
             rig.proc.setStateInformation (older.getData(), (int) older.getSize());
             expect (rig.proc.getModulation (1) == PadModulation());
+        }
+
+        beginTest ("A set saved when every pad had its own sources opens with those of the first pad that uses them");
+        {
+            Rig rig (sr, 256);
+            route (rig, 5, ModSource::lfo1, StepLock::pitch, 0.3f);
+            route (rig, 9, ModSource::random, StepLock::pan, 0.2f);
+            juce::MemoryBlock data;
+            rig.proc.getStateInformation (data);
+            auto tree = juce::ValueTree::readFromData (static_cast<const char*> (data.getData()) + 8, data.getSize() - 8);
+            auto all = tree.getChildWithName ("MODULATION");
+            expectEquals (all.getNumChildren(), 2);
+            // As those builds wrote it: the knobs in each pad, none of them outside
+            all.removeAllProperties (nullptr);
+            for (auto pad : all)
+                for (int k = 0; k < numModKnobs; ++k)
+                    pad.setProperty (modKnobInfo ((ModKnob) k).id, modKnobInfo ((ModKnob) k).defaultValue, nullptr);
+            all.getChild (0).setProperty (modKnobInfo (ModKnob::lfo1Rate).id, 3.0f, nullptr);
+            all.getChild (1).setProperty (modKnobInfo (ModKnob::lfo1Rate).id, 7.0f, nullptr);
+            juce::MemoryOutputStream old;
+            old.write (data.getData(), 8);
+            tree.writeToStream (old);
+            Rig other (sr, 256);
+            other.proc.setStateInformation (old.getData(), (int) old.getDataSize());
+            pumpMessages (50);
+            expectEquals (other.proc.getModulation (5).of (ModSource::lfo1, StepLock::pitch), 0.3f);
+            expectEquals (other.proc.getModulation (9).of (ModSource::random, StepLock::pan), 0.2f);
+            for (int pad = 0; pad < numPads; ++pad)
+                expectEquals (other.proc.getModulation (pad)[ModKnob::lfo1Rate], 3.0f);
         }
 
         beginTest ("A pad's hit and the loop to drag out are as long as the modulation makes them");

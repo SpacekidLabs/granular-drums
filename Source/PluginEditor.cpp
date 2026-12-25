@@ -3,6 +3,7 @@
 
 namespace
 {
+    constexpr int halfGap = 5; // of what lies between the parts of the window
     const juce::String exportFolder = "Granular Drums export"; // where pads and loops dragged out are written
     constexpr int minWidth = 900, maxWidth = 1600;
     constexpr double aspect = (double) theme::width / (double) theme::height;
@@ -239,13 +240,15 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     };
     padGrid.onPadClicked = hit;
     sequencer.onPadClicked = hit;
+    padGrid.onPadDragged = [this] (int pad, const juce::MouseEvent& ev, bool dropped) { padDragged (pad, ev, dropped, false); };
+    sequencer.onPadDragged = [this] (int pad, const juce::MouseEvent& ev, bool dropped) { padDragged (pad, ev, dropped, true); };
     padPanel.getBrowser().onDragged = [this] (const juce::File& file, const juce::MouseEvent& e, bool dropped)
     {
-        soundDragged (file, content.getLocalPoint (e.eventComponent, e.getPosition()), dropped);
+        soundDragged (file, content.getLocalPoint (e.eventComponent, e.position), content.getLocalPoint (e.eventComponent, juce::Point<float>()), dropped);
     };
     auto& strip = sequencer.getModStrip();
     strip.onSourceChosen = [this] { showModulation(); };
-    padPanel.onSourceUsed = [this] (int source)
+    padPanel.onSourceUsed = sequencer.getModPage().onSourceUsed = [this] (int source)
     {
         if (sequencer.getEditMode() == SequencerGridComponent::EditMode::mod)
             sequencer.getModStrip().setSource (source);
@@ -253,17 +256,12 @@ GranularDrumsEditor::GranularDrumsEditor (GranularDrumsProcessor& p)
     strip.onDragged = [this] (int source, const juce::MouseEvent& e, bool dropped)
     {
         auto& modStrip = sequencer.getModStrip();
-        const int target = padPanel.isVisible() ? padPanel.targetAt (padPanel.getLocalPoint (&modStrip, e.getPosition())) : -1;
-        padPanel.setDropTarget (dropped ? -1 : target);
-        dragOverlay.source = dropped ? -1 : source;
-        dragOverlay.from = content.getLocalPoint (&modStrip, modStrip.pillBounds (source).toFloat().getCentre());
-        dragOverlay.to = content.getLocalPoint (&modStrip, e.position);
-        dragOverlay.repaint();
+        ModKnobs& knobs = sequencer.isModOpen() ? (ModKnobs&) sequencer.getModPage() : padPanel;
+        const int target = knobs.isVisible() ? knobs.targetAt (knobs.getLocalPoint (&modStrip, e.getPosition())) : -1;
+        knobs.setDropTarget (dropped ? -1 : target);
+        dragOverlay.dragSource (dropped ? -1 : source, content.getLocalPoint (&modStrip, modStrip.pillBounds (source).toFloat().getCentre()), content.getLocalPoint (&modStrip, e.position));
         if (dropped && target >= 0)
-        {
-            showModulation(); // to this pad or the whole kit, as chosen now
-            padPanel.connect (source, target);
-        }
+            knobs.connect (source, target);
     };
     sequencer.onStepPressed = [this] (int pad) { selectPad (pad); };
     sequencer.onViewChanged = [this]
@@ -387,7 +385,7 @@ void GranularDrumsEditor::layout()
 
     const bool all = sequencer.isShowingAllPads();
     const bool locks = all && sequencer.getEditMode() == SequencerGridComponent::EditMode::locks;
-    globals.setVisible (page != Page::mixer);
+    globals.setVisible (page != Page::mixer && ! locks && ! sequencer.isModOpen()); // these stand in its place
     padGrid.setVisible (! all && page == Page::pads);
     padPanel.setVisible (! all && page == Page::pads);
     effectsPage.setVisible (! all && page == Page::effects);
@@ -396,11 +394,7 @@ void GranularDrumsEditor::layout()
     mixerButton.setToggleState (page == Page::mixer, juce::dontSendNotification);
     effectsButton.setToggleState (page == Page::effects, juce::dontSendNotification);
     lockStrip.setVisible (locks);
-    if (locks)
-    {
-        lockStrip.setBounds (area.removeFromBottom (112));
-        area.removeFromBottom (gap);
-    }
+    lockStrip.setBounds (globals.getBounds());
     if (! all)
     {
         auto middle = area.removeFromTop (area.getHeight() - 132 - gap);
@@ -411,7 +405,7 @@ void GranularDrumsEditor::layout()
         middle.removeFromLeft (gap);
         padPanel.setBounds (middle);
     }
-    sequencer.setBounds (area);
+    sequencer.setBounds (sequencer.isModOpen() ? underWaveform : area);
 
     // "Update available", over the bottom of the sequencer
     updateBanner.setBounds (juce::Rectangle<int> (560, 48).withCentre ({ theme::width / 2, theme::height - 38 }));
@@ -508,8 +502,10 @@ void GranularDrumsEditor::updateHitPictures()
         HitSettings now;
         for (size_t i = 0; i < now.size(); ++i)
             now[i] = hitParameters[(size_t) pad][i]->load();
-        if ((settingsDrawn[(size_t) pad] && now == drawnSettings[(size_t) pad]) || ! audioProcessor.hasPadSound (pad))
+        const auto sound = audioProcessor.getPlayedSound (pad);
+        if ((settingsDrawn[(size_t) pad] && now == drawnSettings[(size_t) pad] && sound == drawnSounds[(size_t) pad]) || ! audioProcessor.hasPadSound (pad))
             continue;
+        drawnSounds[(size_t) pad] = sound;
         drawnSettings[(size_t) pad] = now;
         settingsDrawn[(size_t) pad] = true;
         hits[(size_t) pad] = audioProcessor.renderPad (pad, nullptr, 2.0); // no more is drawn
@@ -575,8 +571,9 @@ void GranularDrumsEditor::updatePadPanel()
 
 void GranularDrumsEditor::showModulation()
 {
-    const auto& strip = sequencer.getModStrip();
-    padPanel.showModulation (sequencer.getEditMode() == SequencerGridComponent::EditMode::mod ? strip.getSource() : -1, strip.isWholeKit());
+    const int source = sequencer.getEditMode() == SequencerGridComponent::EditMode::mod ? sequencer.getModStrip().getSource() : -1;
+    padPanel.showModulation (source);
+    sequencer.getModPage().showModulation (source);
 }
 
 void GranularDrumsEditor::updateSound()
@@ -593,7 +590,7 @@ void GranularDrumsEditor::updateSound()
     for (int pad = 0; pad < numPads; ++pad)
     {
         const auto region = audioProcessor.getPadRegion (pad);
-        waveform.setPadRegion (pad, region);
+        waveform.setPadRegion (pad, region, audioProcessor.padColour (pad));
         padGrid.setOwnName (pad, audioProcessor.getOwnSoundName (pad));
         if (! audioProcessor.hasPadSound (pad))
         {
@@ -601,8 +598,14 @@ void GranularDrumsEditor::updateSound()
             sequencer.setPadWaveformData (pad, nullptr, 0, 0);
             hits[(size_t) pad] = {};
             peaksToFind |= juce::uint32 (1) << pad;
+            settingsDrawn[(size_t) pad] = false;
         }
-        settingsDrawn[(size_t) pad] = false; // drawn again from the new sound
+    }
+    if (const auto kinds = audioProcessor.getPadKinds(); std::exchange (shownKinds, kinds) != kinds)
+    {
+        padGrid.showKinds();
+        mixerPage.showKinds();
+        selectPad (selectedPad);
     }
     updateHitPictures();
 }
@@ -767,16 +770,17 @@ bool GranularDrumsEditor::isInterestedInFileDrag (const juce::StringArray& files
 
 void GranularDrumsEditor::fileDragEnter (const juce::StringArray& files, int x, int y) { showDropPlace (files, x, y); }
 
-// Which pad a file dropped here is for: the pad under it, or the chosen one over its panel. -1: none
+// Which pad a file dropped here is for: the pad under it, or the chosen one over its panel. -1: none.
+// The gaps belong to what is nearest, so that the mark doesn't come and go on the way across
 int GranularDrumsEditor::padForDrop (juce::Point<int> at, bool& overPads) const
 {
     overPads = false;
-    if (padGrid.isVisible() && padGrid.getBounds().contains (at))
+    if (padGrid.isVisible() && padGrid.getBounds().expanded (halfGap).contains (at))
     {
         overPads = true;
-        return padGrid.padAt (at - padGrid.getPosition());
+        return padGrid.nearestPad (at - padGrid.getPosition());
     }
-    if (padPanel.isVisible() && padPanel.getBounds().contains (at))
+    if (padPanel.isVisible() && padPanel.getBounds().expanded (halfGap).contains (at))
     {
         overPads = true;
         return selectedPad;
@@ -784,43 +788,64 @@ int GranularDrumsEditor::padForDrop (juce::Point<int> at, bool& overPads) const
     return -1;
 }
 
+DragOverlay::Place GranularDrumsEditor::recordingPlace (const juce::String& text) const
+{
+    // An empty one says already what it is for
+    const auto box = waveform.getBounds().toFloat();
+    return { box, {}, audioProcessor.getSample() != nullptr || text.contains ("kit") ? text : juce::String(), true };
+}
+
 void GranularDrumsEditor::showDropPlace (const juce::StringArray& files, int x, int y)
 {
+    const auto at = toContent (x, y);
     bool overPads = false;
-    const int pad = isKit (files) ? -1 : padForDrop (toContent (x, y), overPads);
-    waveform.setDropHint (overPads ? juce::String() : isKit (files) ? "Drop to load this kit" : audioProcessor.getSample() != nullptr ? "Drop to replace the sound" : "Drop to load this sound");
-    if ((int) (std::exchange (dragOverlay.overPads, overPads) != overPads) + (int) (std::exchange (dragOverlay.pad, pad) != pad) > 0)
-        dragOverlay.repaint();
+    int pad = isKit (files) ? -1 : padForDrop (at, overPads);
+    const bool comesBack = files.size() == 1 && draggedOut >= 0 && droppedPaths (files)[0] == draggedOutPath;
+    if (comesBack && pad == draggedOut)
+        pad = -1;
+    if (! overPads)
+        dragOverlay.mark (recordingPlace (isKit (files) ? "Drop to load this kit" : "Drop to replace the sound"));
+    else if (pad < 0)
+        dragOverlay.mark ({});
+    else // over the panel it is the panel that is marked, there where the mouse is
+        dragOverlay.mark ({ padGrid.getBounds().expanded (halfGap).contains (at) ? padBox (pad) : padPanel.getBounds().toFloat(), padBox (pad),
+                            (comesBack ? "Swap with " : "On pad ") + juce::String (pad + 1) });
 }
 
 void GranularDrumsEditor::fileDragMove (const juce::StringArray& files, int x, int y) { showDropPlace (files, x, y); }
 
-void GranularDrumsEditor::fileDragExit (const juce::StringArray&)
+void GranularDrumsEditor::fileDragExit (const juce::StringArray&) { dragOverlay.mark ({}); }
+
+void GranularDrumsEditor::meltPads()
 {
-    waveform.setDropHint ({});
-    dragOverlay.overPads = false;
-    dragOverlay.repaint();
+    for (juce::Component* c : { (juce::Component*) &padGrid, (juce::Component*) &padPanel })
+        if (c->isVisible())
+            dragOverlay.melt (c->createComponentSnapshot (c->getLocalBounds(), true, pictureScale()), c->getBounds().toFloat());
 }
 
 void GranularDrumsEditor::putOnPad (int pad, const juce::File& file)
 {
+    meltPads();
     showKitError (audioProcessor.loadPadSound (pad, file));
+    updateSound(); // now, not on the next tick, so that it fades over to the pad as it will be
     selectPad (pad);
 }
 
 // From the Files list: to a pad, or to the recording's place. Anywhere else it changes nothing
-void GranularDrumsEditor::soundDragged (const juce::File& file, juce::Point<int> at, bool dropped)
+void GranularDrumsEditor::soundDragged (const juce::File& file, juce::Point<float> at, juce::Point<float> row, bool dropped)
 {
-    const bool overWave = waveform.getBounds().contains (at);
-    const int pad = padGrid.getBounds().contains (at) ? padGrid.padAt (at - padGrid.getPosition()) : -1;
-    waveform.setDropHint (dropped || ! overWave ? juce::String() : audioProcessor.getSample() != nullptr ? "Drop to replace the sound" : "Drop to load this sound");
-    dragOverlay.overPads = ! dropped && ! overWave;
-    dragOverlay.pad = pad;
-    dragOverlay.file = dropped ? juce::String() : file.getFileNameWithoutExtension();
-    dragOverlay.to = at.toFloat();
-    dragOverlay.repaint();
+    const bool overWave = waveform.getBounds().contains (at.toInt());
+    bool overPads = false;
+    const int pad = padGrid.getBounds().expanded (halfGap).contains (at.toInt()) ? padForDrop (at.toInt(), overPads) : -1;
     if (! dropped)
+    {
+        dragOverlay.holdFile (file.getFileNameWithoutExtension(), at, row);
+        dragOverlay.mark (overWave ? recordingPlace ("Drop to replace the sound") : DragOverlay::Place { padBox (pad), {}, {} });
         return;
+    }
+
+    dragOverlay.mark ({});
+    dragOverlay.letGoOfFile (overWave ? waveform.getBounds().toFloat() : padBox (pad));
     if (overWave)
     {
         audioProcessor.startAnalysis (file);
@@ -829,62 +854,57 @@ void GranularDrumsEditor::soundDragged (const juce::File& file, juce::Point<int>
     {
         putOnPad (pad, file);
         if (padPanel.getBrowser().isAlone() && audioProcessor.getOwnSound (pad) != nullptr)
+        {
+            padGrid.playUnlit (pad); // black at once would hide it just as it arrives
             audioProcessor.triggerPad (pad);
+        }
     }
 }
 
-void GranularDrumsEditor::DragOverlay::paint (juce::Graphics& g)
+void GranularDrumsEditor::swapPads (int from, int onto)
 {
-    if (overPads)
-    {
-        // Only the pad it goes to is marked. Nothing else fades or is covered: with a quick
-        // drop that was a flicker of half the window (2026-12-24)
-        if (pad >= 0)
+    audioProcessor.swapPads (from, onto);
+    updateSound();
+    selectPad (onto); // the one you moved stays the chosen one
+}
+
+// A pad dragged onto another swaps the two; let go anywhere else it changes nothing
+void GranularDrumsEditor::padDragged (int pad, const juce::MouseEvent& e, bool dropped, bool inRows)
+{
+    const auto at = content.getLocalPoint (e.eventComponent, e.position), from = content.getLocalPoint (e.eventComponent, e.mouseDownPosition);
+    auto placeOf = [this, inRows] (int p) { return inRows ? sequencer.getRowBounds (p).translated (sequencer.getX(), sequencer.getY()).toFloat() : padBox (p); };
+
+    if (! dragOverlay.isCarryingPad() && ! dropped)
+        dragOverlay.liftPad (pad, inRows ? theme::panel : theme::ground, placeOf, [this, inRows] (int p, int place)
         {
-            const auto box = editor.padGrid.padBounds (pad).translated (editor.padGrid.getX(), editor.padGrid.getY()).toFloat();
-            if (file.isEmpty()) // from the list, the file's name is at the pointer already
-            {
-                g.setColour (theme::panel.withAlpha (0.55f));
-                g.fillRoundedRectangle (box.reduced (1.0f), 9.0f);
-                g.setColour (theme::ink);
-                g.setFont (theme::font (15.0f, theme::Weight::bold));
-                g.drawText ("On pad " + juce::String (pad + 1), box, juce::Justification::centred, false);
-            }
-            g.setColour (theme::chosen);
-            g.drawRoundedRectangle (box, 11.0f, 4.0f);
-        }
-    }
+            return inRows ? sequencer.rowPicture (p, place, pictureScale()) : padGrid.padPicture (p, place, pictureScale());
+        });
 
-    if (file.isNotEmpty())
-    {
-        const auto font = theme::font (13.0f, theme::Weight::bold);
-        const float w = juce::jmin (180.0f, juce::GlyphArrangement::getStringWidth (font, file) + 22.0f);
-        const auto label = juce::Rectangle<float> (w, 24.0f).withPosition (to.translated (12.0f, 10.0f)).constrainedWithin (getLocalBounds().toFloat());
-        theme::drawBox (g, label, theme::panel, 7.0f);
-        g.setColour (theme::ink);
-        g.setFont (font);
-        g.drawText (file, label.reduced (9.0f, 0.0f), juce::Justification::centredLeft, true);
-    }
+    int onto = -1;
+    for (int p = 0; p < numPads && onto < 0; ++p)
+        if (placeOf (p).expanded (inRows ? 2.0f : 4.0f).contains (at)) // the gaps count too
+            onto = p;
+    if (onto == pad)
+        onto = -1;
 
-    if (source >= 0)
+    // Well outside the window it goes on as a file
+    const bool out = ! inRows && ! dropped && ! getLocalBounds().expanded (20).contains (getLocalPoint (e.eventComponent, e.getPosition()));
+    const auto moved = at - from;
+    dragOverlay.carryPad (placeOf (pad).getPosition() + (inRows ? moved.withX (0.0f) : moved), out ? -1 : onto);
+    if (dropped || out)
+        dragOverlay.letGoOfPad();
+    if (dropped && onto >= 0)
+        swapPads (pad, onto);
+    if (out)
     {
-        juce::Path line, dashed;
-        line.startNewSubPath (from);
-        const float rise = juce::jmax (30.0f, std::abs (to.y - from.y) * 0.6f);
-        line.cubicTo (from.translated (0.0f, -rise), to.translated (0.0f, rise * 0.6f), to);
-        const float dashes[] = { 5.0f, 5.0f };
-        juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dashed, line, dashes, 2);
-        g.setColour (theme::mod.withAlpha (0.8f));
-        g.fillPath (dashed);
-        ModStrip::drawPill (g, juce::Rectangle<float> ((float) ModStrip::pillWidth (source), 22.0f).withPosition (to.translated (8.0f, -34.0f)), source, true);
+        draggedOut = pad;
+        draggedOutPath = padGrid.dragOut (pad).getFullPathName();
     }
 }
 
 void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int x, int y)
 {
-    waveform.setDropHint ({});
-    dragOverlay.overPads = false;
-    dragOverlay.repaint();
+    dragOverlay.mark ({});
     const auto files = droppedPaths (dropped);
     bool overPads = false;
     const int pad = isKit (files) ? -1 : padForDrop (toContent (x, y), overPads);
@@ -900,6 +920,12 @@ void GranularDrumsEditor::filesDropped (const juce::StringArray& dropped, int x,
         {
             if (! overPads)
                 audioProcessor.startAnalysis (file);
+            else if (pad >= 0 && draggedOut >= 0 && path == draggedOutPath) // a pad that left the window and came back
+            {
+                if (pad != draggedOut)
+                    meltPads();
+                swapPads (draggedOut, pad);
+            }
             else if (pad >= 0 && ! path.contains (exportFolder)) // not a pad let go of again over the pads
                 putOnPad (pad, file);
             break; // only the first

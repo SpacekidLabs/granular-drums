@@ -1,12 +1,11 @@
 #pragma once
 
-#include "ValueSlider.h"
+#include "ModKnobs.h"
 #include "SampleBrowser.h"
-#include "ModStrip.h"
 
 // Every setting of the selected pad. While a step is being locked, the settings a
 // step can lock edit that step, and the others wait.
-class PadPanel : public juce::Component
+class PadPanel : public ModKnobs
 {
 public:
     explicit PadPanel (GranularDrumsProcessor&);
@@ -24,20 +23,13 @@ public:
     SampleBrowser& getBrowser() { return browser; }
     void chooseFile(); // for this pad, with the system's file window
 
-    // Modulation around the knobs. source: the one whose amounts can be dragged, or -1 outside the Mod tab
-    void showModulation (int source, bool wholeKit);
-    int targetAt (juce::Point<int>) const; // the StepLock whose knob is there, or -1
-    void setDropTarget (int target);
-    void connect (int source, int target); // with an amount to start from, if it has none
-    std::function<void (int source)> onSourceUsed;
+    void showModulation (int source) override;
 
 private:
     enum class Graph { envelope, filter, grains, sound };
     class SamplePicture;
-    class Rings;
-    ValueSlider* sliderOf (StepLock) const;
-    void changeAmount (int source, int target, float amount);
-    void showModMenu (int target);
+    ValueSlider* sliderOf (StepLock) const override;
+    bool canModulate() const override { return ! files && step < 0; }
     void showFileMenu();
     bool isOwn() const { return own != nullptr; }
     void fadeUnheard(); // the knobs that a one-shot of the pad's own doesn't use now
@@ -62,8 +54,7 @@ private:
     std::vector<float> spectrum; // of a Source sound, dB below its peak, in bands from 20 Hz to 20 kHz
     juce::Rectangle<int> notes;
 
-    GranularDrumsProcessor& processor;
-    int pad = 0, step = -1, hit = 0;
+    int step = -1, hit = 0;
     juce::OwnedArray<Group> groups;
     juce::OwnedArray<ValueSlider> outputs;
 
@@ -77,10 +68,6 @@ private:
     bool files = false;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    std::unique_ptr<Rings> rings;
-    int modSource = -1, dropTarget = -1;
-    bool wholeKit = false;
-    PadModulation shownModulation;
     juce::TextButton monoButton { "Mono" }, randomButton { "Random sound" }, clearLocksButton { "Clear locks" };
     juce::OwnedArray<juce::TextButton> chokeButtons;
     juce::Label chokeLabel;
@@ -93,7 +80,8 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadPanel)
 };
 
-// The locks of one step, for when the pad panel is hidden
+// The locks of one step, for when the pad panel is hidden: in place of the Kit row (mockups
+// "The step's values in place of Kit" and "Knobs in groups", 2026-12-25)
 class LockStrip : public juce::Component
 {
 public:
@@ -106,11 +94,10 @@ public:
 
 private:
     GranularDrumsProcessor& processor;
-    int pad = 0, step = 0, hit = 0;
-    juce::OwnedArray<ValueSlider> sliders;
-    std::vector<StepLock> locks; // of each slider
+    int pad = 0, step = 0, hit = 0, count = 0; // count: how many are locked
+    juce::OwnedArray<ValueSlider> sliders; // in the order of groupedKnobs
     PadSound::Ptr shownSound;
-    static constexpr int columnWidth = 170;
+    static constexpr int columnWidth = 140, groupGap = 20;
     juce::TextButton clearButton { "Clear locks" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LockStrip)

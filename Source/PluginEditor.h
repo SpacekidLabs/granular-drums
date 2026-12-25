@@ -10,6 +10,7 @@
 #include "UI/SequencerGridComponent.h"
 #include "UI/SpaceKidLabsLogo.h"
 #include "UI/UpdateBanner.h"
+#include "UI/DragOverlay.h"
 
 // Laid out once at theme::width by theme::height, and scaled to the window
 class GranularDrumsEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
@@ -41,6 +42,7 @@ public:
     void fileDragExit (const juce::StringArray& files) override;
     PadPanel& getPadPanel() { return padPanel; }
     PadGridComponent& getPadGrid() { return padGrid; }
+    DragOverlay& getDragOverlay() { return dragOverlay; }
 
     // The window width you last set, for every new Granular Drums
     static juce::File windowSizeFile();
@@ -66,23 +68,18 @@ private:
         std::array<float, 2> meter { -60.0f, -60.0f }; // dB
     };
 
-    // Over everything while something is dragged: a file over the pads, or a modulation source
-    // on its way to a knob
-    struct DragOverlay : juce::Component
-    {
-        explicit DragOverlay (GranularDrumsEditor& e) : editor (e) { setInterceptsMouseClicks (false, false); }
-        void paint (juce::Graphics&) override;
-        GranularDrumsEditor& editor;
-        bool overPads = false;
-        int pad = -1;
-        juce::String file; // on its way from the Files list
-        int source = -1; // of the modulation
-        juce::Point<float> from, to;
-    };
+    void padDragged (int pad, const juce::MouseEvent&, bool dropped, bool inRows);
+    void swapPads (int from, int onto);
+    int draggedOut = -1; // the pad whose WAV is being dragged, and that file
+    juce::String draggedOutPath;
     int padForDrop (juce::Point<int> inContent, bool& overPads) const;
     void showDropPlace (const juce::StringArray& files, int x, int y);
     void putOnPad (int pad, const juce::File&);
-    void soundDragged (const juce::File&, juce::Point<int> inContent, bool dropped);
+    void soundDragged (const juce::File&, juce::Point<float> inContent, juce::Point<float> row, bool dropped);
+    juce::Rectangle<float> padBox (int pad) const { return pad < 0 ? juce::Rectangle<float>() : padGrid.padBounds (pad).translated (padGrid.getX(), padGrid.getY()).toFloat(); }
+    DragOverlay::Place recordingPlace (const juce::String& text) const;
+    float pictureScale() const { return 2.0f * juce::jmax (1.0f, (float) getWidth() / (float) theme::width); }
+    void meltPads(); // before they change: the pads and the panel as they are fade over to what comes
     juce::Point<int> toContent (int x, int y) const { return content.getLocalPoint (this, juce::Point<int> (x, y)); }
     void showModulation();
 
@@ -119,12 +116,13 @@ private:
     MixerPage mixerPage;
     SequencerGridComponent sequencer;
     LockStrip lockStrip;
-    DragOverlay dragOverlay { *this };
+    DragOverlay dragOverlay;
     UpdateBanner updateBanner { "granular-drums", "Granular Drums", JucePlugin_VersionString };
 
     std::unique_ptr<juce::FileChooser> kitChooser;
     int selectedPad = 0;
     int shownKitVersion = -1;
+    std::array<int, numPads> shownKinds {};
     bool shownSource = false; // the character shown
 
     // The pads are drawn as they sound: each is rendered again when what shapes it changes
@@ -137,6 +135,7 @@ private:
     juce::uint32 drawnModulationVersion = 0;
     std::array<juce::AudioBuffer<float>, numPads> hits;
     int hitSpan = 0;
+    std::array<PadSound::Ptr, numPads> drawnSounds;
     juce::uint32 peaksToFind = 0; // pads whose picture is out of date, by bit
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GranularDrumsEditor)

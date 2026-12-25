@@ -6,16 +6,36 @@ class PadGridComponent::PadComponent : public juce::Component, public juce::Sett
 public:
     PadComponent (PadGridComponent& g, GranularDrumsProcessor& p, int i) : grid (g), processor (p), index (i)
     {
-        setTitle ("Pad " + juce::String (index + 1) + " " + roleName (index));
+        showKind();
         setRepaintsOnMouseActivity (true);
-        setTooltip ("Drag out for this pad's one-shot as a WAV");
+        setTooltip ("Drag onto another pad to swap them, or out of the window for this pad's one-shot as a WAV");
+    }
+
+    void showKind()
+    {
+        setTitle ("Pad " + juce::String (index + 1) + " " + processor.padName (index));
+        repaint();
+    }
+
+    // As it looks at rest in a place, for the hand that carries it there
+    juce::Image picture (int place, float scale)
+    {
+        const juce::ScopedValueSetter<bool> rest (atRest, true);
+        const juce::ScopedValueSetter<int> number (shownPlace, place);
+        return createComponentSnapshot (getLocalBounds(), true, scale);
     }
 
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().toFloat();
-        const bool lit = playing || isMouseButtonDown(), own = ownName.isNotEmpty();
-        theme::drawBox (g, area, lit ? theme::ink : roleColour (index), 10.0f);
+        const bool lit = ! atRest && ((playing && ! unlit) || isMouseButtonDown()), own = ownName.isNotEmpty();
+        {
+            // Without its corner, really: carried over another pad, that one shows there
+            juce::Graphics::ScopedSaveState saved (g);
+            if (own)
+                g.reduceClipRegion (withoutCorner (area));
+            theme::drawBox (g, area, lit ? theme::ink : processor.padColour (index), 10.0f);
+        }
         if (own)
             drawFileCorner (g, area);
         const auto colour = lit ? theme::panel : theme::ink;
@@ -35,7 +55,7 @@ public:
             title.removeFromRight (12);
         g.setColour (colour);
         g.setFont (theme::font (13.0f, theme::Weight::bold));
-        g.drawText (juce::String (index + 1) + " " + (own ? ownName : roleName (index)), title, juce::Justification::centredLeft, own);
+        g.drawText (juce::String ((shownPlace >= 0 ? shownPlace : index) + 1) + " " + (own ? ownName : processor.padName (index)), title, juce::Justification::centredLeft, own);
 
         auto steps = inside.removeFromBottom (12).toFloat();
         const float w = (steps.getWidth() - 15.0f * 2.0f) / 16.0f;
@@ -52,21 +72,37 @@ public:
 
     void mouseDown (const juce::MouseEvent&) override
     {
-        dragging = false;
+        dragging = wentOut = unlit = false;
         if (grid.onPadClicked)
             grid.onPadClicked (index);
     }
 
-    // Dragged out, a pad drops its one-shot as a WAV, as it sounds
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (dragging || e.getDistanceFromDragStart() < 6)
+        if (wentOut || (! dragging && e.getDistanceFromDragStart() < 6))
             return;
         dragging = true;
+        if (grid.onPadDragged)
+            grid.onPadDragged (index, e, false);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        repaint();
+        if (std::exchange (dragging, false) && ! wentOut && grid.onPadDragged)
+            grid.onPadDragged (index, e, true);
+    }
+
+    // Out of the window it is its one-shot as a WAV, as it sounds
+    juce::File dragOut()
+    {
+        wentOut = true;
         const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Granular Drums export")
                                 .getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), {});
-        if (const auto file = processor.exportOneShot (index, folder); file != juce::File())
+        const auto file = processor.exportOneShot (index, folder);
+        if (file != juce::File())
             juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+        return file;
     }
 
     void setSound (const SampleData::Ptr& sample, int start, int length)
@@ -89,6 +125,8 @@ public:
             repaint();
     }
 
+    void playUnlit() { unlit = true; }
+
     void setSelected (bool s)
     {
         if (std::exchange (selected, s) != s)
@@ -98,6 +136,8 @@ public:
     void update()
     {
         bool changed = std::exchange (playing, processor.isPadPlaying (index)) != playing;
+        if (changed && ! playing)
+            unlit = false;
         for (int s = 0; s < numSteps; ++s)
         {
             const auto step = processor.getSequencerStep (index, s);
@@ -113,20 +153,29 @@ public:
 private:
     static constexpr float fold = 19.0f;
 
+    static juce::Path withoutCorner (juce::Rectangle<float> area)
+    {
+        juce::Path p;
+        p.startNewSubPath (area.getTopLeft());
+        p.lineTo (area.getRight() - fold, area.getY());
+        p.lineTo (area.getRight(), area.getY() + fold);
+        p.lineTo (area.getBottomRight());
+        p.lineTo (area.getBottomLeft());
+        p.closeSubPath();
+        return p;
+    }
+
     // A pad with a file of its own has the folded corner of a sheet
     void drawFileCorner (juce::Graphics& g, juce::Rectangle<float> area) const
     {
         const float x = area.getRight(), y = area.getY();
-        juce::Path away, flap;
-        away.addTriangle (x - fold - 1.0f, y - 1.0f, x + 1.0f, y - 1.0f, x + 1.0f, y + fold + 1.0f);
-        g.setColour (theme::ground);
-        g.fillPath (away);
+        juce::Path flap;
         flap.startNewSubPath (x - fold, y + 1.0f);
         flap.lineTo (x - fold, y + fold - 4.0f);
         flap.quadraticTo (x - fold, y + fold, x - fold + 4.0f, y + fold);
         flap.lineTo (x - 1.0f, y + fold);
         flap.closeSubPath();
-        g.setColour (roleColour (index).withMultipliedSaturation (1.15f).withMultipliedBrightness (0.78f));
+        g.setColour (processor.padColour (index).withMultipliedSaturation (1.15f).withMultipliedBrightness (0.78f));
         g.fillPath (flap);
         g.setColour (theme::ink);
         g.strokePath (flap, juce::PathStrokeType (theme::outline, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -154,7 +203,8 @@ private:
     WavePeaks peaks;
     juce::String ownName;
     std::array<Step, numSteps> row;
-    bool selected = false, playing = false, dragging = false;
+    bool selected = false, playing = false, dragging = false, wentOut = false, atRest = false, unlit = false;
+    int shownPlace = -1;
 };
 
 PadGridComponent::PadGridComponent (GranularDrumsProcessor& processor)
@@ -168,14 +218,27 @@ PadGridComponent::~PadGridComponent() = default;
 void PadGridComponent::setPadWaveformData (int pad, SampleData::Ptr sample, int start, int length) { pads[pad]->setSound (sample, start, length); }
 void PadGridComponent::setPadPeaks (int pad, const WavePeaks& p) { pads[pad]->setPeaks (p); }
 void PadGridComponent::setOwnName (int pad, const juce::String& name) { pads[pad]->setOwnName (name); }
+juce::Image PadGridComponent::padPicture (int pad, int place, float scale) { return pads[pad]->picture (place, scale); }
+void PadGridComponent::playUnlit (int pad) { pads[pad]->playUnlit(); }
+juce::File PadGridComponent::dragOut (int pad) { return pads[pad]->dragOut(); }
+void PadGridComponent::showKinds()
+{
+    for (auto* pad : pads)
+        pad->showKind();
+}
+
 juce::Rectangle<int> PadGridComponent::padBounds (int pad) const { return pads[pad]->getBounds(); }
 
-int PadGridComponent::padAt (juce::Point<int> p) const
+int PadGridComponent::nearestPad (juce::Point<int> p) const
 {
+    int nearest = 0, least = std::numeric_limits<int>::max();
     for (int i = 0; i < numPads; ++i)
-        if (pads[i]->getBounds().contains (p))
-            return i;
-    return -1;
+        if (const int away = pads[i]->getBounds().getConstrainedPoint (p).getDistanceSquaredFrom (p); away < least)
+        {
+            nearest = i;
+            least = away;
+        }
+    return nearest;
 }
 
 void PadGridComponent::setSelectedPad (int pad)

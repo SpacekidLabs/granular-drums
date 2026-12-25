@@ -147,13 +147,36 @@ int main (int argc, char* argv[])
             gdtest::pumpMessages (200);
             rig.proc.setPlayHead (nullptr);
         }
+        if (args.containsOption ("--selection")) // the recording's start and end: --selection=0.15,0.74
+        {
+            const auto at = juce::StringArray::fromTokens (args.getValueForOption ("--selection"), ",", "");
+            for (auto* c : dynamic_cast<GranularDrumsEditor*> (editor.get())->getSequencer().getParentComponent()->getChildren())
+                if (auto* w = dynamic_cast<MainWaveformDisplay*> (c))
+                    w->onSelectionFinished (at[0].getFloatValue(), at[1].getFloatValue());
+            gdtest::pumpMessages (800);
+        }
+        if (args.containsOption ("--locked")) // four locks on the pad's first step; --locked=3: on hit 3 of a ratchet
+        {
+            const int hit = args.getValueForOption ("--locked").getIntValue() - 1;
+            auto step = rig.proc.getSequencerStep (snapshotPad, 0);
+            step.on = true;
+            step.ratchet = hit > 0 ? 4 : 1;
+            rig.proc.setSequencerStep (snapshotPad, 0, step);
+            rig.proc.changeLockedSteps (snapshotPad, 0, juce::jmax (0, hit), [] (StepLocks& l)
+            {
+                l[StepLock::pitch] = 5.0f;
+                l[StepLock::level] = -4.0f;
+                l[StepLock::decay] = 0.32f;
+                l[StepLock::cutoff] = 1800.0f;
+            });
+        }
         if (args.containsOption ("--press")) // a button, by its text
             press (args.getValueForOption ("--press"));
         if (args.containsOption ("--files"))
             press ("Files");
         if (args.containsOption ("--mod")) // the Mod tab, with a few knobs moved
         {
-            rig.proc.changeModulation (snapshotPad, false, [] (PadModulation& m)
+            rig.proc.changeModulation (snapshotPad, [] (PadModulation& m)
             {
                 m.of (ModSource::envelope, StepLock::cutoff) = 0.3f;
                 m.of (ModSource::lfo1, StepLock::grainSize) = 0.2f;
@@ -161,8 +184,22 @@ int main (int argc, char* argv[])
                 m.of (ModSource::random, StepLock::pan) = 0.25f;
                 m.of (ModSource::velocity, StepLock::pitch) = 0.14f;
             });
+            if (args.containsOption ("--every-source")) // on some knobs
+                rig.proc.changeModulation (snapshotPad, [] (PadModulation& m)
+                {
+                    for (auto lock : { StepLock::attack, StepLock::level, StepLock::grainSpray })
+                        for (int source = 0; source < numModSources; ++source)
+                            m.of ((ModSource) source, lock) = source == 3 ? -0.5f : 0.35f;
+                });
             press ("Mod");
             dynamic_cast<GranularDrumsEditor*> (editor.get())->getSequencer().getModStrip().setSource (args.getValueForOption ("--mod").getIntValue());
+            if (args.containsOption ("--target")) // a source held over a knob, by its StepLock
+            {
+                auto& e = *dynamic_cast<GranularDrumsEditor*> (editor.get());
+                const int target = args.getValueForOption ("--target").getIntValue();
+                e.getPadPanel().setDropTarget (target);
+                e.getSequencer().getModPage().setDropTarget (target);
+            }
         }
         if (args.containsOption ("--dragged")) // a sound of the Files list held over a place: --dragged=x,y
         {
@@ -224,6 +261,82 @@ int main (int argc, char* argv[])
             if (auto* button = find (*editor))
                 button->triggerClick();
             gdtest::pumpMessages (500);
+        }
+        if (args.containsOption ("--carry")) // a pad held over another place: --carry=0,250,470
+        {
+            const auto at = juce::StringArray::fromTokens (args.getValueForOption ("--carry"), ",", "");
+            auto& window = *dynamic_cast<GranularDrumsEditor*> (editor.get());
+            const int pad = at[0].getIntValue();
+            auto& steps = window.getSequencer();
+            auto* c = steps.isShowingAllPads() ? (juce::Component*) &steps : window.getPadGrid().getChildComponent (pad);
+            const auto from = steps.isShowingAllPads() ? steps.getRowBounds (pad).getPosition().translated (40, 10).toFloat() : juce::Point<float> (45.0f, 30.0f);
+            const auto to = c->getLocalPoint (&window, juce::Point<float> (at[1].getFloatValue(), at[2].getFloatValue()));
+            const auto now = juce::Time::getCurrentTime();
+            for (auto [where, moved] : { std::pair { from, false }, std::pair { to, true } })
+            {
+                const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), where, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, from, now, 1, moved);
+                moved ? c->mouseDrag (e) : c->mouseDown (e);
+            }
+            if (at.size() > 3) // and let go
+                c->mouseUp ({ juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, from, now, 1, true });
+            gdtest::pumpMessages (300);
+        }
+        if (args.containsOption ("--film")) // a drag as it is seen, 60 pictures a second into a folder: --film=list, file or pad; --film-to=folder
+        {
+            auto& window = *dynamic_cast<GranularDrumsEditor*> (editor.get());
+            auto& overlay = window.getDragOverlay();
+            const auto what = args.getValueForOption ("--film");
+            const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--film-to"));
+            folder.createDirectory();
+            gdtest::pumpMessages (300);
+            overlay.setSteppedByHand();
+            auto tone = gdtest::sine (180.0, 1.2, 48000.0);
+            for (int i = 0; i < tone.getNumSamples(); ++i)
+                tone.setSample (0, i, tone.getSample (0, i) * std::exp (-(float) i / 12000.0f));
+            const auto file = gdtest::writeWav ("Tom low.wav", tone, 48000.0);
+            const auto now = juce::Time::getCurrentTime();
+            const auto padAt = [&] (int pad) { return window.getLocalArea (&window.getPadGrid(), window.getPadGrid().padBounds (pad)).getCentre().toFloat(); };
+            const auto a = what == "pad" ? padAt (0) : juce::Point<float> (620.0f, 420.0f), b = padAt (9);
+            juce::Component* c = what == "pad" ? window.getPadGrid().getChildComponent (0) : editor.get();
+            const auto event = [&] (juce::Point<float> at)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), c->getLocalPoint (editor.get(), at), juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, c->getLocalPoint (editor.get(), a), now, 1, true);
+            };
+            int number = 0;
+            const auto shoot = [&]
+            {
+                juce::FileOutputStream out (folder.getChildFile (juce::String (number++).paddedLeft ('0', 3) + ".png"));
+                out.setPosition (0);
+                out.truncate();
+                juce::PNGImageFormat().writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds()), out);
+            };
+            if (args.containsOption ("--own-pad"))
+            {
+                rig.proc.loadPadSound (0, file);
+                window.tickForBench();
+            }
+            if (what == "pad")
+                c->mouseDown (event (a));
+            for (int i = 0; i <= 60; ++i)
+            {
+                const float t = juce::jmin (1.0f, (float) i / 24.0f), eased = t * t * (3.0f - 2.0f * t);
+                const auto at = a + (b - a) * eased;
+                const bool drop = i == 32;
+                if (i <= 32)
+                {
+                    if (what == "file")
+                        drop ? window.filesDropped ({ file.getFullPathName() }, (int) at.x, (int) at.y) : window.fileDragMove ({ file.getFullPathName() }, (int) at.x, (int) at.y);
+                    else if (what == "pad")
+                        drop ? c->mouseUp (event (at)) : c->mouseDrag (event (at));
+                    else
+                        window.getPadPanel().getBrowser().onDragged (file, event (at), drop);
+                }
+                overlay.advance (1.0 / 60.0);
+                if (i % 2 == 0)
+                    window.tickForBench();
+                shoot();
+            }
+            return 0;
         }
         if (args.containsOption ("--menu"))
         {

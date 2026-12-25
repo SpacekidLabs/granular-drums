@@ -409,8 +409,9 @@ void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y
     const float size = juce::jmin ((float) width, (float) height) - 4.0f;
     const auto centre = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).getCentre();
     // The Mixer's knobs are half the size: thinner lines, and the cap closer to the arc
-    const bool small = slider.getProperties()["small"];
-    const float arcW = small ? 3.0f : 4.0f, capLine = small ? 1.75f : 2.0f;
+    const bool small = slider.getProperties()["small"], large = slider.getProperties()["large"];
+    const int look = slider.getProperties()["look"]; // of a step's knob, see ValueSlider: 1 unlocked, 2 locked
+    const float arcW = small ? 3.0f : large ? 5.0f : 4.0f, capLine = small ? 1.75f : 2.0f;
     const float radius = small ? size * 0.5f + 0.5f : size * 0.5f - 2.0f;
     const float angle = startAngle + position * (endAngle - startAngle);
     const float alpha = slider.isEnabled() ? 1.0f : 0.4f;
@@ -427,13 +428,15 @@ void GranularDrumsLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y
     const bool fromCentre = juce::approximatelyEqual (slider.getMinimum(), -slider.getMaximum());
     const float zero = fromCentre ? (startAngle + endAngle) * 0.5f : startAngle;
     if (std::abs (angle - zero) > 0.01f)
-        arc (juce::jmin (zero, angle), juce::jmax (zero, angle), slider.findColour (juce::Slider::rotarySliderFillColourId));
+        arc (juce::jmin (zero, angle), juce::jmax (zero, angle), look == 1 ? theme::well.interpolatedWith (theme::mute, 0.45f) : slider.findColour (juce::Slider::rotarySliderFillColourId));
 
-    const float cap = radius - (small ? 3.75f : 6.0f);
+    const float cap = radius - (small ? 3.75f : large ? 7.25f : 6.0f);
     // Under the mouse it greys, as the buttons do
     g.setColour (slider.isEnabled() && (slider.isMouseOverOrDragging() || slider.getProperties()["hover"]) ? theme::well : theme::panel);
+    if (look == 2)
+        g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
     g.fillEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre));
-    g.setColour (theme::ink.withAlpha (alpha));
+    g.setColour ((look == 1 ? theme::mute : theme::ink).withAlpha (alpha));
     g.drawEllipse (juce::Rectangle<float> (cap * 2.0f, cap * 2.0f).withCentre (centre), capLine);
     const auto direction = juce::Point<float> (std::sin (angle), -std::cos (angle));
     g.drawLine ({ centre + direction * (cap * 0.25f), centre + direction * (cap - 1.0f) }, small ? 2.0f : 2.5f);
@@ -459,8 +462,9 @@ juce::Slider::SliderLayout GranularDrumsLookAndFeel::getSliderLayout (juce::Slid
     {
         juce::Slider::SliderLayout layout;
         auto area = slider.getLocalBounds();
-        layout.textBoxBounds = area.removeFromBottom (16);
-        area.removeFromBottom (18); // the name
+        const bool large = slider.getProperties()["large"];
+        layout.textBoxBounds = area.removeFromBottom (large ? 18 : 16);
+        area.removeFromBottom (large ? 27 : 18); // the name
         layout.sliderBounds = area;
         return layout;
     }
@@ -485,7 +489,7 @@ juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider
     label->setJustificationType (bar ? juce::Justification::centred : juce::Justification::centredRight);
     label->setBorderSize ({});
     label->setMinimumHorizontalScale (0.8f);
-    label->setColour (juce::Label::textColourId, theme::ink);
+    label->setColour (juce::Label::textColourId, (int) slider.getProperties()["look"] == 1 ? theme::mute : theme::ink);
     label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
     label->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     label->setColour (juce::TextEditor::textColourId, theme::ink);
@@ -496,7 +500,7 @@ juce::Label* GranularDrumsLookAndFeel::createSliderTextBox (juce::Slider& slider
 juce::Font GranularDrumsLookAndFeel::getLabelFont (juce::Label& label)
 {
     if (auto* slider = dynamic_cast<juce::Slider*> (label.getParentComponent()))
-        return theme::font ((float) slider->getProperties().getWithDefault ("textSize", 13.0f), theme::Weight::demi);
+        return theme::font ((float) slider->getProperties().getWithDefault ("textSize", 13.0f), slider->getProperties()["large"] || (int) slider->getProperties()["look"] == 2 ? theme::Weight::bold : theme::Weight::demi);
     return label.getFont();
 }
 

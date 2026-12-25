@@ -11,12 +11,11 @@ public:
     static bool canLoad (const juce::StringArray& files);
 
     void setSample (SampleData::Ptr);
-    void setPadRegion (int pad, const RegionMarker& region);
+    void setPadRegion (int pad, const RegionMarker& region, juce::Colour colour);
     void setSelectedPad (int pad);
     void setMessage (const juce::String& text);
     void setAnalysisState (bool analyzing, float progress);
     void setSelectionRatios (float start, float end);
-    void setDropHint (const juce::String& text); // empty: nothing is being dragged over
 
     std::function<void (float, float)> onSelectionFinished;
     std::function<void (int)> onPadFlagClicked;
@@ -37,11 +36,13 @@ private:
     SampleData::Ptr sample;
     WavePeaks peaks;
     std::array<RegionMarker, numPads> regions;
+    std::array<juce::Colour, numPads> colours;
     int selectedPad = 0;
-    juce::String message, dropHint;
+    juce::String message;
     bool analyzing = false, showsProgress = false;
     juce::uint32 analysisStart = 0;
     float progress = 0.0f;
     float selectionStart = 0.0f, selectionEnd = 1.0f;
     Edge dragging = Edge::none;
+    float grip = 0.0f; // from the point to where the mouse holds it
 };

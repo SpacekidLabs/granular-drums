@@ -168,9 +168,9 @@ class MixerPage::Strip : public juce::Component
 public:
     Strip (MixerPage& o, GranularDrumsProcessor& p, int channel)
         : owner (o), processor (p), pad (channel < numPads ? channel : -1), send (channel - numPads),
-          name (isPad() ? juce::String (pad + 1) + " " + roleName (pad) : "Send " + Sends::name (send)),
+          name (isPad() ? juce::String() : "Send " + Sends::name (send)),
           title (isPad() ? "Pad " + juce::String (pad + 1) : name),
-          colour (isPad() ? roleColour (pad) : theme::ink),
+          colour (theme::ink),
           pan (p, isPad() ? "pan" + juce::String (pad) : Sends::returnParameter ("returnPan", send), title + " Pan", StripSlider::Kind::knob, isPad() ? 0 : 14),
           level (p, isPad() ? "level" + juce::String (pad) : Sends::returnParameter ("returnLevel", send), title + (isPad() ? " Level" : " Return"), StripSlider::Kind::fader)
     {
@@ -181,10 +181,9 @@ public:
                 auto* knob = sends.add (new StripSlider (p, Sends::padParameter (s, pad), title + " Send " + Sends::name (s), StripSlider::Kind::knob));
                 knob->showPercent (true);
                 knob->setTooltip ("How much of this pad goes to send " + Sends::name (s) + ", after its Level");
-                knob->setColour (juce::Slider::rotarySliderFillColourId, colour);
                 addAndMakeVisible (knob);
             }
-        pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
+        showKind();
         pan.setTooltip ("Pan");
         level.setTooltip (isPad() ? "This pad's Level, dB" : "How loud the effects of send " + Sends::name (send) + " come back, dB. They go through Out with the pads");
         level.showDecibels();
@@ -212,6 +211,20 @@ public:
     {
         if (std::exchange (selected, s) != s)
             repaint (tile.expanded (4));
+    }
+
+    // Its name and colour are its kind's, which moves when pads are swapped
+    void showKind()
+    {
+        if (isPad())
+        {
+            name = juce::String (pad + 1) + " " + processor.padName (pad);
+            colour = processor.padColour (pad);
+        }
+        for (auto* knob : sends)
+            knob->setColour (juce::Slider::rotarySliderFillColourId, colour);
+        pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
+        repaint();
     }
 
     void update()
@@ -349,8 +362,9 @@ private:
     MixerPage& owner;
     GranularDrumsProcessor& processor;
     const int pad, send;
-    const juce::String name, title;
-    const juce::Colour colour;
+    juce::String name;
+    const juce::String title;
+    juce::Colour colour;
     juce::OwnedArray<StripSlider> sends;
     StripSlider pan, level;
     LetterButton mute { "M", theme::ink }, solo { "S", theme::solo };
@@ -441,11 +455,17 @@ void MixerPage::setSelectedPad (int pad)
         strips[i]->setSelected (i == pad);
 }
 
+void MixerPage::showKinds()
+{
+    for (auto* strip : strips)
+        strip->showKind();
+}
+
 juce::PopupMenu MixerPage::makeChannelMenu (int strip)
 {
     std::array<juce::StringArray, numDawChannels + 1> holds;
     for (int s = 0; s < numPads + fx::numSends; ++s)
-        holds[(size_t) processor.getChannel (s)].add (s < numPads ? juce::String (s + 1) + " " + roleName (s) : "Send " + Sends::name (s - numPads));
+        holds[(size_t) processor.getChannel (s)].add (s < numPads ? juce::String (s + 1) + " " + processor.padName (s) : "Send " + Sends::name (s - numPads));
 
     const int now = processor.getChannel (strip);
     auto pick = [&p = processor, strip] (int channel) { return [&p, strip, channel] { p.setChannel (strip, channel); }; };

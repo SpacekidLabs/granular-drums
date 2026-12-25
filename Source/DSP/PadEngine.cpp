@@ -64,6 +64,57 @@ PadSound::Ptr PadEngine::getPadSound (int pad) const
     return assigned[(size_t) pad];
 }
 
+void PadEngine::swapPads (int a, int b)
+{
+    const juce::ScopedLock lock (controlLock);
+    std::swap (assigned[(size_t) a], assigned[(size_t) b]);
+    for (const int pad : { a, b })
+    {
+        auto sound = assigned[(size_t) pad];
+        if (sound == nullptr)
+        {
+            sound = makeEmptySound();
+            keepAlive.add (sound);
+        }
+        sound->incReferenceCount();
+        if (auto* replaced = pending[(size_t) pad].exchange (sound.get()))
+            replaced->decReferenceCountWithoutDeleting();
+    }
+
+    // After the sounds, so that who sees the move has them too
+    auto before = moves.load();
+    juce::uint64 after;
+    do
+    {
+        after = 0;
+        for (int pad = 0; pad < numPads; ++pad)
+        {
+            const auto at = (int) ((before >> (4 * pad)) & 15u);
+            after |= (juce::uint64) (at == a ? b : at == b ? a : at) << (4 * pad);
+        }
+    } while (! moves.compare_exchange_weak (before, after));
+}
+
+void PadEngine::takeMoves()
+{
+    const auto went = moves.exchange (noMoves);
+    if (went == noMoves)
+        return;
+    auto placeOf = [went] (size_t pad) { return (size_t) ((went >> (4 * pad)) & 15u); };
+    const auto hits = hitCount;
+    const auto walks = walk;
+    const auto gains = sendGain;
+    for (size_t pad = 0; pad < hits.size(); ++pad)
+    {
+        hitCount[placeOf (pad)] = hits[pad];
+        walk[placeOf (pad)] = walks[pad];
+        sendGain[placeOf (pad)] = gains[pad];
+    }
+    for (auto& v : voices)
+        if (v.isActive())
+            v.setPad ((int) placeOf ((size_t) v.getPad()));
+}
+
 void PadEngine::prepare (double newSampleRate)
 {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
@@ -233,9 +284,13 @@ void PadEngine::renderVoices (juce::AudioBuffer<float>& output, juce::AudioBuffe
     }
 }
 
-void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent, const ModClock& clock, const DawChannels* channels)
+void PadEngine::process (juce::AudioBuffer<float>& output, const PadEventList& events, const KitSettings& kit, juce::AudioBuffer<float>* sent, const ModClock& clock, const DawChannels* channels, bool takesChanges)
 {
-    takePendingSounds();
+    if (takesChanges)
+    {
+        takeMoves();
+        takePendingSounds();
+    }
 
     const int numSamples = output.getNumSamples();
     if (output.getNumChannels() == 0)

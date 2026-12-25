@@ -36,5 +36,13 @@ namespace theme
         g.drawRoundedRectangle (area, corner, line);
     }
 
+    // A start or end point close to the end of its box: the line melts into the box's edge, which takes
+    // its place. Two lines beside each other looked like a black bar (2026-12-25)
+    inline float endLineAlpha (float fromEnd, float whole)
+    {
+        const float t = juce::jlimit (0.0f, 1.0f, (fromEnd - 2.0f) / (whole - 2.0f));
+        return t * t * (3.0f - 2.0f * t);
+    }
+
     inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> area) { drawBox (g, area.toFloat(), panel, 10.0f); }
 }

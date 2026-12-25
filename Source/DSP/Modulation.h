@@ -2,7 +2,8 @@
 
 #include "PadSettings.h"
 
-// Movement for a pad's knobs: five sources, each with an amount for every knob a step can lock.
+// Movement for the pads' knobs: five sources, the same ones for the whole kit, each with an amount
+// for every knob a step can lock, on every pad.
 // An amount is a share of the knob's whole travel, -1 to 1, so the ring around the knob shows
 // just where it goes.
 enum class ModSource { envelope, lfo1, lfo2, random, velocity };
@@ -58,7 +59,7 @@ float modFromKnob (StepLock target, float position);
 struct PadModulation
 {
     std::array<std::array<float, numModTargets>, numModSources> amount {};
-    std::array<float, numModKnobs> knob = defaultKnobs();
+    std::array<float, numModKnobs> knob = defaultKnobs(); // the sources' own: the same on every pad
 
     static std::array<float, numModKnobs> defaultKnobs();
     float& of (ModSource s, StepLock t) { return amount[(size_t) s][(size_t) t]; }
@@ -78,7 +79,8 @@ struct PadModulation
 
 using KitModulation = std::array<PadModulation, numPads>;
 
-// Written by the interface and read by the audio thread
+// Written by the interface and read by the audio thread. The sources' knobs are kept once: setting
+// a pad's sets every pad's
 class ModulationStore
 {
 public:
@@ -94,8 +96,8 @@ public:
     juce::uint32 getVersion() const { return changes.load (std::memory_order_acquire); }
 
 private:
-    static constexpr size_t perPad = numModSources * numModTargets + numModKnobs;
-    std::array<std::array<std::atomic<float>, perPad>, numPads> values;
+    std::array<std::array<std::atomic<float>, numModSources * numModTargets>, numPads> amounts;
+    std::array<std::atomic<float>, numModKnobs> knobs;
     std::atomic<juce::uint32> changes { 1 };
 };
 

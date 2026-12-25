@@ -23,7 +23,7 @@ public:
         setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         setTextBoxStyle (juce::Slider::TextBoxBelow, false, knobW, 14);
-        setColour (juce::Slider::rotarySliderFillColourId, theme::mod);
+        setColour (juce::Slider::rotarySliderFillColourId, theme::modSource (what.source));
         const auto& info = modKnobInfo (knob);
         // Around zero, the arc starts at the top
         offset = what.middle ? 0.5 : 0.0;
@@ -84,51 +84,38 @@ ModStrip::ModStrip (GranularDrumsProcessor& p) : processor (p)
     cards[2].shape = (int) ModKnob::lfo2Shape;
     cards[3].shape = (int) ModKnob::randomMode;
 
-    padButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    kitButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    padButton.setTooltip ("What you change here is for the chosen pad");
-    kitButton.setTooltip ("What you change here is for every pad");
-    padButton.onClick = [this] { setWholeKit (false); };
-    kitButton.onClick = [this] { setWholeKit (true); };
-    clearButton.setTooltip ("Take the modulation off");
-    clearButton.onClick = [this]
-    {
-        processor.beginEdit();
-        processor.changeModulation (pad, wholeKit, [] (PadModulation& m) { m.amount = {}; });
-        processor.endEdit();
-    };
-    for (auto* b : { &padButton, &kitButton, &clearButton })
-        addAndMakeVisible (b);
-    setWholeKit (false);
+    clearButton.getProperties().set ("glyph", "bin");
+    clearButton.setTooltip ("Disconnect");
+    clearButton.onClick = [this] { showClearMenu(); };
+    addAndMakeVisible (clearButton);
     showPad (0);
 }
 
 ModStrip::~ModStrip() = default;
 
-void ModStrip::setWholeKit (bool whole)
-{
-    wholeKit = whole;
-    padButton.setToggleState (! whole, juce::dontSendNotification);
-    kitButton.setToggleState (whole, juce::dontSendNotification);
-}
-
 void ModStrip::showPad (int newPad)
 {
     pad = newPad;
-    padButton.setButtonText ("Pad " + juce::String (pad + 1));
     shown = processor.getModulation (pad);
     for (int i = 0; i < knobs.size(); ++i)
         knobs[i]->show (shown[shownKnobs[i].knob]);
-    clearButton.setEnabled (shown.any() || wholeKit);
+    anywhere = processor.isAnythingModulated();
+    clearButton.setEnabled (anywhere);
+    resized();
+    repaint();
+}
+
+void ModStrip::setOpen (bool shouldBe)
+{
+    open = shouldBe;
     resized();
     repaint();
 }
 
 void ModStrip::update()
 {
-    if (! (processor.getModulation (pad) == shown))
+    if (! (processor.getModulation (pad) == shown) || processor.isAnythingModulated() != anywhere)
         showPad (pad);
-    clearButton.setEnabled (shown.any() || wholeKit);
 }
 
 void ModStrip::setSource (int newSource)
@@ -141,7 +128,7 @@ void ModStrip::setSource (int newSource)
 
 void ModStrip::write (ModKnob k, float value)
 {
-    processor.changeModulation (pad, wholeKit, [&] (PadModulation& m) { m.knob[(size_t) k] = value; });
+    processor.changeModulation (pad, [&] (PadModulation& m) { m.knob[(size_t) k] = value; });
     shown = processor.getModulation (pad);
     repaint();
 }
@@ -153,8 +140,8 @@ int ModStrip::pillWidth (int s)
 
 void ModStrip::drawPill (juce::Graphics& g, juce::Rectangle<float> area, int s, bool chosen)
 {
-    theme::drawBox (g, area, chosen ? theme::mod : theme::panel, area.getHeight() * 0.5f - 1.0f, 2.0f);
-    g.setColour (chosen ? theme::panel : theme::mod);
+    theme::drawBox (g, area, chosen ? theme::modSource (s) : theme::panel, area.getHeight() * 0.5f - 1.0f, 2.0f);
+    g.setColour (chosen ? theme::panel : theme::modSource (s));
     g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ area.getX() + 12.0f, area.getCentreY() }));
     g.setColour (chosen ? theme::panel : theme::ink);
     g.setFont (theme::font (13.0f, theme::Weight::bold));
@@ -163,8 +150,20 @@ void ModStrip::drawPill (juce::Graphics& g, juce::Rectangle<float> area, int s, 
 
 juce::Rectangle<int> ModStrip::pillBounds (int s) const { return cards[(size_t) s].pill; }
 
+bool ModStrip::isConnected (int s) const
+{
+    const auto& amounts = shown.amount[(size_t) s];
+    return std::any_of (amounts.begin(), amounts.end(), [] (float a) { return ! juce::exactlyEqual (a, 0.0f); });
+}
+
 void ModStrip::paint (juce::Graphics& g)
 {
+    if (open || ! isConnected (source))
+    {
+        g.setColour (theme::mute);
+        g.setFont (theme::font (13.0f));
+        g.drawText (open ? juce::String ("Drag a source onto a knob") : "Drag " + modSourceName ((ModSource) source) + " onto a knob of pad " + juce::String (pad + 1), hint, juce::Justification::centredRight, false);
+    }
     for (int s = 0; s < numModSources; ++s)
     {
         const auto& card = cards[(size_t) s];
@@ -221,10 +220,10 @@ void ModStrip::drawPicture (juce::Graphics& g, int s, juce::Rectangle<float> a) 
             under.lineTo (a.getBottomRight());
             under.lineTo (a.getBottomLeft());
             under.closeSubPath();
-            g.setColour (theme::mod.withAlpha (0.16f));
+            g.setColour (theme::modSource (s).withAlpha (0.16f));
             g.fillPath (under);
         }
-        g.setColour (theme::mod);
+        g.setColour (theme::modSource (s));
         g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     };
 
@@ -248,7 +247,7 @@ void ModStrip::drawPicture (juce::Graphics& g, int s, juce::Rectangle<float> a) 
             if (shape == LfoShape::steps && smooth <= 0.0f)
             {
                 const float w = a.getWidth() / (float) numLfoSteps;
-                g.setColour (theme::mod);
+                g.setColour (theme::modSource (s));
                 for (int i = 0; i < numLfoSteps; ++i)
                 {
                     const float up = juce::jmax (0.04f, 0.5f + 0.5f * lfoValue (shape, i + 0.5, 0.0f, first ? 1 : 2) * (fade > 0.0f ? juce::jmin (1.0f, (float) i / 16.0f / fade) : 1.0f));
@@ -284,12 +283,12 @@ void ModStrip::drawPicture (juce::Graphics& g, int s, juce::Rectangle<float> a) 
                 const float v = shown[ModKnob::randomRange] * (thrown * (1.0f - std::abs (lean)) + lean * std::abs (thrown));
                 const juce::Point<float> at (a.getX() + a.getWidth() * ((float) i + 0.5f) / (float) hits, y (0.5f + 0.5f * v));
                 if (i == 0) line.startNewSubPath (at); else line.lineTo (at);
-                g.setColour (theme::mod);
+                g.setColour (theme::modSource (s));
                 g.fillEllipse (juce::Rectangle<float> (5.4f, 5.4f).withCentre (at));
             }
             if (walks)
             {
-                g.setColour (theme::mod.withAlpha (0.5f));
+                g.setColour (theme::modSource (s).withAlpha (0.5f));
                 g.strokePath (line, juce::PathStrokeType (1.4f));
             }
             break;
@@ -303,14 +302,15 @@ void ModStrip::drawPicture (juce::Graphics& g, int s, juce::Rectangle<float> a) 
 void ModStrip::resized()
 {
     auto area = getLocalBounds();
-    auto bar = area.removeFromTop (28);
-    clearButton.setBounds (bar.removeFromRight (90));
-    bar.removeFromRight (10);
-    kitButton.setBounds (bar.removeFromRight (74));
-    bar.removeFromRight (-2);
-    padButton.setBounds (bar.removeFromRight (58));
+    auto bar = open ? area.withTop (openedBar).withHeight (28) : area.removeFromTop (28);
+    clearButton.setBounds (bar.removeFromRight (34));
+    bar.removeFromRight (12);
+    hint = bar.removeFromRight (300);
 
-    area.removeFromTop (5);
+    if (open)
+        area = area.withTrimmedTop (9).withHeight (83); // as high as under the bar
+    else
+        area.removeFromTop (5);
     const float step = (float) area.getWidth() / (float) numModSources;
     for (int s = 0; s < numModSources; ++s)
     {
@@ -395,5 +395,18 @@ void ModStrip::showShapes (int s)
         safe->processor.beginEdit();
         safe->write (knob, (float) (id - 1));
         safe->processor.endEdit();
+    });
+}
+
+void ModStrip::showClearMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "This pad's: " + juce::String (pad + 1) + " " + processor.padName (pad), shown.any());
+    menu.addItem (2, "All pads'", anywhere);
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clearButton), [safe = juce::Component::SafePointer<ModStrip> (this), chosen = pad] (int id)
+    {
+        if (safe != nullptr && id > 0)
+            safe->processor.disconnectModulation (id == 1 ? chosen : -1);
     });
 }

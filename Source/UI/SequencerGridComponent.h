@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
 #include "FileDragButton.h"
-#include "ModStrip.h"
+#include "ModPage.h"
 #include "WavePeaks.h"
 
 class SequencerGridComponent : public juce::Component, public juce::TooltipClient
@@ -31,6 +31,7 @@ public:
 
     std::function<void()> onViewChanged;             // the edit mode, or which pads show
     std::function<void (int pad)> onPadClicked;      // a row's name
+    std::function<void (int pad, const juce::MouseEvent&, bool dropped)> onPadDragged; // by its name, with All pads on
     std::function<void (int pad)> onStepPressed;     // any of its steps
 
     // What the mouse changes in the grid
@@ -39,9 +40,14 @@ public:
 
     EditMode getEditMode() const { return editMode; }
     ModStrip& getModStrip() { return modStrip; }
+    ModPage& getModPage() { return modPage; }
+    // Mod with All pads on: the sources in a panel of their own on top, so it needs the Kit row's place too
+    bool isModOpen() const { return allPads && editMode == EditMode::mod; }
 
     juce::Rectangle<int> getCellBounds (int row, int step) const;
     juce::String getTooltip() override;
+    juce::Rectangle<int> getRowBounds (int row) const { return rowBounds (row); }
+    juce::Image rowPicture (int row, int place, float scale); // at rest, with the number of that place, for the hand that carries it
 
 private:
     int numRows() const { return allPads ? numPads : 1; }
@@ -65,7 +71,10 @@ private:
 
     GranularDrumsProcessor& processor;
 
+    void showView();
+
     ModStrip modStrip;
+    ModPage modPage;
     juce::OwnedArray<juce::TextButton> modeButtons;
     juce::TextButton allPadsButton { "All pads" }, randomizeButton { "Random pattern" }, clearButton { "Clear steps" };
     juce::Label densityLabel;
@@ -82,6 +91,9 @@ private:
     juce::Rectangle<int> gridArea;
     std::array<WavePeaks, numPads> peaks;
 
+    int carriedPad = -1; // pressed on its name
+    bool carrying = false, atRest = false;
+    int shownPlace = -1;
     int pressedPad = -1;
     int pressedStep = -1;
     int pressedHit = 0;

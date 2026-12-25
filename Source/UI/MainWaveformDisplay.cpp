@@ -1,5 +1,4 @@
 #include "MainWaveformDisplay.h"
-#include "../DSP/PadRole.h"
 #include "Theme.h"
 #include <algorithm>
 #include <tuple>
@@ -34,7 +33,7 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
         clip.addRoundedRectangle (area.reduced (theme::outline), 9.0f);
         g.reduceClipRegion (clip);
 
-        peaks.draw (g, area.withTrimmedTop (flagHeight + 3.0f).withTrimmedBottom (4.0f));
+        peaks.draw (g, area.reduced (0.0f, flagHeight - 4.0f)); // in the middle of the box; only a full peak reaches under a flag
 
         const float x1 = selectionStart * area.getWidth(), x2 = selectionEnd * area.getWidth();
         g.setColour (theme::ground.withAlpha (0.78f));
@@ -50,30 +49,17 @@ void MainWaveformDisplay::paint (juce::Graphics& g)
             drawFlag (g, selectedPad, line);
         }
 
-        g.setColour (theme::ink);
-        for (float x : { juce::jmax (x1, 3.0f), juce::jmin (x2, area.getWidth() - 3.0f) })
+        for (float x : { x1, x2 })
         {
+            g.setColour (theme::ink.withAlpha (theme::endLineAlpha (juce::jmin (x, area.getWidth() - x), 16.0f)));
             g.fillRect (x - 1.5f, 0.0f, 3.0f, area.getHeight());
-            // At an end the handle stays whole, inside the box
-            const float handleX = juce::jlimit (9.0f, area.getWidth() - 9.0f, x);
-            theme::drawBox (g, juce::Rectangle<float> (12.0f, 26.0f).withCentre ({ handleX, area.getCentreY() + flagHeight * 0.5f }), theme::panel, 4.0f);
-            g.setColour (theme::ink);
+            // The handle stays on its line: at an end the outline covers one half of it
+            const float handleX = juce::jlimit (1.0f, area.getWidth() - 1.0f, x);
+            theme::drawBox (g, juce::Rectangle<float> (12.0f, 26.0f).withCentre ({ handleX, area.getCentreY() }), theme::panel, 4.0f);
         }
     }
 
-    if (dropHint.isNotEmpty())
-    {
-        // A ring and a label; the recording stays in view
-        g.setColour (theme::chosen);
-        g.drawRoundedRectangle (area.reduced (2.0f), 9.0f, 4.0f);
-        const auto font = theme::font (15.0f, theme::Weight::bold);
-        const auto label = area.withSizeKeepingCentre (juce::GlyphArrangement::getStringWidth (font, dropHint) + 28.0f, 30.0f);
-        theme::drawBox (g, label, theme::panel, 7.0f);
-        g.setColour (theme::ink);
-        g.setFont (font);
-        g.drawText (dropHint, label, juce::Justification::centred, false);
-    }
-    else if (! hasSound())
+    if (! hasSound())
     {
         juce::Path line, dashed;
         line.addRoundedRectangle (area.reduced (9.0f), 6.0f);
@@ -155,11 +141,11 @@ void MainWaveformDisplay::drawFlag (juce::Graphics& g, int pad, bool line)
     const float x = (float) regions[(size_t) pad].sampleIndex / (float) sample->buffer.getNumSamples() * (float) getWidth();
     if (line)
     {
-        g.setColour (chosen ? roleColour (pad) : theme::mute.withAlpha (0.6f));
+        g.setColour (chosen ? colours[(size_t) pad] : theme::mute.withAlpha (0.6f));
         g.fillRect (x - 1.0f, 0.0f, chosen ? 3.0f : 2.0f, (float) getHeight());
         return;
     }
-    theme::drawBox (g, f, roleColour (pad), 4.0f, chosen ? 3.0f : 2.0f);
+    theme::drawBox (g, f, colours[(size_t) pad], 4.0f, chosen ? 3.0f : 2.0f);
     g.setColour (theme::ink);
     g.setFont (theme::font (11.0f, theme::Weight::bold));
     g.drawText (juce::String (pad + 1), f, juce::Justification::centred, false);
@@ -207,8 +193,9 @@ void MainWaveformDisplay::setSample (SampleData::Ptr newSample)
     repaint();
 }
 
-void MainWaveformDisplay::setPadRegion (int pad, const RegionMarker& region)
+void MainWaveformDisplay::setPadRegion (int pad, const RegionMarker& region, juce::Colour colour)
 {
+    colours[(size_t) pad] = colour;
     regions[(size_t) pad] = region;
     repaint();
 }
@@ -223,12 +210,6 @@ void MainWaveformDisplay::setMessage (const juce::String& text)
 {
     message = text;
     repaint();
-}
-
-void MainWaveformDisplay::setDropHint (const juce::String& text)
-{
-    if (std::exchange (dropHint, text) != text)
-        repaint();
 }
 
 void MainWaveformDisplay::setAnalysisState (bool isAnalyzing, float newProgress)
@@ -266,6 +247,7 @@ void MainWaveformDisplay::mouseMove (const juce::MouseEvent& e)
 void MainWaveformDisplay::mouseDown (const juce::MouseEvent& e)
 {
     dragging = edgeAt (e.position);
+    grip = dragging == Edge::none ? 0.0f : e.position.x - (dragging == Edge::start ? selectionStart : selectionEnd) * (float) getWidth(); // it doesn't leap to the mouse
     if (const int pad = flagAt (e.position); dragging == Edge::none && pad >= 0 && onPadFlagClicked)
         onPadFlagClicked (pad);
 }
@@ -274,7 +256,7 @@ void MainWaveformDisplay::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging == Edge::none)
         return;
-    const float ratio = e.position.x / (float) getWidth();
+    const float ratio = (e.position.x - grip) / (float) getWidth();
     if (dragging == Edge::start)
         selectionStart = juce::jlimit (0.0f, juce::jmax (0.0f, selectionEnd - 0.02f), ratio);
     else

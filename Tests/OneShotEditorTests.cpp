@@ -73,7 +73,7 @@ public:
                 if (own)
                     expectEquals (rig.proc.loadPadSound (0, a), juce::String());
                 panel.showPad (0);
-                panel.showModulation (1, false);
+                panel.showModulation (1);
                 std::set<int> found;
                 for (int y = 0; y < 322; y += 3)
                     for (int x = 0; x < 662; x += 3)
@@ -89,25 +89,109 @@ public:
             expectEquals (rig.proc.getModulation (1).of (ModSource::lfo1, StepLock::cutoff), 0.0f);
             rig.proc.undo();
             expectEquals (rig.proc.getModulation (0).of (ModSource::lfo1, StepLock::cutoff), 0.0f);
-            panel.showModulation (1, true);
-            panel.connect (0, (int) StepLock::pitch);
-            for (int pad = 0; pad < numPads; ++pad)
-                expect (! juce::exactlyEqual (rig.proc.getModulation (pad).of (ModSource::envelope, StepLock::pitch), 0.0f));
-            rig.proc.undo();
             expect (stateOf (rig) == before);
         }
 
-        beginTest ("With the mouse: a source dragged to a knob, its amount turned by the dot, taken off by a double click");
+        beginTest ("The pad panel: Pitch, Level, Pan and Body on top, even columns, nothing over anything else");
         {
+            Rig rig (sr, 512);
+            rig.load (hitLoop (24, 0.5, sr), sr);
+            PadPanel panel (rig.proc);
+            panel.setBounds (0, 0, 662, 322);
+            auto boundsOf = [&panel] (const char* id)
+            {
+                for (auto* child : panel.getChildren())
+                    if (auto* s = dynamic_cast<ValueSlider*> (child); s != nullptr && s->getParameter() == id)
+                        return s->getBounds();
+                return juce::Rectangle<int>();
+            };
+            auto check = [&] (const juce::String& what)
+            {
+                juce::Array<juce::Rectangle<int>> taken;
+                for (auto* child : panel.getChildren())
+                    if (child->isVisible() && (dynamic_cast<ValueSlider*> (child) != nullptr || dynamic_cast<juce::Button*> (child) != nullptr))
+                    {
+                        const auto b = child->getBounds();
+                        expect (panel.getLocalBounds().contains (b), what);
+                        for (const auto& other : taken)
+                            expect (b.getIntersection (other).getWidth() <= 2 || b.getIntersection (other).getHeight() <= 0, what + ": " + b.toString() + " and " + other.toString());
+                        taken.add (b);
+                    }
+                expect (boundsOf ("pitch").getBottom() < boundsOf ("attack").getY(), what);
+                expect (boundsOf ("pitch").getX() < boundsOf ("level").getX() && boundsOf ("level").getX() < boundsOf ("pan").getX() && boundsOf ("pan").getX() < boundsOf ("body").getX(), what);
+            };
+            panel.showPad (0);
+            check ("Classic");
+            expectWithinAbsoluteError (boundsOf ("cutoff").getWidth(), boundsOf ("attack").getWidth(), 1);
+            expectWithinAbsoluteError (boundsOf ("cutoff").getX() - boundsOf ("attack").getX(), boundsOf ("grainSize").getX() - boundsOf ("cutoff").getX(), 1);
+
+            // With Source the body's notes stand beside it, and leave again
+            const auto classic = boundsOf ("body");
+            rig.set ("character", 1.0f);
+            for (int i = 0; i < 100 && ! rig.proc.getPlayedSound (0)->isSource; ++i)
+                pumpMessages (20);
+            panel.update();
+            check ("Source");
+            expect (boundsOf ("body").getX() < classic.getX());
+            rig.set ("character", 0.0f);
+            for (int i = 0; i < 100 && rig.proc.getPlayedSound (0)->isSource; ++i)
+                pumpMessages (20);
+            panel.update();
+            expect (boundsOf ("body") == classic);
+
+            expectEquals (rig.proc.loadPadSound (0, a), juce::String());
+            panel.update();
+            check ("a file of its own");
+            panel.showPad (3, 2);
+            check ("a step's locks");
+        }
+
+        beginTest ("Around a knob every source that moves it has its own colour");
+        {
+            Rig rig (sr, 512);
+            rig.proc.changeModulation (0, [] (PadModulation& m)
+            {
+                m.of (ModSource::envelope, StepLock::pan) = 0.15f;
+                m.of (ModSource::random, StepLock::pan) = 0.15f;
+                m.of (ModSource::velocity, StepLock::pan) = -0.3f;
+            });
+            PadPanel panel (rig.proc);
+            panel.setBounds (0, 0, 662, 322);
+            panel.showPad (0);
+            auto has = [&panel] (juce::Colour colour)
+            {
+                const auto picture = panel.createComponentSnapshot (panel.getLocalBounds(), false, 2.0f);
+                for (int y = 0; y < picture.getHeight(); ++y)
+                    for (int x = 0; x < picture.getWidth(); ++x)
+                    {
+                        const auto c = picture.getPixelAt (x, y);
+                        if (std::abs (c.getRed() - colour.getRed()) + std::abs (c.getGreen() - colour.getGreen()) + std::abs (c.getBlue() - colour.getBlue()) <= 6)
+                            return true;
+                    }
+                return false;
+            };
+            auto pale = [] (ModSource s, float amount) { return theme::panel.interpolatedWith (theme::modSource ((int) s), amount); };
+            for (auto s : { ModSource::envelope, ModSource::random, ModSource::velocity })
+                expect (has (pale (s, 0.65f)), modSourceName (s) + ", outside the Mod tab");
+            expect (! has (pale (ModSource::lfo2, 0.65f)));
+            panel.showModulation ((int) ModSource::random);
+            expect (has (theme::modSource ((int) ModSource::random)) && has (pale (ModSource::envelope, 0.45f)) && has (pale (ModSource::velocity, 0.45f)));
+        }
+
+        for (bool open : { false, true })
+        {
+            beginTest (juce::String ("With the mouse: a source dragged to a knob, its amount turned by the dot, taken off by a double click") + (open ? ", with All pads on" : ""));
             Rig rig (sr, 512);
             expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
             std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
             auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
             editor.setSize (theme::width, theme::height);
             editor.getSequencer().setEditMode (SequencerGridComponent::EditMode::mod);
+            editor.getSequencer().setAllPads (open);
             pumpMessages (60);
             auto& strip = editor.getSequencer().getModStrip();
-            auto& panel = editor.getPadPanel();
+            ModKnobs& panel = open ? (ModKnobs&) editor.getSequencer().getModPage() : editor.getPadPanel();
+            expect (panel.isShowing() || panel.isVisible());
             const auto event = [] (juce::Component& c, juce::Point<float> at, juce::Point<float> from, int clicks = 1)
             {
                 const auto now = juce::Time::getCurrentTime();
@@ -230,7 +314,6 @@ public:
 
             drag (0, { 700, 420 }); // back over the list
             drag (0, { 500, 700 }); // the steps
-            drag (0, { 108, 400 }); // between two pads
             int owned = 0;
             for (int pad = 0; pad < numPads; ++pad)
                 owned += rig.proc.getOwnSound (pad) != nullptr ? 1 : 0;
@@ -253,7 +336,7 @@ public:
             Rig rig (sr, 512);
             expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
             expectEquals (rig.proc.loadPadSound (6, a), juce::String());
-            rig.proc.changeModulation (6, false, [] (PadModulation& m) { m.of (ModSource::random, StepLock::pan) = 0.4f; m.knob[(size_t) ModKnob::lfo1Rate] = 3.0f; });
+            rig.proc.changeModulation (6, [] (PadModulation& m) { m.of (ModSource::random, StepLock::pan) = 0.4f; m.knob[(size_t) ModKnob::lfo1Rate] = 3.0f; });
             pumpMessages (700);
             const auto before = stateOf (rig);
             {
@@ -270,9 +353,7 @@ public:
                     sequencer.setEditMode (SequencerGridComponent::EditMode::mod);
                     for (int source = 0; source < numModSources; ++source)
                         sequencer.getModStrip().setSource (source);
-                    sequencer.getModStrip().setWholeKit (true);
                     pumpMessages (60);
-                    sequencer.getModStrip().setWholeKit (false);
                     editor.showPage (GranularDrumsEditor::Page::mixer);
                     pumpMessages (60);
                     editor.showPage (GranularDrumsEditor::Page::pads);
@@ -281,12 +362,345 @@ public:
                     sequencer.setAllPads (true);
                     pumpMessages (60);
                     sequencer.setEditMode (SequencerGridComponent::EditMode::mod);
-                    expect (! sequencer.isShowingAllPads());
+                    expect (sequencer.isModOpen());
+                    for (int source = 0; source < numModSources; ++source)
+                        sequencer.getModStrip().setSource (source);
+                    pumpMessages (60);
+                    sequencer.setAllPads (false);
                     pumpMessages (60);
                     sequencer.setEditMode (SequencerGridComponent::EditMode::steps);
                 }
             }
             expect (stateOf (rig) == before);
+        }
+
+        beginTest ("In every view each part has its own place, and the Kit row makes room only where it should");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& sequencer = editor.getSequencer();
+            auto& content = *sequencer.getParentComponent();
+            LockStrip* locks = nullptr;
+            for (auto* c : content.getChildren())
+                if (auto* found = dynamic_cast<LockStrip*> (c))
+                    locks = found;
+            expect (locks != nullptr);
+            using Mode = SequencerGridComponent::EditMode;
+            juce::Rectangle<int> kit; // the Kit row, found by what stands in the lock strip's place
+            auto inKitRow = [&]
+            {
+                juce::Component* found = nullptr;
+                for (auto* c : content.getChildren())
+                    if (c->isVisible() && c != locks && c->getBounds() == locks->getBounds())
+                        found = c;
+                return found;
+            };
+            const auto onePad = [&] { return sequencer.getCellBounds (0, 0).getHeight(); };
+            const int stepsAll = [&] { sequencer.setAllPads (true); const int h = onePad(); sequencer.setAllPads (false); return h; }();
+            for (auto mode : { Mode::steps, Mode::velocity, Mode::chance, Mode::ratchet, Mode::locks, Mode::mod })
+                for (bool all : { false, true, false })
+                {
+                    sequencer.setEditMode (mode);
+                    sequencer.setAllPads (all);
+                    const auto where = "mode " + juce::String ((int) mode) + (all ? ", all pads" : "");
+                    std::vector<juce::Component*> parts;
+                    for (auto* c : content.getChildren())
+                        if (c->isVisible() && c->getHeight() >= 90 && c->getHeight() < theme::height) // the panels
+                            parts.push_back (c);
+                    for (size_t i = 0; i < parts.size(); ++i)
+                    {
+                        expect (content.getLocalBounds().contains (parts[i]->getBounds()), where);
+                        for (size_t j = 0; j < i; ++j)
+                            expect (! parts[i]->getBounds().intersects (parts[j]->getBounds()), where + ": " + parts[i]->getBounds().toString() + " and " + parts[j]->getBounds().toString());
+                    }
+                    expect (locks->isVisible() == (all && mode == Mode::locks), where);
+                    expect ((inKitRow() != nullptr) == ! (all && (mode == Mode::locks || mode == Mode::mod)), where);
+                    expect (sequencer.getModPage().isVisible() == (all && mode == Mode::mod), where);
+                    if (all && mode != Mode::mod)
+                        expectEquals (onePad(), stepsAll, where); // rows as tall in Locks as in the others
+                }
+            expect (stepsAll >= 22);
+        }
+
+        beginTest ("The step's values: fourteen knobs in groups; each locks its own, and Clear takes all off");
+        {
+            Rig rig (sr, 512);
+            expectEquals (rig.proc.loadPadSound (6, a), juce::String());
+            rig.proc.setSequencerStep (6, 2, { true });
+            LockStrip strip (rig.proc);
+            strip.setBounds (0, 0, 1072, 112);
+            strip.showStep (6, 2);
+            std::vector<ValueSlider*> knobs;
+            juce::Button* clear = nullptr;
+            for (auto* c : strip.getChildren())
+            {
+                if (auto* k = dynamic_cast<ValueSlider*> (c))
+                    knobs.push_back (k);
+                else if (auto* b = dynamic_cast<juce::Button*> (c))
+                    clear = b;
+            }
+            expectEquals ((int) knobs.size(), numStepLocks);
+            expect (clear != nullptr && ! clear->isEnabled());
+            auto inner = [] (ValueSlider& k)
+            {
+                for (auto* c : k.getChildren())
+                    if (auto* found = dynamic_cast<juce::Slider*> (c))
+                        return found;
+                return (juce::Slider*) nullptr;
+            };
+            auto locked = [&] { return rig.proc.getSequencerStep (6, 2).locks; };
+            const auto before = stateOf (rig);
+            for (size_t i = 0; i < knobs.size(); ++i)
+            {
+                auto& k = *knobs[i];
+                expect (strip.getLocalBounds().reduced (4).contains (k.getBounds()), k.getParameter());
+                if (i > 0)
+                    expect (knobs[i - 1]->getRight() <= k.getX(), k.getParameter());
+                auto& slider = *inner (k);
+                const float own = rig.get (k.getParameter() + "6");
+                slider.setValue (slider.proportionOfLengthToValue (0.37), juce::sendNotificationSync);
+                for (int l = 0; l < numStepLocks; ++l)
+                    expect (locked().isLocked ((StepLock) l) == (stepLockName ((StepLock) l) == k.getParameter()), k.getParameter());
+                expectEquals (rig.get (k.getParameter() + "6"), own);
+                expectEquals ((int) slider.getProperties()["look"], 2);
+                strip.update();
+                expect (clear->isEnabled());
+                const auto now = juce::Time::getCurrentTime();
+                slider.mouseDoubleClick ({ juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &slider, &slider, now, {}, now, 2, false });
+                expect (! locked().any(), k.getParameter());
+                expectEquals ((int) slider.getProperties()["look"], 1);
+                strip.update();
+                expectWithinAbsoluteError ((float) slider.getValue(), own, juce::jmax (0.02f, std::abs (own) * 0.01f), k.getParameter());
+            }
+            expect (stateOf (rig) == before);
+            for (auto* k : knobs)
+                inner (*k)->setValue (inner (*k)->proportionOfLengthToValue (0.6), juce::sendNotificationSync);
+            strip.update();
+            clear->onClick();
+            strip.update();
+            expect (! locked().any() && ! clear->isEnabled());
+            for (auto* k : knobs)
+                expectEquals ((int) inner (*k)->getProperties()["look"], 1);
+        }
+
+        beginTest ("Mod with All pads on: every knob takes a source, the row of pads chooses, and the tabs stay in reach");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& sequencer = editor.getSequencer();
+            auto& page = sequencer.getModPage();
+            auto press = [&] (const juce::String& text) // through what lies on top there
+            {
+                std::function<juce::Button* (juce::Component&)> find = [&] (juce::Component& c) -> juce::Button*
+                {
+                    if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->isVisible() && (b->getButtonText() == text || b->getName() == text))
+                        return b;
+                    for (auto* child : c.getChildren())
+                        if (auto* found = child->isVisible() ? find (*child) : nullptr)
+                            return found;
+                    return nullptr;
+                };
+                auto* b = find (sequencer);
+                expect (b != nullptr, text);
+                if (b == nullptr)
+                    return;
+                expect (sequencer.getComponentAt (sequencer.getLocalPoint (b, b->getLocalBounds().getCentre())) == b, text + " is covered");
+                b->onClick();
+            };
+            press ("All pads");
+            press ("Mod");
+            expect (sequencer.isModOpen());
+
+            std::array<juce::Rectangle<int>, numModTargets> places;
+            std::set<int> found;
+            for (int y = 0; y < page.getHeight(); y += 4)
+                for (int x = 0; x < page.getWidth(); x += 4)
+                    if (const int t = page.targetAt ({ x, y }); found.insert (t).second && t >= 0)
+                        places[(size_t) t] = { x, y, 1, 1 };
+            expectEquals ((int) found.size(), numModTargets + 1);
+            for (auto* c : page.getChildren())
+                if (auto* k = dynamic_cast<ValueSlider*> (c))
+                {
+                    expect (page.getLocalBounds().contains (k->getBounds()), k->getParameter());
+                    expect (k->isLarge() && k->getKnobRadius() >= 40.0f);
+                    const int t = page.targetAt ((k->getPosition().toFloat() + k->getKnobCentre()).roundToInt());
+                    expect (t >= 0 && stepLockName ((StepLock) t) == k->getParameter());
+                    for (auto* other : page.getChildren())
+                        if (auto* o = dynamic_cast<ValueSlider*> (other); o != nullptr && o != k)
+                            expect (! o->getBounds().intersects (k->getBounds()));
+                }
+
+            // Each pad its own connection, by its button
+            for (int pad : { 4, 15, 0 })
+            {
+                press (juce::String (pad + 1) + " " + roleName (pad));
+                page.connect ((int) ModSource::lfo2, (int) StepLock::drive);
+                for (int p = 0; p < numPads; ++p)
+                    expect (juce::exactlyEqual (rig.proc.getModulation (p).of (ModSource::lfo2, StepLock::drive), 0.0f) == (p != pad));
+                expectEquals (sequencer.getModStrip().getSource(), (int) ModSource::lfo2);
+                rig.proc.undo();
+            }
+            // Its knobs turn the pad's own values
+            for (auto* c : page.getChildren())
+                if (auto* k = dynamic_cast<ValueSlider*> (c); k != nullptr && k->getParameter() == "decay")
+                    for (auto* s : k->getChildren())
+                        if (auto* slider = dynamic_cast<juce::Slider*> (s))
+                            slider->setValue (0.5, juce::sendNotificationSync);
+            expectWithinAbsoluteError (rig.get ("decay0"), 0.5f, 0.01f);
+
+            // Every source on one knob, drawn while nothing is broken by it
+            rig.proc.changeModulation (0, [] (PadModulation& m)
+            {
+                for (int s = 0; s < numModSources; ++s)
+                    m.of ((ModSource) s, StepLock::hold) = 0.2f;
+            });
+            pumpMessages (100);
+            editor.createComponentSnapshot (editor.getLocalBounds());
+
+            press ("Steps");
+            expect (sequencer.isShowingAllPads() && ! page.isVisible());
+            press ("Mod");
+            press ("All pads");
+            expect (! sequencer.isShowingAllPads() && ! page.isVisible() && sequencer.getModStrip().isVisible() && editor.getPadPanel().isVisible());
+        }
+
+        beginTest ("The recording's start and end: a line where they stand, and no second one beside the box's edge");
+        {
+            MainWaveformDisplay display;
+            display.setBounds (0, 0, 1072, 96);
+            auto sound = std::make_shared<SampleData>();
+            sound->buffer.setSize (1, 48000);
+            sound->buffer.clear(); // silent, so that nothing else is black
+            display.setSample (sound);
+            auto black = [&display] (int x) // from top to bottom, off the handle's rows
+            {
+                const auto picture = display.createComponentSnapshot (display.getLocalBounds());
+                return picture.getPixelAt (x, 24).getBrightness() < 0.3f && picture.getPixelAt (x, 84).getBrightness() < 0.3f;
+            };
+            display.setSelectionRatios (0.0f, 1.0f);
+            for (int x = 2; x < 12; ++x)
+                expect (! black (x) && ! black (1071 - x), juce::String (x));
+            expect (black (0) && black (1071)); // the box
+            {
+                // Half of each handle: its white by the edge, its outline 5 to 7 in, and then nothing
+                const auto picture = display.createComponentSnapshot (display.getLocalBounds());
+                for (int x : { 3, 1068 })
+                    expect (picture.getPixelAt (x, 40).getBrightness() > 0.9f && picture.getPixelAt (x, 36).getBrightness() < 0.3f);
+                for (int x : { 5, 6, 1065, 1066 })
+                    expect (picture.getPixelAt (x, 44).getBrightness() < 0.3f, juce::String (x));
+                for (int x : { 8, 1063 })
+                    expect (picture.getPixelAt (x, 44).getBrightness() > 0.9f, juce::String (x));
+            }
+            {
+                // The handles and the sound in the middle: the same upside down
+                const auto picture = display.createComponentSnapshot (display.getLocalBounds());
+                for (int x : { 3, 6, 11, 500, 1060, 1068 })
+                    for (int y = 0; y < 48; ++y)
+                        expectWithinAbsoluteError (picture.getPixelAt (x, y).getBrightness(), picture.getPixelAt (x, 95 - y).getBrightness(), 0.05f, juce::String (x) + ", " + juce::String (y));
+            }
+            display.setSelectionRatios (0.25f, 0.75f);
+            expect (black (268) && black (804));
+            expect (! black (3) && ! black (1068));
+
+            // On the way to an end the line fades into the outline and the handle slides under it: from
+            // one pixel to the next nothing appears, goes or leaps
+            std::vector<float> dark;
+            for (int x = 0; x <= 24; ++x)
+            {
+                display.setSelectionRatios ((float) x / 1072.0f, 1.0f - (float) x / 1072.0f);
+                const auto picture = display.createComponentSnapshot (display.getLocalBounds());
+                auto darkness = [&picture] (int at) { return 1.0f - picture.getPixelAt (at, 24).getBrightness(); };
+                float most = 0.0f, mirrored = 0.0f;
+                for (int at = 2; at < 40; ++at)
+                {
+                    most = juce::jmax (most, darkness (at));
+                    mirrored = juce::jmax (mirrored, darkness (1071 - at));
+                }
+                expectWithinAbsoluteError (mirrored, most, 0.06f);
+                if (! dark.empty())
+                    expect (most >= dark.back() - 0.02f && most - dark.back() < 0.2f, juce::String (x) + ": " + juce::String (dark.back(), 2) + " to " + juce::String (most, 2));
+                dark.push_back (most);
+                if (x >= 9 && x < 24) // the handle is on its line wherever that stands
+                {
+                    auto edge = [&picture] (int at) { return picture.getPixelAt (at, 44).getBrightness() < 0.4f; };
+                    expect (edge (x - 5) && edge (x + 5) && ! edge (x) && ! edge (x + 8), juce::String (x));
+                }
+            }
+            expect (dark.front() < 0.15f && dark.back() > 0.8f, juce::String (dark.front(), 2) + " " + juce::String (dark.back(), 2));
+
+            // Dragged in from the end by its handle, and back
+            const auto event = [&display] (float x, float from)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, 48.0f }, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &display, &display, now, { from, 48.0f }, now, 1, true);
+            };
+            std::pair<float, float> chosen;
+            display.onSelectionFinished = [&chosen] (float start, float end) { chosen = { start, end }; };
+            display.setSelectionRatios (0.0f, 1.0f);
+            for (float to : { 536.0f, 8.0f, 536.0f, 3.0f, 536.0f, -20.0f })
+            {
+                // Held 4 px beside it, it stays 4 px beside the mouse and goes everywhere up to the end
+                const float from = chosen.first * 1072.0f + 4.0f;
+                display.mouseDown (event (from, from));
+                display.mouseDrag (event (from, from));
+                display.mouseDrag (event (to + 4.0f, from));
+                display.mouseUp (event (to + 4.0f, from));
+                expectWithinAbsoluteError (chosen.first * 1072.0f, juce::jmax (0.0f, to), 0.01f);
+                expectEquals (chosen.second, 1.0f);
+            }
+            expect (! black (3));
+        }
+
+        beginTest ("A one-shot's start and end: the same, up to the box's edge without a leap");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            expect (rig.proc.loadPadSound (0, b).isEmpty());
+            editor.tickForBench();
+            juce::Component* box = nullptr;
+            for (auto* c : editor.getPadPanel().getChildren())
+                if (c->getTitle() == "Start and end of the file")
+                    box = c;
+            expect (box != nullptr && box->isVisible());
+            const int w = box->getWidth(), middle = box->getHeight() / 2;
+
+            float last = 0.0f;
+            for (int x = 0; x <= 20; ++x)
+            {
+                rig.set ("sampleStart0", (float) x / (float) w);
+                rig.set ("sampleEnd0", 1.0f - (float) x / (float) w);
+                const auto picture = box->createComponentSnapshot (box->getLocalBounds());
+                float most = 0.0f;
+                for (int at = 1; at < 28; ++at)
+                    most = juce::jmax (most, 1.0f - picture.getPixelAt (at, 4).getBrightness(), 1.0f - picture.getPixelAt (w - 1 - at, 4).getBrightness());
+                if (x > 0)
+                    expect (most >= last - 0.03f && most - last < 0.25f, juce::String (x) + ": " + juce::String (last, 2) + " to " + juce::String (most, 2));
+                last = most;
+                expect (picture.getPixelAt (juce::jmax (1, x), middle).getBrightness() > 0.9f, "the handle is on its point at " + juce::String (x));
+            }
+            expect (last > 0.8f);
+
+            const auto event = [&] (float x, float from)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, (float) middle }, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, box, box, now, { from, (float) middle }, now, 1, true);
+            };
+            rig.set ("sampleStart0", 0.0f);
+            for (float to : { 40.0f, 3.0f, 1.0f, 30.0f, -10.0f })
+            {
+                const float from = rig.get ("sampleStart0") * (float) w + 4.0f;
+                box->mouseDown (event (from, from));
+                box->mouseDrag (event (to + 4.0f, from));
+                box->mouseUp (event (to + 4.0f, from));
+                expectWithinAbsoluteError (rig.get ("sampleStart0") * (float) w, juce::jmax (0.0f, to), 0.05f);
+            }
         }
 
         beginTest ("The sound box is there for every pad, also in Files, and Files goes there and back");
@@ -377,6 +791,145 @@ public:
             expect (! marked.isEmpty() && pad.expanded (4).contains (marked), marked.toString());
             editor.fileDragExit (files);
             expect (changed (before, editor.createComponentSnapshot (editor.getLocalBounds())).isEmpty());
+        }
+
+        beginTest ("A one-shot's folded corner is cut out of the pad: what it is carried over shows there");
+        {
+            Rig rig (sr, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            expect (rig.proc.loadPadSound (5, a).isEmpty());
+            editor.tickForBench();
+            for (float scale : { 1.0f, 2.0f })
+            {
+                const auto picture = editor.getPadGrid().padPicture (5, 5, scale);
+                const int right = picture.getWidth() - 1, fold = juce::roundToInt (19.0f * scale);
+                for (int i = 0; i < fold - juce::roundToInt (3.0f * scale); ++i) // along the top and down the side, up to the flap
+                {
+                    expectEquals ((int) picture.getPixelAt (right - i, 0).getAlpha(), 0);
+                    expectEquals ((int) picture.getPixelAt (right, i).getAlpha(), 0);
+                }
+                expect (picture.getPixelAt (right - fold / 2 - 4, fold / 2 + 4).getAlpha() == 255); // the flap
+            }
+        }
+
+        beginTest ("Beside the steps the sound has the chosen pad's colour, also after two pads were swapped");
+        {
+            Rig rig (sr, 512);
+            expectEquals (rig.proc.loadKit (kitsAfterInit()[0], true), juce::String());
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            auto& steps = editor.getSequencer();
+            const auto coloured = [&] (juce::Colour colour) // pixels of the colour under the name
+            {
+                const auto picture = steps.createComponentSnapshot (steps.getLocalBounds());
+                int count = 0;
+                for (int y = steps.getRowBounds (0).getY() + 26; y < steps.getHeight() - 4; ++y)
+                    for (int x = 4; x < steps.getCellBounds (0, 0).getX() - 4; ++x)
+                        count += picture.getPixelAt (x, y) == colour ? 1 : 0;
+                return count;
+            };
+            for (int pad : { 0, 4, 8, 12 })
+            {
+                rig.proc.loadPadSound (pad, a); // loud from start to end, so that there is enough to see
+                editor.selectPad (pad);
+                editor.tickForBench();
+                for (int other : { 0, 4, 8, 12 })
+                    expect (pad == other ? coloured (roleColour (other)) > 100 : coloured (roleColour (other)) == 0, juce::String (pad) + " " + juce::String (other));
+            }
+            editor.selectPad (0);
+            rig.proc.swapPads (0, 8);
+            editor.tickForBench();
+            expect (coloured (roleColour (8)) > 100 && coloured (roleColour (0)) == 0);
+        }
+
+        beginTest ("What is dragged moves: the mark glides from pad to pad without going out, and a drop fades in");
+        {
+            Rig rig (sr, 512);
+            expect (rig.load (hitLoop (24, 0.4, 44100.0, 0.05, 2), 44100.0));
+            std::unique_ptr<juce::AudioProcessorEditor> made (rig.proc.createEditor());
+            auto& editor = *dynamic_cast<GranularDrumsEditor*> (made.get());
+            editor.setSize (theme::width, theme::height);
+            pumpMessages (300);
+            auto& overlay = editor.getDragOverlay();
+            overlay.setSteppedByHand();
+            const auto picture = [&] { return editor.createComponentSnapshot (editor.getLocalBounds()); };
+            // How much of the window differs, 0 to 1
+            const auto difference = [] (const juce::Image& x, const juce::Image& y)
+            {
+                const juce::Image::BitmapData p (x, juce::Image::BitmapData::readOnly), q (y, juce::Image::BitmapData::readOnly);
+                double sum = 0.0;
+                for (int row = 0; row < p.height; row += 2)
+                    for (int column = 0; column < p.width; column += 2)
+                        sum += std::abs (p.getPixelColour (column, row).getBrightness() - q.getPixelColour (column, row).getBrightness());
+                return sum / (p.width * p.height / 4);
+            };
+            const auto blueAt = [&] (const juce::Image& image)
+            {
+                juce::Rectangle<int> area;
+                for (int y = 0; y < image.getHeight(); y += 2)
+                    for (int x = 0; x < image.getWidth(); x += 2)
+                        if (const auto c = image.getPixelAt (x, y); c.getBlue() > c.getRed() + 90 && c.getBlue() > c.getGreen() + 60)
+                            area = area.isEmpty() ? juce::Rectangle<int> (x, y, 1, 1) : area.getUnion ({ x, y, 1, 1 });
+                return area;
+            };
+            const auto rest = picture();
+            const auto centre = [&] (int pad) { return editor.getLocalArea (&editor.getPadGrid(), editor.getPadGrid().padBounds (pad)).getCentre(); };
+            const juce::StringArray files { b.getFullPathName() };
+
+            // From pad 5 over the gap to pad 6 and on to the panel: always one mark, and never a leap
+            editor.fileDragEnter (files, centre (4).x, centre (4).y);
+            for (int i = 0; i < 40; ++i)
+                overlay.advance (1.0 / 60.0);
+            auto last = blueAt (picture());
+            expect (! last.isEmpty());
+            for (int x = centre (4).x; x <= 460; x += 6)
+            {
+                editor.fileDragMove (files, x, centre (4).y);
+                overlay.advance (1.0 / 60.0);
+                const auto now = blueAt (picture());
+                expect (! now.isEmpty() && now.getY() > 280, "the mark went out at " + juce::String (x));
+                expect (std::abs (now.getCentreX() - last.getCentreX()) < 170, juce::String (x) + ": " + last.toString() + " to " + now.toString());
+                last = now;
+            }
+
+            // Gone without a trace, but not at once
+            editor.fileDragExit (files);
+            overlay.advance (1.0 / 60.0);
+            expect (! blueAt (picture()).isEmpty());
+            for (int i = 0; i < 40; ++i)
+                overlay.advance (1.0 / 60.0);
+            expect (! overlay.isMoving() && difference (rest, picture()) == 0.0);
+
+            // Dropped: the first picture is nearly the one before, and each is a small step to the last
+            editor.fileDragEnter (files, centre (6).x, centre (6).y);
+            for (int i = 0; i < 40; ++i)
+                overlay.advance (1.0 / 60.0);
+            std::vector<juce::Image> film { picture() };
+            editor.filesDropped (files, centre (6).x, centre (6).y);
+            film.push_back (picture());
+            for (int i = 0; i < 30; ++i)
+            {
+                overlay.advance (1.0 / 60.0);
+                editor.tickForBench();
+                film.push_back (picture());
+            }
+            expectEquals (rig.proc.getOwnSoundName (6), juce::String ("b"));
+            expect (! overlay.isMoving());
+            const double whole = difference (film.front(), film.back());
+            double most = 0.0;
+            for (size_t i = 1; i < film.size(); ++i)
+                most = juce::jmax (most, difference (film[i - 1], film[i]));
+            expect (whole > 0.002 && most < whole * 0.45, "the largest step is " + juce::String (most / whole, 2) + " of the way");
+
+            // Only the pad with the new sound was drawn anew: quick enough for the picture that follows
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            editor.filesDropped (files, centre (7).x, centre (7).y);
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - start;
+            logMessage ("a drop: " + juce::String (ms, 1) + " ms");
+            expect (ms < 150.0, juce::String (ms));
         }
 
         beginTest ("Everything keeps up while the pad's file comes, goes and is undone");

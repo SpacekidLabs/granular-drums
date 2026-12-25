@@ -47,7 +47,7 @@ public:
     {
         locked = false;
         bind (pad);
-        label.setText (name, juce::dontSendNotification);
+        showLook (Look::plain);
     }
 
     // hit: which hit of a ratchet; 0 is the first, and the whole step without one
@@ -79,7 +79,17 @@ public:
         const bool held = step.ownLocks (lockHit).isLocked (lock);
         const auto inForce = step.locksOf (lockHit); // a later hit follows the first's lock
         slider.setValue (inForce.isLocked (lock) ? inForce[lock] : p->convertFrom0to1 (p->getValue()), juce::dontSendNotification);
-        label.setText (held ? name + " *" : name, juce::dontSendNotification);
+        showLook (held ? Look::locked : Look::unlocked);
+    }
+
+    // Under the slider: what is locked has its value on the pad's colour
+    void paint (juce::Graphics& g) override
+    {
+        if (look != Look::locked || style != Style::knob)
+            return;
+        const float w = juce::GlyphArrangement::getStringWidth (theme::font (13.0f, theme::Weight::bold), slider.getTextFromValue (slider.getValue())) + 12.0f;
+        g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
+        g.fillRoundedRectangle (getLocalBounds().toFloat().removeFromBottom (16.0f).withSizeKeepingCentre (juce::jmin ((float) getWidth(), w), 16.0f), 4.0f);
     }
 
     // Of a one-shot of the pad's own: Start and End in time, and Hold up to its end. 0: a slice
@@ -92,9 +102,21 @@ public:
     // Right-click on the knob
     void setRightClick (std::function<void()> f) { slider.onRightClick = std::move (f); }
 
+    // On the opened Mod page (Style::knob)
+    void setLarge()
+    {
+        foot = 45;
+        label.setFont (theme::font (15.0f, theme::Weight::demi));
+        slider.getProperties().set ("large", true);
+        slider.getProperties().set ("textSize", 14.0f);
+        resized();
+    }
+    bool isLarge() const { return foot > 34; }
+    static constexpr int largeHeight = 88 + 45;
+
     // Where the knob is drawn, for what goes around it (Style::knob)
-    juce::Point<float> getKnobCentre() const { return { (float) getWidth() * 0.5f, (float) (getHeight() - 34) * 0.5f }; }
-    float getKnobRadius() const { return (float) juce::jmin (getWidth(), getHeight() - 34) * 0.5f - 2.0f; }
+    juce::Point<float> getKnobCentre() const { return { (float) getWidth() * 0.5f, (float) (getHeight() - foot) * 0.5f }; }
+    float getKnobRadius() const { return (float) juce::jmin (getWidth(), getHeight() - foot) * 0.5f - 2.0f; }
 
     // Call when the pad's sound or the kit's character may have changed: with Character: Source
     // the cutoff follows the recording and a snare's body never goes to nothing, and the knob
@@ -105,7 +127,7 @@ public:
         const auto sound = shownPad >= 0 && (parameter == "cutoff" || parameter == "body") ? processor.getPlayedSound (shownPad) : nullptr;
         const bool source = sound != nullptr && sound->isSource;
         cutoffRatio = source && parameter == "cutoff" ? sound->cutoffRatio : 1.0f;
-        bodyFloor = source && parameter == "body" ? SourceCharacter::bodyLevel (roleShape (shownPad).role, 0.0f) : 0.0f;
+        bodyFloor = source && parameter == "body" ? SourceCharacter::bodyLevel (processor.padShape (shownPad).role, 0.0f) : 0.0f;
         properties.set ("shift", std::log (cutoffRatio) / std::log (1000.0f)); // the cutoff's range: 20 Hz to 20 kHz
         properties.set ("floor", bodyFloor);
         slider.updateText();
@@ -131,7 +153,7 @@ public:
         {
             // knob, then its name, then its value
             slider.setBounds (area);
-            label.setBounds (area.getX(), area.getBottom() - 34, area.getWidth(), 16);
+            label.setBounds (isLarge() ? area.withTrimmedTop (area.getHeight() - 37).withHeight (18) : area.withTrimmedTop (area.getHeight() - 34).withHeight (16));
         }
         else if (style == Style::row)
         {
@@ -178,6 +200,11 @@ private:
         attachment.reset();
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             processor.getAPVTS(), pad < 0 ? parameter : parameter + juce::String (pad), slider);
+        if (pad >= 0) // a double click gives what is right for its kind, wherever the pad was moved
+        {
+            const auto* p = processor.getAPVTS().getParameter (parameter + juce::String (processor.getPadKind (pad)));
+            slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+        }
         if (unit == "%")
         {
             slider.textFromValueFunction = [this] (double v) { return juce::String (juce::roundToInt (juce::jmax ((double) bodyFloor, v) * 100.0)) + "%"; };
@@ -227,7 +254,23 @@ private:
         if (alone)
             processor.endEdit();
         const auto step = processor.getSequencerStep (lockPad, lockStep);
-        label.setText (step.ownLocks (lockHit).isLocked (lock) ? name + " *" : name, juce::dontSendNotification);
+        showLook (step.ownLocks (lockHit).isLocked (lock) ? Look::locked : Look::unlocked);
+        repaint(); // the box is as wide as the value
+    }
+
+    // A step's knob is filled with the pad's colour once it is locked, and grey until then
+    // (mockup "Knobs in groups", 2026-12-25)
+    enum class Look { plain, unlocked, locked };
+    void showLook (Look newLook)
+    {
+        if (std::exchange (look, newLook) == newLook)
+            return;
+        slider.getProperties().set ("look", (int) look);
+        for (auto* c : slider.getChildren())
+            if (auto* text = dynamic_cast<juce::Label*> (c))
+                text->setColour (juce::Label::textColourId, look == Look::unlocked ? theme::mute : theme::ink);
+        slider.repaint();
+        repaint();
     }
 
     GranularDrumsProcessor& processor;
@@ -235,7 +278,8 @@ private:
     Style style;
     ClickableSlider slider;
     juce::Label label;
-    int shownPad = -1;
+    int shownPad = -1, foot = 34; // foot: under the knob, for its name and value
+    Look look = Look::plain;
     double ownSeconds = 0.0;
     float cutoffRatio = 1.0f, bodyFloor = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
